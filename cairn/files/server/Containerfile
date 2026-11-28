@@ -1,0 +1,12 @@
+# Cairn MCP server. Built on the Podman host by deploy.yml (no registry needed).
+ARG BASE=registry.access.redhat.com/ubi10/python-312-minimal:latest
+FROM ${BASE}
+
+COPY --chmod=0644 requirements.txt /opt/cairn/
+RUN pip install --no-cache-dir -r /opt/cairn/requirements.txt
+COPY --chmod=0644 cairn_server.py /opt/cairn/
+
+USER 1001
+ENV PYTHONUNBUFFERED=1
+EXPOSE 8585
+ENTRYPOINT ["python3", "/opt/cairn/cairn_server.py"]

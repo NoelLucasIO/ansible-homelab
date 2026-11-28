@@ -1,0 +1,23 @@
+---
+# Same pattern as pki/, iam/ and tideline/: psql runs inside the Postgres container as its
+# owner, so no superuser password is needed; the SQL (with the passwords) goes in on stdin.
+- name: Roles, database and schema on {{ cairn_pg_container }}
+  ansible.builtin.command:
+    cmd: podman exec -i {{ cairn_pg_container }} psql -U postgres -v ON_ERROR_STOP=1 -X -q
+    stdin: "{{ lookup('ansible.builtin.template', (playbook_dir | dirname) ~ '/templates/db.sql.j2') }}"
+    chdir: /
+  become: true
+  become_user: "{{ cairn_owner }}"
+  environment: "{{ cairn_user_env }}"
+  register: cairn_db_result
+  changed_when: "'CREATE ROLE' in cairn_db_result.stdout or 'CREATE DATABASE' in cairn_db_result.stdout"
+  failed_when: false              # reported below with the passwords masked
+  no_log: true
+
+- name: Database step failed (passwords masked)
+  ansible.builtin.fail:
+    msg: >-
+      rc={{ cairn_db_result.rc }}: {{ (cairn_db_result.stderr | default('') ~ ' ' ~ cairn_db_result.stdout | default(''))
+        | replace(cairn_db_password, '***') | replace(cairn_grafana_db_password, '***')
+        | regex_replace("PASSWORD '(?:[^']|'')*'", "PASSWORD '***'") }}
+  when: cairn_db_result.rc | default(1) != 0

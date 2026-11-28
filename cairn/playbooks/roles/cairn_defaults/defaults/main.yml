@@ -1,0 +1,53 @@
+---
+# Defaults only. Role defaults have the lowest precedence, so anything set in the
+# inventory (AAP inventory variables included) or with -e overrides them.
+# Addresses use the RFC 5737 documentation ranges and example.com: set real values
+# in your inventory (see inventory.example.yml).
+
+# --- Names -------------------------------------------------------------------------
+cairn_domain: "{{ vm_domain | default('example.com') }}"   # shares ipam-vm's domain when set
+cairn_fqdn: "cairn.{{ cairn_domain }}"     # MCP endpoint: https://<this>/mcp
+cairn_name: cairn                          # container / unit / podman secret prefix
+cairn_tz: America/New_York
+
+# --- The Podman host (Postgres, NPM and Grafana run there too) -----------------------
+cairn_host: fedora                         # inventory name
+cairn_owner: CHANGE_ME                     # owner of the rootless postgres/grafana Quadlets (lingering on)
+cairn_ip: 192.0.2.45                       # must equal npm_ip: NPM forwards to loopback
+cairn_bind: 127.0.0.1
+cairn_port: 8585
+cairn_min_podman: "5.0"
+
+# --- Image, built on the host from files/server (no registry) ------------------------
+cairn_base_image: registry.access.redhat.com/ubi10/python-312-minimal:latest
+cairn_image_repo: localhost/cairn
+cairn_build_dir: "{{ cairn_home | default('/home/' ~ cairn_owner) }}/.local/share/cairn/build"
+
+# --- Database on the existing rootless PostgreSQL Quadlet (Network=host on 5432) -----
+cairn_pg_container: postgres
+cairn_pg_unit: postgres.service
+cairn_pg_host: 127.0.0.1
+cairn_pg_port: 5432
+cairn_db: cairn
+cairn_db_owner: cairn                      # NOLOGIN role owning the schema
+cairn_db_user: cairn_app                   # the MCP server; password: cairn_db_password (secret)
+cairn_grafana_db_user: cairn_grafana       # SELECT-only; password: cairn_grafana_db_password (secret)
+
+# --- Grafana -------------------------------------------------------------------------
+cairn_grafana: true                        # datasource + dashboard; false skips both
+cairn_grafana_provisioning: /srv/grafana-provisioning   # mounted at /etc/grafana/provisioning
+cairn_grafana_unit: grafana.service        # rootless user unit
+cairn_grafana_folder: Infrastructure
+
+# --- Reverse proxy and DNS (same variables as pki/ipam-vm/vigil/iam/hearth) ----------
+nios_ip: 192.0.2.25
+nios_wapi: "https://{{ nios_ip }}/wapi/v2.12"
+nios_api_user: aap-ipam                    # password: nios_api_password (secret)
+npm_api: http://192.0.2.45:81/api
+npm_ip: 192.0.2.45
+npm_cert_domain: "*.{{ cairn_domain }}"
+npm_access_list_name: "LAN-only"
+cairn_record_comment: "cairn: managed by Ansible"
+
+# --- Verify --------------------------------------------------------------------------
+cairn_verify_tls: true                     # the wildcard certificate on NPM is publicly trusted

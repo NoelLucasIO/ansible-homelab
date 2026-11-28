@@ -1,0 +1,58 @@
+---
+# The image is tagged with a hash of its build context, so a change to the server code or its
+# pinned requirements builds a new tag (and the Quadlet points at it); no change, no rebuild.
+- name: Image tag from the build context
+  ansible.builtin.set_fact:
+    cairn_image: >-
+      {{ cairn_image_repo }}:{{ ((query('ansible.builtin.file', *(cairn_server_files
+         | map('regex_replace', '^', cairn_src ~ '/'))) | join('')) ~ cairn_base_image) | hash('sha1') | truncate(12, true, '') }}
+  vars:
+    cairn_src: "{{ playbook_dir | dirname }}/files/server"
+    cairn_server_files: [Containerfile, requirements.txt, cairn_server.py]
+
+- name: Build directory
+  ansible.builtin.file:
+    path: "{{ cairn_build_dir }}"
+    state: directory
+    owner: "{{ cairn_owner }}"
+    group: "{{ cairn_owner }}"
+    mode: "0750"
+
+- name: Build context
+  ansible.builtin.copy:
+    src: "{{ playbook_dir | dirname }}/files/server/{{ item }}"
+    dest: "{{ cairn_build_dir }}/{{ item }}"
+    owner: "{{ cairn_owner }}"
+    group: "{{ cairn_owner }}"
+    mode: "0644"
+  loop: [Containerfile, requirements.txt, cairn_server.py]
+
+- name: Build the image (rootless), {{ cairn_image }}
+  containers.podman.podman_image:
+    name: "{{ cairn_image }}"
+    path: "{{ cairn_build_dir }}"
+    build:
+      file: "{{ cairn_build_dir }}/Containerfile"
+      format: oci
+      extra_args: "--build-arg BASE={{ cairn_base_image }} --pull=newer"
+    state: build
+  become: true
+  become_user: "{{ cairn_owner }}"
+  environment: "{{ cairn_user_env }}"
+  register: cairn_image_build
+
+# Rootless Podman secrets, injected as environment variables; never in the unit file.
+- name: Podman secrets
+  containers.podman.podman_secret:
+    name: "{{ item.name }}"
+    data: "{{ item.value }}"
+    state: present
+  loop:
+    - { name: "{{ cairn_name }}-db-password", value: "{{ cairn_db_password }}" }
+    - { name: "{{ cairn_name }}-token", value: "{{ cairn_token }}" }
+  loop_control: { label: "{{ item.name }}" }
+  become: true
+  become_user: "{{ cairn_owner }}"
+  environment: "{{ cairn_user_env }}"
+  register: cairn_secrets
+  no_log: true

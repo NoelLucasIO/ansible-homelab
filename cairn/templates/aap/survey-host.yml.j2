@@ -1,0 +1,8 @@
+- question_name: Host
+  question_description: Inventory host that runs Postgres, NPM and Grafana (Cairn runs beside them)
+  variable: cairn_host
+  type: text
+  required: true
+  default: {{ cairn_aap_host }}
+  min: 1
+  max: 253

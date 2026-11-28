@@ -1,0 +1,14 @@
+---
+# CLI only: copy to vault.yml (git-ignored), fill in, then ansible-vault encrypt vault.yml
+# In AAP these come from the credentials "homelab-secrets" and "homelab-cairn" (aap-setup.yml).
+# Generate random values with: python3 -c 'import secrets; print(secrets.token_urlsafe(32))'
+
+# Shared with ipam-vm / pki / vigil / iam / hearth
+nios_api_password: CHANGE_ME
+npm_identity: CHANGE_ME                    # NPM login email
+npm_secret: CHANGE_ME
+
+# Cairn
+cairn_db_password: CHANGE_ME               # cairn_app role (the MCP server), 20+ characters
+cairn_grafana_db_password: CHANGE_ME       # cairn_grafana role (SELECT only), 20+ characters
+cairn_token: CHANGE_ME                     # bearer token MCP clients send, 32+ characters

@@ -1,0 +1,32 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Cairn MCP server: project tasks, decisions and handoffs at https://{{ cairn_fqdn }}/mcp
+Wants={{ cairn_pg_unit }}
+After={{ cairn_pg_unit }}
+
+[Container]
+ContainerName={{ cairn_name }}
+Image={{ cairn_image }}
+Network=host
+LogDriver=journald
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=ALL
+Environment=TZ={{ cairn_tz }}
+Environment=CAIRN_BIND={{ cairn_bind }}
+Environment=CAIRN_PORT={{ cairn_port }}
+Environment=CAIRN_ALLOWED_HOSTS={{ cairn_fqdn }}
+Environment="CAIRN_DSN=host={{ cairn_pg_host }} port={{ cairn_pg_port }} dbname={{ cairn_db }} user={{ cairn_db_user }} application_name=cairn"
+Secret={{ cairn_name }}-db-password,type=env,target=CAIRN_DB_PASSWORD
+Secret={{ cairn_name }}-token,type=env,target=CAIRN_TOKEN
+HealthCmd=python3 -c "import urllib.request; urllib.request.urlopen('http://{{ cairn_bind }}:{{ cairn_port }}/health', timeout=4)"
+HealthInterval=60s
+HealthOnFailure=kill
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=120
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,84 @@
+---
+- name: Secrets are filled in (AAP credential "Cairn secrets" + homelab-secrets, or group_vars/all/vault.yml)
+  ansible.builtin.assert:
+    that: lookup('vars', item, default='CHANGE_ME') != 'CHANGE_ME'
+    fail_msg: "{{ item }} is missing or CHANGE_ME. See playbooks/group_vars/all/vault.yml.example."
+    quiet: true
+  loop: [cairn_owner, cairn_db_password, cairn_grafana_db_password, cairn_token,
+         nios_api_password, npm_identity, npm_secret]
+  no_log: true
+
+- name: Passwords and token are long enough
+  ansible.builtin.assert:
+    that: lookup('vars', item) | length >= (32 if item == 'cairn_token' else 20)
+    fail_msg: "{{ item }} is too short (token: 32+, passwords: 20+ characters)."
+    quiet: true
+  loop: [cairn_db_password, cairn_grafana_db_password, cairn_token]
+  no_log: true
+
+# cairn.<domain> points at NPM, and NPM reaches Cairn on loopback.
+- name: NPM runs on the Cairn host
+  ansible.builtin.assert:
+    that: npm_ip == cairn_ip
+    fail_msg: "npm_ip ({{ npm_ip }}) != cairn_ip ({{ cairn_ip }}): NPM proxies to {{ cairn_bind }}:{{ cairn_port }}."
+    quiet: true
+
+- name: Podman version
+  ansible.builtin.command: podman version --format '{{ "{{" }}.Client.Version{{ "}}" }}'
+  register: cairn_podman_version
+  changed_when: false
+
+- name: Podman is new enough
+  ansible.builtin.assert:
+    that: cairn_podman_version.stdout is version(cairn_min_podman, '>=')
+    fail_msg: "Podman {{ cairn_podman_version.stdout }} < {{ cairn_min_podman }}"
+    quiet: true
+
+- name: Owner of the rootless Quadlets
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ cairn_owner }}"
+
+- name: Remember home, unit dir and the environment rootless Podman/systemd need
+  ansible.builtin.set_fact:
+    cairn_home: "{{ ansible_facts.getent_passwd[cairn_owner][4] }}"
+    cairn_quadlet_dir: "{{ ansible_facts.getent_passwd[cairn_owner][4] }}/.config/containers/systemd"
+    cairn_user_env:
+      XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[cairn_owner][1] }}"
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts.getent_passwd[cairn_owner][1] }}/bus"
+
+- name: Lingering is on (user services run without a login)
+  ansible.builtin.stat:
+    path: /var/lib/systemd/linger/{{ cairn_owner }}
+  register: cairn_linger
+
+- name: Lingering check
+  ansible.builtin.assert:
+    that: cairn_linger.stat.exists
+    fail_msg: "Run: loginctl enable-linger {{ cairn_owner }}"
+    quiet: true
+
+- name: Is Cairn already running?
+  ansible.builtin.systemd_service:
+    name: "{{ cairn_name }}.service"
+    scope: user
+  become: true
+  become_user: "{{ cairn_owner }}"
+  environment: "{{ cairn_user_env }}"
+  register: cairn_state
+  failed_when: false
+
+- name: Listening TCP ports
+  ansible.builtin.command: ss -Hltn
+  register: cairn_ss
+  changed_when: false
+  when: cairn_state.status.ActiveState | default('inactive') != 'active'
+
+- name: Cairn's port is free (first deploy only)
+  ansible.builtin.assert:
+    that: (cairn_port | string) not in cairn_listening
+    fail_msg: "Port {{ cairn_port }} is already in use on {{ inventory_hostname }}. Change cairn_port."
+    quiet: true
+  vars:
+    cairn_listening: "{{ cairn_ss.stdout_lines | map('split') | map(attribute=3) | map('regex_replace', '^.*:', '') | list }}"
+  when: cairn_state.status.ActiveState | default('inactive') != 'active'

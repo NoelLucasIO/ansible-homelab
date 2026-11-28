@@ -1,0 +1,17 @@
+# {{ ansible_managed }}
+apiVersion: 1
+datasources:
+  - name: Cairn
+    uid: cairn
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: {{ cairn_pg_host }}:{{ cairn_pg_port }}
+    user: {{ cairn_grafana_db_user }}
+    editable: false
+    jsonData:
+      database: {{ cairn_db }}
+      sslmode: disable
+      postgresVersion: 1800
+      timescaledb: false
+    secureJsonData:
+      password: $__file{/etc/grafana/provisioning/datasources/cairn.pw}

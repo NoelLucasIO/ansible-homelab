@@ -1,0 +1,45 @@
+---
+# Deploy (or update) Cairn: an MCP server over a PostgreSQL ledger of per-project tasks,
+# decisions and session handoffs, as a rootless Quadlet on the Podman host, published by NPM
+# at https://cairn.<domain>/mcp (LAN-only, bearer token). Safe to rerun.
+#   ansible-playbook playbooks/deploy.yml -e @../site-vars.yml --ask-vault-pass -K
+#   Only part of it:  --tags db   |   --tags image,start   |   --tags dns   |   --tags verify
+- name: Deploy Cairn
+  hosts: "{{ cairn_host | default('fedora') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - cairn_defaults
+  pre_tasks:
+    - name: 0. Preflight
+      ansible.builtin.import_tasks: ../tasks/preflight.yml
+      tags: always
+  tasks:
+    - name: 1. Roles, database and schema on the existing Postgres
+      ansible.builtin.import_tasks: ../tasks/database.yml
+      tags: [db]
+
+    - name: 2. Image (built on the host) and Podman secrets
+      ansible.builtin.import_tasks: ../tasks/image.yml
+      tags: [image, start]
+
+    - name: 3. Quadlet
+      ansible.builtin.import_tasks: ../tasks/quadlet.yml
+      tags: [quadlet, start]
+
+    - name: 4. Start and wait for /health
+      ansible.builtin.import_tasks: ../tasks/start.yml
+      tags: [start]
+
+    - name: 5. Grafana datasource and dashboard
+      ansible.builtin.import_tasks: ../tasks/grafana.yml
+      when: cairn_grafana | bool
+      tags: [grafana]
+
+    - name: 6. NPM proxy host and NIOS record
+      ansible.builtin.import_tasks: ../tasks/proxy_dns.yml
+      tags: [dns]
+
+    - name: 7. Verify through NPM (MCP initialize and tools/list with the token)
+      ansible.builtin.import_tasks: ../tasks/verify.yml
+      tags: [verify]

@@ -1,0 +1,52 @@
+---
+# Same layout as tideline/: provisioning files under the Grafana Quadlet's provisioning mount.
+- name: Dashboard directory
+  ansible.builtin.file:
+    path: "{{ cairn_grafana_provisioning }}/dashboards/cairn"
+    state: directory
+    owner: "{{ cairn_owner }}"
+    group: "{{ cairn_owner }}"
+    mode: "0755"
+
+- name: Datasource password (SELECT-only role; Grafana runs in a user namespace)
+  ansible.builtin.copy:
+    dest: "{{ cairn_grafana_provisioning }}/datasources/cairn.pw"
+    content: "{{ cairn_grafana_db_password }}"
+    owner: "{{ cairn_owner }}"
+    group: "{{ cairn_owner }}"
+    mode: "0644"
+  register: cairn_graf_pw
+  no_log: true
+
+- name: Datasource and dashboard provider
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/observability/{{ item.src }}"
+    dest: "{{ cairn_grafana_provisioning }}/{{ item.dest }}"
+    owner: "{{ cairn_owner }}"
+    group: "{{ cairn_owner }}"
+    mode: "0644"
+  loop:
+    - {src: grafana-datasource.yaml.j2, dest: datasources/cairn.yaml}
+    - {src: grafana-dashboards.yaml.j2, dest: dashboards/cairn.yaml}
+  loop_control:
+    label: "{{ item.dest }}"
+  register: cairn_graf_cfg
+
+# Dashboard edits are picked up within 60 s; a new datasource or provider needs a restart.
+- name: Dashboard
+  ansible.builtin.copy:
+    src: "{{ playbook_dir | dirname }}/files/observability/cairn.json"
+    dest: "{{ cairn_grafana_provisioning }}/dashboards/cairn/cairn.json"
+    owner: "{{ cairn_owner }}"
+    group: "{{ cairn_owner }}"
+    mode: "0644"
+
+- name: Restart Grafana to load the datasource/provider
+  ansible.builtin.systemd_service:
+    name: "{{ cairn_grafana_unit }}"
+    scope: user
+    state: restarted
+  become: true
+  become_user: "{{ cairn_owner }}"
+  environment: "{{ cairn_user_env }}"
+  when: cairn_graf_pw is changed or cairn_graf_cfg is changed  # noqa: no-handler

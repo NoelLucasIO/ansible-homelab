@@ -1,0 +1,51 @@
+---
+# End to end through NPM, as Claude reaches it: no token is refused, the token gets an MCP
+# initialize and the tool list. Runs from the Cairn host (on the LAN, inside the access list).
+- name: Without the token, refused
+  ansible.builtin.uri:
+    url: "https://{{ cairn_fqdn }}/mcp"
+    method: POST
+    body_format: json
+    body: {jsonrpc: "2.0", id: 0, method: ping}
+    validate_certs: "{{ cairn_verify_tls }}"
+    status_code: [401]
+  register: cairn_noauth
+  # A new record reaches the secondary DNS servers on NOTIFY; give it a minute.
+  until: cairn_noauth.status == 401
+  retries: 12
+  delay: 10
+
+- name: MCP initialize and tools/list with the token
+  ansible.builtin.uri:
+    url: "https://{{ cairn_fqdn }}/mcp"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ cairn_token }}"
+      Accept: application/json, text/event-stream
+      MCP-Protocol-Version: "2025-06-18"
+    body_format: json
+    body: "{{ item }}"
+    validate_certs: "{{ cairn_verify_tls }}"
+    return_content: true
+  loop:
+    - {jsonrpc: "2.0", id: 1, method: initialize,
+       params: {protocolVersion: "2025-06-18", capabilities: {}, clientInfo: {name: ansible-verify, version: "1"}}}
+    - {jsonrpc: "2.0", id: 2, method: tools/list}
+  loop_control:
+    label: "{{ item.method }}"
+  register: cairn_mcp
+  no_log: true
+
+- name: The server answered as Cairn with its tools
+  ansible.builtin.assert:
+    that:
+      - cairn_mcp.results[0].json.result.serverInfo.name == 'cairn'
+      - "'cairn_open' in (cairn_mcp.results[1].json.result.tools | map(attribute='name'))"
+    fail_msg: "Unexpected MCP answers: {{ cairn_mcp.results | map(attribute='json') | list }}"
+    quiet: true
+
+- name: Next
+  ansible.builtin.debug:
+    msg: >-
+      Cairn is up at https://{{ cairn_fqdn }}/mcp ({{ cairn_mcp.results[1].json.result.tools | length }} tools).
+      Add it to Claude Desktop like Trilium (mcp-remote with the bearer token): see README.md.

@@ -1,0 +1,27 @@
+---
+# Quadlet units are generated, so they can't be "enabled": [Install] WantedBy= does that.
+- name: Start Cairn, or restart it when the unit, image or secrets changed
+  ansible.builtin.systemd_service:
+    name: "{{ cairn_name }}.service"
+    scope: user
+    state: >-
+      {{ 'restarted' if (cairn_state.status.ActiveState | default('') == 'active'
+                         and (cairn_unit is changed or cairn_image_build is changed or cairn_secrets is changed))
+         else 'started' }}
+  become: true
+  become_user: "{{ cairn_owner }}"
+  environment: "{{ cairn_user_env }}"
+
+- name: Wait for /health (server up and the database reachable with its password)
+  ansible.builtin.uri:
+    url: "http://{{ cairn_bind }}:{{ cairn_port }}/health"
+    return_content: true
+    status_code: [200, 503]
+  register: cairn_health
+  until: cairn_health.status == 200
+  retries: 30
+  delay: 4
+
+- name: Health
+  ansible.builtin.debug:
+    msg: "{{ cairn_health.json }}"

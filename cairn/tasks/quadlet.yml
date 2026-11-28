@@ -1,0 +1,46 @@
+---
+- name: Quadlet directory
+  ansible.builtin.file:
+    path: "{{ cairn_quadlet_dir }}"
+    state: directory
+    owner: "{{ cairn_owner }}"
+    group: "{{ cairn_owner }}"
+    mode: "0755"
+
+- name: Container unit
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/cairn.container.j2"
+    dest: "{{ cairn_quadlet_dir }}/{{ cairn_name }}.container"
+    owner: "{{ cairn_owner }}"
+    group: "{{ cairn_owner }}"
+    mode: "0644"
+  register: cairn_unit
+
+# The dry run prints every Quadlet of the user, other services' settings included:
+# keep it out of the job log and report only the error lines.
+- name: Quadlet dry run (user)
+  ansible.builtin.command: /usr/libexec/podman/quadlet -dryrun -user
+  become: true
+  become_user: "{{ cairn_owner }}"
+  environment: "{{ cairn_user_env }}"
+  register: cairn_dryrun
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Quadlet generator accepts the unit
+  ansible.builtin.assert:
+    that:
+      - cairn_dryrun.rc == 0
+      - cairn_dryrun.stderr is not search('rror')
+    fail_msg: "Quadlet dry run failed (rc {{ cairn_dryrun.rc }}): {{ cairn_dryrun.stderr_lines | select('search', 'rror') | list }}"
+    quiet: true
+
+- name: Reload the user's systemd (runs the Quadlet generator)
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    scope: user
+  become: true
+  become_user: "{{ cairn_owner }}"
+  environment: "{{ cairn_user_env }}"
+  when: cairn_unit is changed  # noqa: no-handler
