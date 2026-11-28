@@ -6,3 +6,6 @@ collections:
   - name: community.general
   - name: containers.podman
   - name: community.crypto
+  - name: ansible.windows
+  - name: netbox.netbox
+  - name: microsoft.ad

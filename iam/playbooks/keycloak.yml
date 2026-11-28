@@ -1,5 +1,5 @@
 ---
-# Deploy (or update) Keycloak (Red Hat build) as a rootless Quadlet on the Podman host,
+# Deploy (or update) Keycloak (upstream, or the Red Hat build via kc_image) as a rootless Quadlet on the Podman host,
 # state on the existing Postgres, published by NPM at https://sso.<domain> (LAN-only).
 # Safe to rerun.
 #   ansible-playbook playbooks/keycloak.yml -e @../site-vars.yml --ask-vault-pass -K

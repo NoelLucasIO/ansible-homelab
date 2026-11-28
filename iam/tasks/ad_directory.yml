@@ -1,0 +1,31 @@
+---
+- name: OU {{ ad_ou }}
+  microsoft.ad.ou:
+    name: "{{ ad_ou }}"
+    path: "{{ ad_base_dn }}"
+    description: "Lab users, groups and service accounts (iam)"
+    state: present
+
+- name: Groups
+  microsoft.ad.group:
+    name: "{{ item }}"
+    path: "OU={{ ad_ou }},{{ ad_base_dn }}"
+    scope: global
+    category: security
+    state: present
+  loop: "{{ ad_groups }}"
+
+# Read-only bind for Keycloak's LDAP federation: an ordinary user can read the directory.
+- name: Keycloak bind account {{ ad_kc_bind_user }}
+  microsoft.ad.user:
+    name: "{{ ad_kc_bind_user }}"
+    sam_account_name: "{{ ad_kc_bind_user }}"
+    upn: "{{ ad_kc_bind_user }}@{{ ad_domain }}"
+    path: "OU={{ ad_ou }},{{ ad_base_dn }}"
+    description: "Keycloak LDAP federation bind (read-only)"
+    password: "{{ ad_kc_bind_password }}"
+    update_password: on_create
+    password_never_expires: true
+    user_cannot_change_password: true
+    enabled: true
+    state: present

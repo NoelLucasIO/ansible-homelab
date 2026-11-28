@@ -1,0 +1,43 @@
+---
+# NIOS stays authoritative for {{ iam_domain }} and delegates the AD zone to the DC. NIOS,
+# Technitium (its secondary) and gw's Unbound all resolve through the delegation.
+- name: NIOS delegation
+  module_defaults:
+    ansible.builtin.uri:
+      user: "{{ nios_api_user }}"
+      password: "{{ nios_api_password }}"
+      force_basic_auth: true
+      validate_certs: false
+      body_format: json
+      return_content: true
+      status_code: [200, 201]
+      timeout: 60
+  block:
+    - name: Existing delegation for {{ ad_domain }}
+      ansible.builtin.uri:
+        url: "{{ nios_wapi }}/zone_delegated?fqdn={{ ad_domain }}&_return_fields=fqdn,delegate_to"
+      register: ad_zd
+
+    - name: Delegate the AD zone to {{ ad_dc_fqdn }}
+      ansible.builtin.uri:
+        url: "{{ nios_wapi }}/zone_delegated"
+        method: POST
+        status_code: [201]
+        body:
+          fqdn: "{{ ad_domain }}"
+          view: default
+          delegate_to: [{name: "{{ ad_dc_fqdn }}", address: "{{ ad_dc_ip }}"}]
+          comment: "{{ ad_record_comment }}"
+      changed_when: true
+      when: ad_zd.json | length == 0
+
+    - name: Point an existing delegation at this DC
+      ansible.builtin.uri:
+        url: "{{ nios_wapi }}/{{ ad_zd.json[0]._ref }}"
+        method: PUT
+        body:
+          delegate_to: [{name: "{{ ad_dc_fqdn }}", address: "{{ ad_dc_ip }}"}]
+      changed_when: true
+      when:
+        - ad_zd.json | length > 0
+        - (ad_zd.json[0].delegate_to | map(attribute='address') | list) != [ad_dc_ip]

@@ -1,0 +1,32 @@
+---
+- name: DC answers for its own zone
+  ansible.builtin.command: "dig @{{ ad_dc_ip }} +short SRV _ldap._tcp.{{ ad_domain }}"
+  register: ad_srv_direct
+  changed_when: false
+  until: ad_dc_fqdn in ad_srv_direct.stdout
+  retries: 20
+  delay: 15
+
+- name: Discovery through NIOS (follows the delegation)
+  ansible.builtin.command: "dig @{{ nios_ip }} +short SRV _ldap._tcp.{{ ad_domain }}"
+  register: ad_srv_nios
+  changed_when: false
+  until: ad_dc_fqdn in ad_srv_nios.stdout
+  retries: 10
+  delay: 10
+
+- name: LDAPS chains to the lab root on {{ ad_dc_fqdn }}
+  ansible.builtin.command: >-
+    openssl s_client -connect {{ ad_dc_ip }}:636 -servername {{ ad_dc_fqdn }}
+    -verify_hostname {{ ad_dc_fqdn }} -CAfile {{ pki_data }}/certs/root_ca.crt -verify_return_error -brief
+  register: ad_ldaps
+  changed_when: false
+  until: ad_ldaps.rc == 0
+  retries: 10
+  delay: 15
+
+- name: Next step
+  ansible.builtin.debug:
+    msg: >-
+      {{ ad_dc_fqdn }} ({{ ad_dc_ip }}) is the DC for {{ ad_domain }}; LDAPS verified against the lab
+      root. Next: Keycloak LDAP federation (ldaps://{{ ad_dc_fqdn }}, bind {{ ad_kc_bind_user }}@{{ ad_domain }}).

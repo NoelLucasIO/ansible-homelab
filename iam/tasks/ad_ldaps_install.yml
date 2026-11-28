@@ -1,0 +1,45 @@
+---
+# issue-pfx.yml wrote <pki_data>/issued/<cn>/<cn>-<UTC stamp>.pfx; take the newest.
+- name: Newest bundle for {{ hostvars[ad_dc_host].ad_export.fqdn }}
+  ansible.builtin.find:
+    paths: "{{ pki_data }}/issued/{{ hostvars[ad_dc_host].ad_export.fqdn }}"
+    patterns: "*.pfx"
+  register: ad_pfx_files
+  when: hostvars[ad_dc_host].ad_ldaps_needed | bool
+
+- name: Read it (in memory only)
+  ansible.builtin.slurp:
+    src: "{{ (ad_pfx_files.files | sort(attribute='mtime') | last).path }}"
+  register: ad_pfx
+  no_log: true
+  when: hostvars[ad_dc_host].ad_ldaps_needed | bool
+
+# AD DS serves LDAPS with a Server Authentication certificate for its FQDN from the machine
+# store; renewServerCertificate makes it pick up the new one without a restart.
+- name: Import into LocalMachine\My on the DC, retire older ones, reload LDAPS
+  ansible.windows.win_powershell:
+    parameters:
+      Pfx: "{{ ad_pfx.content }}"
+      Password: "{{ hostvars['localhost'].ad_pfx_password }}"
+      Fqdn: "{{ hostvars[ad_dc_host].ad_export.fqdn }}"
+    script: |
+      param([string]$Pfx, [string]$Password, [string]$Fqdn)
+      $file = Join-Path $env:TEMP ("ldaps-" + [guid]::NewGuid() + ".pfx")
+      try {
+          [IO.File]::WriteAllBytes($file, [Convert]::FromBase64String($Pfx))
+          $secure = ConvertTo-SecureString $Password -AsPlainText -Force
+          $new = Import-PfxCertificate -FilePath $file -CertStoreLocation Cert:\LocalMachine\My -Password $secure |
+                 Where-Object { $_.HasPrivateKey } | Select-Object -First 1
+      } finally { Remove-Item $file -Force -ErrorAction SilentlyContinue }
+      Get-ChildItem Cert:\LocalMachine\My |
+          Where-Object { $_.DnsNameList.Unicode -contains $Fqdn -and $_.Thumbprint -ne $new.Thumbprint } |
+          Remove-Item
+      $dse = [ADSI]'LDAP://localhost/rootDSE'
+      $dse.Put('renewServerCertificate', 1)
+      $dse.SetInfo()
+      $Ansible.Changed = $true
+      $new.Thumbprint
+  delegate_to: "{{ ad_dc_host }}"
+  become: false
+  no_log: true
+  when: hostvars[ad_dc_host].ad_ldaps_needed | bool

@@ -8,13 +8,21 @@
 iam_domain: "{{ vm_domain | default('example.com') }}"   # shares ipam-vm's domain when set
 iam_tz: America/New_York
 
-# --- Directory: Active Directory (Windows Server 2025 DC VM, next phase) -----------
-ad_domain: "ad.{{ iam_domain }}"          # AD DNS domain (a delegated subdomain; NIOS keeps the parent)
+# --- Directory: Active Directory (Windows Server 2025 DC, built by ipam-vm vm_os=ws2025) --
+ad_domain: "ad.{{ iam_domain }}"          # AD DNS domain, delegated from NIOS (NIOS keeps the parent)
 ad_netbios: LAB
-ad_dc_fqdn: "dc01.{{ ad_domain }}"
-ad_dc_ip: 192.0.2.31                      # from NIOS IPAM
-# Keycloak binds with a read-only service account (LDAP federation, LDAPS 636)
-ad_kc_bind_user: svc-keycloak
+ad_dc_name: dc01                          # VM / computer name (15 characters at most)
+ad_dc_fqdn: "{{ ad_dc_name }}.{{ ad_domain }}"
+ad_dc_vcpus: 2
+ad_dc_memory_mb: 4096
+ad_dc_disk_gb: 64
+ad_base_dn: "DC={{ ad_domain.split('.') | join(',DC=') }}"
+ad_ou: Lab                                # OU for lab users, groups and service accounts
+ad_groups: [lab-admins, lab-users]
+ad_kc_bind_user: svc-keycloak             # Keycloak's read-only LDAP bind account
+ad_dns_forwarders: ["{{ nios_ip }}"]      # the DC forwards everything else to NIOS
+ad_ldaps_days: 365                        # LDAPS certificate from the lab CA (pki/ issue-pfx)
+ad_record_comment: "iam: managed by Ansible"
 
 # --- Entra ID (free tenant, Azure free account): brokered into Keycloak over OIDC -----
 entra_tenant_id: CHANGE_ME
@@ -26,9 +34,10 @@ kc_owner: "{{ pki_owner | default('CHANGE_ME') }}"   # owner of the rootless pos
 kc_name: keycloak                         # container / unit / podman secret prefix
 kc_fqdn: "sso.{{ iam_domain }}"
 kc_ip: "{{ npm_ip | default('192.0.2.45') }}"       # the Podman host; NPM must run there too
-# RHBK needs a registry.redhat.io login (Red Hat Developer account / registry service
-# account, in the vault/credential). Upstream alternative: quay.io/keycloak/keycloak:26.7
-kc_image: registry.redhat.io/rhbk/keycloak-rhel9:26.6
+# Upstream Keycloak (quay.io, no login). For the Red Hat build instead:
+#   kc_image: registry.redhat.io/rhbk/keycloak-rhel9:26.6   (needs kc_registry_user/_password)
+# Upgrades are one-way (the schema migrates on first start): back up the keycloak DB first.
+kc_image: quay.io/keycloak/keycloak:26.8.2
 kc_registry: registry.redhat.io
 kc_registry_login: "{{ kc_image is match('registry.redhat.io/') }}"
 kc_min_podman: "5.0"

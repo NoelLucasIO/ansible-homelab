@@ -1,0 +1,32 @@
+---
+- name: Lab root CA in the machine's Trusted Root store
+  ansible.windows.win_powershell:
+    parameters:
+      Pem: "{{ pki_root_ca_pem }}"
+    script: |
+      param([string]$Pem)
+      $b64 = $Pem -replace '-----[^-]+-----', '' -replace '\s', ''
+      $root = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String($b64))
+      if (Test-Path "Cert:\LocalMachine\Root\$($root.Thumbprint)") { $Ansible.Changed = $false; return }
+      $store = [System.Security.Cryptography.X509Certificates.X509Store]::new('Root', 'LocalMachine')
+      $store.Open('ReadWrite'); $store.Add($root); $store.Close()
+      $Ansible.Changed = $true
+
+- name: Days left on the current LDAPS certificate for {{ ad_dc_fqdn }}
+  ansible.windows.win_powershell:
+    parameters:
+      Fqdn: "{{ ad_dc_fqdn }}"
+    script: |
+      param([string]$Fqdn)
+      $Ansible.Changed = $false
+      $c = Get-ChildItem Cert:\LocalMachine\My |
+           Where-Object { $_.HasPrivateKey -and $_.DnsNameList.Unicode -contains $Fqdn } |
+           Sort-Object NotAfter -Descending | Select-Object -First 1
+      if ($c) { [int]($c.NotAfter - (Get-Date)).TotalDays } else { -1 }
+  register: ad_ldaps_days_left
+
+# Facts (unlike role defaults) are visible to the next plays through hostvars.
+- name: Issue a new certificate only when needed; names for the next plays
+  ansible.builtin.set_fact:
+    ad_ldaps_needed: "{{ (ad_ldaps_days_left.output | first | int) < 30 }}"
+    ad_export: {fqdn: "{{ ad_dc_fqdn }}", domain: "{{ ad_domain }}"}

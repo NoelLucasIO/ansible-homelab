@@ -1,0 +1,88 @@
+---
+# Phase 2: the lab's Active Directory domain controller.
+#   1. ipam-vm builds the VM (vm_os=ws2025: NIOS address, unattended install, baseline_windows)
+#   2. promote it to the first DC of a new forest (ad.<domain>), DNS forwarding to NIOS
+#   3. OU, groups and Keycloak's bind account
+#   4. LDAPS certificate from the lab CA (pki/ issue-pfx), lab root trusted
+#   5. NIOS delegates ad.<domain> to the DC; verify SRV discovery and LDAPS from the Podman host
+# Safe to rerun: an existing VM is reused, promotion and objects are idempotent, and a new
+# LDAPS certificate is only issued when the current one is missing or within 30 days of expiry.
+#   ansible-playbook playbooks/ad-dc.yml -e @../site-vars.yml --ask-vault-pass -K -e kc_host=fedora
+# AAP: job template "AD DC deploy" (aap-setup.yml).
+
+- name: Build the DC VM with ipam-vm
+  ansible.builtin.import_playbook: ../../ipam-vm/playbooks/provision.yml
+  vars:
+    nios_kvm_host: "{{ kc_host | default('fedora') }}"
+    vm_name: "{{ ad_dc_name | default('dc01') }}"
+    vm_os: ws2025
+    vm_vcpus: "{{ ad_dc_vcpus | default(2) }}"
+    vm_memory_mb: "{{ ad_dc_memory_mb | default(4096) }}"
+    vm_disk_gb: "{{ ad_dc_disk_gb | default(64) }}"
+
+- name: Promote the domain controller
+  hosts: new_vm_windows
+  gather_facts: false
+  roles:
+    - iam_defaults
+  tasks:
+    - name: 1. Forest, domain, DNS
+      ansible.builtin.import_tasks: ../tasks/ad_promote.yml
+      tags: [promote]
+
+    - name: 2. OU, groups, Keycloak bind account
+      ansible.builtin.import_tasks: ../tasks/ad_directory.yml
+      tags: [directory]
+
+    - name: 3. Lab root trusted; is a new LDAPS certificate needed?
+      ansible.builtin.import_tasks: ../tasks/ad_ldaps_check.yml
+      tags: [ldaps]
+
+- name: One-time export password for the LDAPS bundle
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Random PFX password (lives only in this job)
+      ansible.builtin.set_fact:
+        ad_pfx_password: "{{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}"
+      no_log: true
+      tags: [ldaps]
+
+- name: Issue the LDAPS certificate from the lab CA
+  ansible.builtin.import_playbook: ../../pki/playbooks/issue-pfx.yml
+  vars:
+    # Points at a host that doesn't exist (play skipped) when the DC's certificate is still good.
+    pki_host: >-
+      {{ (kc_host | default('fedora'))
+         if hostvars[groups['new_vm_windows'][0]].ad_ldaps_needed | default(true) | bool
+         else 'ldaps-certificate-still-valid' }}
+    pki_pfx_cn: "{{ hostvars[groups['new_vm_windows'][0]].ad_export.fqdn }}"
+    pki_pfx_sans: >-
+      {{ hostvars[groups['new_vm_windows'][0]].ad_export.domain }},{{ groups['new_vm_windows'][0] }},{{
+         hostvars[groups['new_vm_windows'][0]].ansible_host }}
+    pki_pfx_days: "{{ ad_ldaps_days | default(365) }}"
+    pki_pfx_password: "{{ hostvars['localhost'].ad_pfx_password }}"
+
+- name: Install the LDAPS certificate, delegate the zone, verify
+  hosts: "{{ kc_host | default('fedora') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - iam_defaults
+    - ../../pki/playbooks/roles/pki_defaults
+  vars:
+    ad_dc_host: "{{ groups['new_vm_windows'][0] }}"
+    ad_dc_ip: "{{ hostvars[groups['new_vm_windows'][0]].ansible_host }}"
+  tasks:
+    - name: 4. LDAPS certificate onto the DC
+      ansible.builtin.import_tasks: ../tasks/ad_ldaps_install.yml
+      tags: [ldaps]
+
+    - name: 5. NIOS delegation of the AD zone
+      ansible.builtin.import_tasks: ../tasks/ad_delegation.yml
+      tags: [dns]
+
+    - name: 6. Verify (SRV discovery, LDAPS chain to the lab root)
+      ansible.builtin.import_tasks: ../tasks/ad_verify.yml
+      tags: [verify]

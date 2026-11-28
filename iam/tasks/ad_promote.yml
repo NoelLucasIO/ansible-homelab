@@ -1,0 +1,45 @@
+---
+- name: Secrets are filled in (AAP credential "IAM secrets", or group_vars/all/vault.yml)
+  ansible.builtin.assert:
+    that: lookup('vars', item, default='CHANGE_ME') != 'CHANGE_ME'
+    fail_msg: "{{ item }} is missing or CHANGE_ME. See playbooks/group_vars/all/vault.yml.example."
+    quiet: true
+  loop: [ad_admin_password, ad_kc_bind_password]
+  no_log: true
+
+- name: Passwords are long and complex enough for AD (20+, upper, lower, digit)
+  ansible.builtin.assert:
+    that:
+      - lookup('vars', item) | length >= 20
+      - lookup('vars', item) is search('[A-Z]')
+      - lookup('vars', item) is search('[a-z]')
+      - lookup('vars', item) is search('[0-9]')
+    fail_msg: "{{ item }} must be 20+ characters with upper case, lower case and a digit."
+    quiet: true
+  loop: [ad_admin_password, ad_kc_bind_password]
+  no_log: true
+
+# First DC of a new forest. Local accounts (the automation user included) become domain
+# accounts, so SSH with the same key keeps working after the reboot.
+- name: Promote to the first domain controller of {{ ad_domain }}
+  microsoft.ad.domain:
+    dns_domain_name: "{{ ad_domain }}"
+    domain_netbios_name: "{{ ad_netbios }}"
+    safe_mode_password: "{{ ad_admin_password }}"
+    install_dns: true
+    reboot: true
+  register: ad_domain_result
+
+- name: DNS forwarders (everything outside the AD zone goes to NIOS)
+  ansible.windows.win_powershell:
+    parameters:
+      Forwarders: "{{ ad_dns_forwarders }}"
+    script: |
+      param([string[]]$Forwarders)
+      $current = @((Get-DnsServerForwarder).IPAddress | ForEach-Object { $_.IPAddressToString })
+      if (Compare-Object $current $Forwarders) {
+          Set-DnsServerForwarder -IPAddress $Forwarders
+          $Ansible.Changed = $true
+      } else {
+          $Ansible.Changed = $false
+      }

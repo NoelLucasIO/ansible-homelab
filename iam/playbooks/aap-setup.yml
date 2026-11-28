@@ -1,7 +1,9 @@
 ---
 # Brings AAP in line with the iam project (controller API, built-in modules only). Idempotent.
-#   * job template "Keycloak deploy", with a survey, the machine credential, homelab-secrets
-#     (NIOS and NPM logins) and "IAM secrets" (Keycloak + registry.redhat.io) attached
+#   * credential type "IAM AD secrets" (created once; you create the credential)
+#   * job templates "Keycloak deploy" and "AD DC deploy", with surveys, the machine credential,
+#     homelab-secrets (NIOS and NPM logins), "IAM secrets" and, for the DC, "IAM AD secrets"
+#     and homelab-windows (ipam-vm's Windows VM secrets)
 #
 #   ansible-playbook playbooks/aap-setup.yml -e @../hcp-vm/aap.local.yml -e @../site-vars.yml
 #   (aap.local.yml, git-ignored: aap_url and aap_token, or aap_user + aap_password)
@@ -18,8 +20,17 @@
     aap_machine_credential: homelab-ssh
     iam_aap_secrets_credential: homelab-secrets      # nios_api_password, npm_identity, npm_secret
     iam_aap_iam_credential: IAM secrets              # kc_* passwords, registry.redhat.io user + token
+    iam_aap_windows_credential: homelab-windows      # ipam-vm "Windows VM secrets" (optional)
     iam_aap_kc_host: "fedora.{{ iam_domain }}"       # survey default: the Podman host in the AAP inventory
-    aap_ee: ""                                       # execution environment name; blank = default
+    iam_aap_ad_credential: IAM AD secrets            # ad_admin_password, ad_kc_bind_password
+    # A separate type: AAP refuses input changes on a credential type that is in use.
+    iam_ad_fields:
+      - {id: ad_admin_password, label: AD DSRM / recovery password, type: string, secret: true}
+      - {id: ad_kc_bind_password, label: AD svc-keycloak bind password, type: string, secret: true}
+    iam_ad_injectors:                                # !unsafe: AAP fills these in, not this play
+      ad_admin_password: !unsafe "{{ ad_admin_password }}"
+      ad_kc_bind_password: !unsafe "{{ ad_kc_bind_password }}"
+    aap_optional_credentials: ["{{ iam_aap_windows_credential }}", "{{ iam_aap_ad_credential }}"]
   module_defaults:
     ansible.builtin.uri:
       headers: "{{ {'Authorization': 'Bearer ' ~ aap_token} if aap_token | default('') | length > 0 else omit }}"
@@ -74,6 +85,34 @@
         fail_msg: "Project sync {{ aap_sync_job.json.status }}; see project update {{ aap_sync.json.id }} in AAP."
         quiet: true
 
+    - name: Credential type "{{ iam_aap_ad_credential }}" exists?
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credential_types/?name={{ iam_aap_ad_credential | urlencode }}"
+      register: iam_ct
+
+    - name: Create the credential type "{{ iam_aap_ad_credential }}"
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credential_types/"
+        method: POST
+        body:
+          name: "{{ iam_aap_ad_credential }}"
+          kind: cloud
+          description: Active Directory secrets for the iam project (ad-dc.yml)
+          inputs:
+            fields: "{{ iam_ad_fields }}"
+            required: [ad_admin_password, ad_kc_bind_password]
+          injectors:
+            extra_vars: "{{ iam_ad_injectors }}"
+      changed_when: true
+      when: iam_ct.json.count == 0
+
+    - name: Reminder
+      ansible.builtin.debug:
+        msg: >-
+          Create a credential named "{{ iam_aap_ad_credential }}" of that type (both passwords 20+ chars,
+          upper/lower/digit), then rerun this playbook to attach it to "AD DC deploy".
+      when: iam_ct.json.count == 0
+
     - name: Execution environment id
       ansible.builtin.uri:
         url: "{{ aap_api }}/execution_environments/?name={{ aap_ee | urlencode }}"
@@ -85,10 +124,16 @@
       loop:
         - name: Keycloak deploy
           playbook: iam/playbooks/keycloak.yml
-          description: Deploy or update Keycloak (RHBK) at https://{{ kc_fqdn }} as a rootless quadlet, state on Postgres
+          description: Deploy or update Keycloak at https://{{ kc_fqdn }} as a rootless quadlet, state on Postgres
           timeout: 1800
           survey: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-keycloak.yml.j2') | from_yaml }}"
           extra_credentials: ["{{ iam_aap_iam_credential }}"]
+        - name: AD DC deploy
+          playbook: iam/playbooks/ad-dc.yml
+          description: Build dc01 with ipam-vm (ws2025), promote it to the DC of {{ ad_domain }}, LDAPS from the lab CA, NIOS delegation
+          timeout: 10800                                 # first run builds the Windows golden image
+          survey: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-keycloak.yml.j2') | from_yaml }}"
+          extra_credentials: ["{{ iam_aap_iam_credential }}", "{{ iam_aap_ad_credential }}", "{{ iam_aap_windows_credential }}"]
       loop_control:
         loop_var: aap_jt
         label: "{{ aap_jt.name }}"
