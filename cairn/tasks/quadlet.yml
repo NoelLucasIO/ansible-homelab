@@ -53,4 +53,6 @@
   become: true
   become_user: "{{ cairn_owner }}"
   environment: "{{ cairn_user_env }}"
-  when: cairn_unit is changed  # noqa: no-handler
+  # Also when systemd doesn't know the unit yet: a run that wrote the file but stopped before
+  # this reload leaves it unchanged next time, and the start would find no cairn.service.
+  when: cairn_unit is changed or cairn_state.status.LoadState | default('not-found') != 'loaded'  # noqa: no-handler
