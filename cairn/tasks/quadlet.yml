@@ -28,13 +28,23 @@
   failed_when: false
   no_log: true
 
+# On a host where /etc/containers/systemd is root-only (0750), the user generator can't read
+# the system-wide drop-in dirs and exits 1 for every rootless Quadlet, although it still
+# generates them. So: our unit must be in the output, and the only errors allowed are those.
 - name: Quadlet generator accepts the unit
   ansible.builtin.assert:
     that:
-      - cairn_dryrun.rc == 0
-      - cairn_dryrun.stderr is not search('rror')
-    fail_msg: "Quadlet dry run failed (rc {{ cairn_dryrun.rc }}): {{ cairn_dryrun.stderr_lines | select('search', 'rror') | list }}"
+      - ('---' ~ cairn_name ~ '.service---') in cairn_dryrun.stdout
+      - cairn_dryrun_errors | length == 0
+    fail_msg: >-
+      Quadlet didn't generate {{ cairn_name }}.service (rc {{ cairn_dryrun.rc }}):
+      {{ cairn_dryrun_errors if cairn_dryrun_errors | length else 'no error lines; unit missing from the output' }}
     quiet: true
+  vars:
+    cairn_dryrun_errors: >-
+      {{ cairn_dryrun.stderr_lines | select('search', 'rror')
+         | reject('search', '/etc/containers/systemd.*permission denied')
+         | reject('search', 'processing encountered some errors') | list }}
 
 - name: Reload the user's systemd (runs the Quadlet generator)
   ansible.builtin.systemd_service:
