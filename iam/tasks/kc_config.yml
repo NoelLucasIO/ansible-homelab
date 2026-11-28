@@ -1,0 +1,45 @@
+---
+- name: Logged in to {{ kc_registry }}?
+  ansible.builtin.command: podman login --get-login {{ kc_registry }}
+  become: true
+  become_user: "{{ kc_owner }}"
+  environment: "{{ kc_user_env }}"
+  register: kc_registry_state
+  changed_when: false
+  failed_when: false
+  when: kc_registry_login | bool
+
+- name: Registry login (rootless, owner's auth file), {{ kc_registry }}
+  containers.podman.podman_login:
+    registry: "{{ kc_registry }}"
+    username: "{{ kc_registry_user }}"
+    password: "{{ kc_registry_password }}"
+  become: true
+  become_user: "{{ kc_owner }}"
+  environment: "{{ kc_user_env }}"
+  no_log: true
+  when: kc_registry_login | bool and kc_registry_state.rc != 0
+
+- name: Image
+  containers.podman.podman_image:
+    name: "{{ kc_image }}"
+  become: true
+  become_user: "{{ kc_owner }}"
+  environment: "{{ kc_user_env }}"
+  register: kc_image_pull
+
+# Rootless Podman secrets, injected as environment variables; never in the unit file.
+- name: Podman secrets
+  containers.podman.podman_secret:
+    name: "{{ item.name }}"
+    data: "{{ item.value }}"
+    state: present
+  loop:
+    - { name: "{{ kc_name }}-db-password", value: "{{ kc_db_password }}" }
+    - { name: "{{ kc_name }}-admin-password", value: "{{ kc_admin_password }}" }
+  loop_control: { label: "{{ item.name }}" }
+  become: true
+  become_user: "{{ kc_owner }}"
+  environment: "{{ kc_user_env }}"
+  register: kc_secrets
+  no_log: true

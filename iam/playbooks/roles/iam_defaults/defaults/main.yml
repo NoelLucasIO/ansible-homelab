@@ -1,0 +1,60 @@
+---
+# Defaults only. Role defaults have the lowest precedence, so anything set in the
+# inventory (AAP inventory variables included) or with -e overrides them.
+# Addresses use the RFC 5737 documentation ranges and example.com: set real values
+# in your inventory (see inventory.example.yml).
+
+# --- Names -------------------------------------------------------------------------
+iam_domain: "{{ vm_domain | default('example.com') }}"   # shares ipam-vm's domain when set
+iam_tz: America/New_York
+
+# --- Directory: Active Directory (Windows Server 2025 DC VM, next phase) -----------
+ad_domain: "ad.{{ iam_domain }}"          # AD DNS domain (a delegated subdomain; NIOS keeps the parent)
+ad_netbios: LAB
+ad_dc_fqdn: "dc01.{{ ad_domain }}"
+ad_dc_ip: 192.0.2.31                      # from NIOS IPAM
+# Keycloak binds with a read-only service account (LDAP federation, LDAPS 636)
+ad_kc_bind_user: svc-keycloak
+
+# --- Entra ID (free tenant, Azure free account): brokered into Keycloak over OIDC -----
+entra_tenant_id: CHANGE_ME
+entra_client_id: CHANGE_ME                # app registration for Keycloak (secret in the vault)
+
+# --- Keycloak (Red Hat build of Keycloak) on the Podman host -------------------------
+kc_host: fedora                           # inventory name of the Podman host
+kc_owner: CHANGE_ME                       # owner of the rootless postgres Quadlet (lingering on)
+kc_name: keycloak                         # container / unit / podman secret prefix
+kc_fqdn: "sso.{{ iam_domain }}"
+kc_ip: 192.0.2.45                         # the Podman host (NPM runs there too)
+# RHBK needs a registry.redhat.io login (Red Hat Developer account / registry service
+# account, in the vault/credential). Upstream alternative: quay.io/keycloak/keycloak:26.7
+kc_image: registry.redhat.io/rhbk/keycloak-rhel9:26.6
+kc_registry: registry.redhat.io
+kc_registry_login: "{{ kc_image is match('registry.redhat.io/') }}"
+kc_min_podman: "5.0"
+
+# Ports (Network=host). 8080/8180/9000 are busy on the lab host; both stay on loopback.
+kc_http_port: 8480                        # NPM -> http://127.0.0.1:8480
+kc_mgmt_port: 9480                        # /health, /metrics (Prometheus on the same host)
+kc_bind: 127.0.0.1
+
+kc_bootstrap_admin: tmp-admin             # temporary master-realm admin; replace after first login
+kc_jvm_heap: "-Xms512m -Xmx1g"
+
+# Database on the existing rootless PostgreSQL Quadlet (Network=host on 5432)
+kc_pg_container: postgres
+kc_pg_host: 127.0.0.1
+kc_pg_port: 5432
+kc_db: keycloak
+kc_db_user: keycloak
+
+# --- Reverse proxy and DNS (same variables as pki/ipam-vm/vigil) ---------------------
+nios_ip: 192.0.2.25
+nios_wapi: "https://{{ nios_ip }}/wapi/v2.12"
+nios_api_user: aap-ipam                   # password: nios_api_password (secret)
+npm_api: http://192.0.2.45:81/api
+npm_ip: 192.0.2.45
+npm_cert_domain: "*.{{ iam_domain }}"
+npm_access_list_name: "LAN-only"
+iam_dns_resolver: 192.0.2.1               # the resolver clients use
+iam_record_comment: "iam: managed by Ansible"

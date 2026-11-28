@@ -1,0 +1,22 @@
+---
+# Same pattern as pki/: psql runs inside the Postgres container as its owner, so no
+# superuser password is needed; the SQL (with the password) goes in on stdin.
+- name: Role and database on {{ kc_pg_container }}
+  ansible.builtin.command:
+    cmd: podman exec -i {{ kc_pg_container }} psql -U postgres -v ON_ERROR_STOP=1 -X
+    stdin: "{{ lookup('ansible.builtin.template', (playbook_dir | dirname) ~ '/templates/db.sql.j2') }}"
+    chdir: /
+  become: true
+  become_user: "{{ kc_owner }}"
+  environment: "{{ kc_user_env }}"
+  register: kc_db_result
+  changed_when: "'CREATE ROLE' in kc_db_result.stdout or 'CREATE DATABASE' in kc_db_result.stdout"
+  failed_when: false              # reported below with the password masked
+  no_log: true
+
+- name: Database step failed (password masked)
+  ansible.builtin.fail:
+    msg: >-
+      rc={{ kc_db_result.rc }}: {{ (kc_db_result.stderr | default('') ~ ' ' ~ kc_db_result.stdout | default(''))
+        | replace(kc_db_password, '***') | regex_replace("PASSWORD '(?:[^']|'')*'", "PASSWORD '***'") }}
+  when: kc_db_result.rc | default(1) != 0

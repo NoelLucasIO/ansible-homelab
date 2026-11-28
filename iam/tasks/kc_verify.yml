@@ -1,0 +1,21 @@
+---
+# Through NPM with the real certificate, pinned to the NPM address so a cached NXDOMAIN
+# on the host's resolver can't fail it.
+- name: OIDC discovery for the master realm via https://{{ kc_fqdn }}
+  ansible.builtin.command: >-  # noqa: command-instead-of-module (curl --resolve pins NPM; uri has no equivalent)
+    curl -fsS --max-time 20 --resolve {{ kc_fqdn }}:443:{{ npm_ip }}
+    https://{{ kc_fqdn }}/realms/master/.well-known/openid-configuration
+  register: kc_discovery
+  changed_when: false
+
+- name: Issuer is the public URL (hostname and proxy headers are right)
+  ansible.builtin.assert:
+    that: (kc_discovery.stdout | from_json).issuer == 'https://' ~ kc_fqdn ~ '/realms/master'
+    fail_msg: "issuer is {{ (kc_discovery.stdout | from_json).issuer }}"
+    quiet: true
+
+- name: Next step
+  ansible.builtin.debug:
+    msg: >-
+      Keycloak is up at https://{{ kc_fqdn }}/admin. Log in as {{ kc_bootstrap_admin }},
+      create a permanent admin (YubiKey WebAuthn), then delete {{ kc_bootstrap_admin }}.

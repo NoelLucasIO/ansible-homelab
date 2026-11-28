@@ -1,0 +1,94 @@
+---
+# https://sso.<domain> -> http://127.0.0.1:<kc_http_port>, wildcard certificate, LAN-only.
+- name: NPM proxy host
+  ansible.builtin.include_tasks: npm_login.yml
+
+- name: Certificates and access lists
+  ansible.builtin.uri:
+    url: "{{ npm_api }}/nginx/{{ item }}"
+    headers: "{{ npm_headers }}"
+    return_content: true
+  loop: [certificates, access-lists]
+  register: npm_lookup
+
+- name: Pick the wildcard certificate (newest) and the LAN-only list
+  ansible.builtin.set_fact:
+    npm_cert_id: "{{ (npm_lookup.results[0].json | selectattr('domain_names', 'contains', npm_cert_domain)
+                      | sort(attribute='expires_on') | last).id }}"
+    npm_acl_id: "{{ (npm_lookup.results[1].json | selectattr('name', 'equalto', npm_access_list_name) | first).id }}"
+
+# Keycloak's cookies and tokens outgrow nginx's default proxy buffers ("upstream sent too
+# big header"), hence the advanced config.
+- name: Proxy host {{ kc_fqdn }}
+  ansible.builtin.uri:
+    url: "{{ npm_api }}/nginx/proxy-hosts"
+    method: POST
+    headers: "{{ npm_headers }}"
+    body_format: json
+    status_code: [200, 201]
+    body:
+      domain_names: ["{{ kc_fqdn }}"]
+      forward_scheme: http
+      forward_host: 127.0.0.1                # NPM runs with Network=host
+      forward_port: "{{ kc_http_port | int }}"
+      certificate_id: "{{ npm_cert_id | int }}"
+      access_list_id: "{{ npm_acl_id | int }}"
+      ssl_forced: true
+      http2_support: true
+      block_exploits: true
+      allow_websocket_upgrade: false
+      caching_enabled: false
+      hsts_enabled: false
+      hsts_subdomains: false
+      advanced_config: |
+        proxy_buffer_size 128k;
+        proxy_buffers 4 256k;
+        proxy_busy_buffers_size 256k;
+      locations: []
+      meta: { letsencrypt_agree: false, dns_challenge: false }
+  changed_when: true
+  when: npm_hosts.json | selectattr('domain_names', 'contains', kc_fqdn) | list | length == 0
+
+- name: NIOS A record
+  module_defaults:
+    ansible.builtin.uri:
+      user: "{{ nios_api_user }}"
+      password: "{{ nios_api_password }}"
+      force_basic_auth: true
+      validate_certs: false
+      body_format: json
+      return_content: true
+      status_code: [200, 201]
+      timeout: 60
+  block:
+    - name: Existing record
+      ansible.builtin.uri:
+        url: "{{ nios_wapi }}/record:a?name={{ kc_fqdn }}"
+      register: kc_a
+
+    - name: A record -> {{ kc_ip }}
+      ansible.builtin.uri:
+        url: "{{ nios_wapi }}/record:a"
+        method: POST
+        status_code: [201]
+        body:
+          name: "{{ kc_fqdn }}"
+          ipv4addr: "{{ kc_ip }}"
+          view: default
+          comment: "{{ iam_record_comment }}"
+      changed_when: true
+      when: kc_a.json | length == 0
+
+    - name: Existing record points elsewhere
+      ansible.builtin.assert:
+        that: kc_a.json | length == 0 or (kc_a.json | map(attribute='ipv4addr') | list) == [kc_ip]
+        fail_msg: "{{ kc_fqdn }} already exists in NIOS with {{ kc_a.json | map(attribute='ipv4addr') | list }}; expected {{ kc_ip }}."
+        quiet: true
+
+- name: Name resolves on NIOS (authoritative)
+  ansible.builtin.command: dig @{{ nios_ip }} +short {{ kc_fqdn }}
+  register: kc_dig
+  changed_when: false
+  until: kc_ip in kc_dig.stdout
+  retries: 10
+  delay: 6

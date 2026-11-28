@@ -1,0 +1,42 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Keycloak (Red Hat build): lab SSO at https://{{ kc_fqdn }}
+Wants=postgres.service
+After=postgres.service
+
+[Container]
+ContainerName={{ kc_name }}
+Image={{ kc_image }}
+Network=host
+LogDriver=journald
+Environment=TZ={{ iam_tz }}
+Environment="JAVA_OPTS_KC_HEAP={{ kc_jvm_heap }}"
+# First start only: creates a temporary master-realm admin. Replace it after first login.
+Environment=KC_BOOTSTRAP_ADMIN_USERNAME={{ kc_bootstrap_admin }}
+Secret={{ kc_name }}-admin-password,type=env,target=KC_BOOTSTRAP_ADMIN_PASSWORD
+Secret={{ kc_name }}-db-password,type=env,target=KC_DB_PASSWORD
+# Behind NPM: plain HTTP on loopback, public URL fixed, X-Forwarded-* trusted.
+# Not --optimized: the image builds itself on start (a minute longer, no custom image to keep).
+Exec=start \
+  --hostname=https://{{ kc_fqdn }} \
+  --proxy-headers=xforwarded \
+  --http-enabled=true \
+  --http-host={{ kc_bind }} \
+  --http-port={{ kc_http_port }} \
+  --http-management-port={{ kc_mgmt_port }} \
+  --health-enabled=true \
+  --metrics-enabled=true \
+  --event-metrics-user-enabled=true \
+  --db=postgres \
+  --db-url=jdbc:postgresql://{{ kc_pg_host }}:{{ kc_pg_port }}/{{ kc_db }} \
+  --db-username={{ kc_db_user }} \
+  --log=console \
+  --log-console-output=json
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=600
+
+[Install]
+WantedBy=default.target

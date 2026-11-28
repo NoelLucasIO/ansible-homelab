@@ -1,0 +1,58 @@
+---
+- name: Quadlet directory
+  ansible.builtin.file:
+    path: "{{ kc_quadlet_dir }}"
+    state: directory
+    owner: "{{ kc_owner }}"
+    group: "{{ kc_owner }}"
+    mode: "0755"
+
+- name: Container unit
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/keycloak.container.j2"
+    dest: "{{ kc_quadlet_dir }}/{{ kc_name }}.container"
+    owner: "{{ kc_owner }}"
+    group: "{{ kc_owner }}"
+    mode: "0644"
+  register: kc_unit
+
+# The dry run prints every Quadlet of the user, other services' settings included:
+# keep it out of the job log and report only the error lines.
+- name: Quadlet dry run (user)
+  ansible.builtin.command: /usr/libexec/podman/quadlet -dryrun -user
+  become: true
+  become_user: "{{ kc_owner }}"
+  environment: "{{ kc_user_env }}"
+  register: kc_dryrun
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+# On a host where /etc/containers/systemd is root-only (0750), the user generator can't read
+# the system-wide drop-in dirs and exits 1 for every rootless Quadlet, although it still
+# generates them. So: our unit must be in the output, and the only errors allowed are those.
+- name: Quadlet generator accepts the unit
+  ansible.builtin.assert:
+    that:
+      - ('---' ~ kc_name ~ '.service---') in kc_dryrun.stdout
+      - kc_dryrun_errors | length == 0
+    fail_msg: >-
+      Quadlet didn't generate {{ kc_name }}.service (rc {{ kc_dryrun.rc }}):
+      {{ kc_dryrun_errors if kc_dryrun_errors | length else 'no error lines; unit missing from the output' }}
+    quiet: true
+  vars:
+    kc_dryrun_errors: >-
+      {{ kc_dryrun.stderr_lines | select('search', 'rror')
+         | reject('search', '/etc/containers/systemd.*permission denied')
+         | reject('search', 'processing encountered some errors') | list }}
+
+- name: Reload the user's systemd (runs the Quadlet generator)
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    scope: user
+  become: true
+  become_user: "{{ kc_owner }}"
+  environment: "{{ kc_user_env }}"
+  # Also when systemd doesn't know the unit yet: a run that wrote the file but stopped before
+  # this reload leaves it unchanged next time, and the start would find no service.
+  when: kc_unit is changed or kc_state.status.LoadState | default('not-found') != 'loaded'  # noqa: no-handler

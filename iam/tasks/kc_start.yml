@@ -1,0 +1,22 @@
+---
+# Quadlet units are generated, so they can't be "enabled": [Install] WantedBy= does that.
+- name: Start Keycloak, or restart it when the unit, image or secrets changed
+  ansible.builtin.systemd_service:
+    name: "{{ kc_name }}.service"
+    scope: user
+    state: >-
+      {{ 'restarted' if (kc_state.status.ActiveState | default('') == 'active'
+                         and (kc_unit is changed or kc_image_pull is changed or kc_secrets is changed))
+         else 'started' }}
+  become: true
+  become_user: "{{ kc_owner }}"
+  environment: "{{ kc_user_env }}"
+
+- name: Wait for /health/ready (first start builds and migrates the schema)
+  ansible.builtin.uri:
+    url: "http://{{ kc_bind }}:{{ kc_mgmt_port }}/health/ready"
+    return_content: true
+  register: kc_ready
+  until: kc_ready.status == 200 and kc_ready.json.status | default('') == 'UP'
+  retries: 60
+  delay: 10

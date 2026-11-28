@@ -1,0 +1,10 @@
+-- {{ ansible_managed }}
+-- Keycloak's role and database. Idempotent: creates what is missing, keeps the password in sync.
+{% set pw = kc_db_password | replace("'", "''") %}
+SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', '{{ kc_db_user }}', '{{ pw }}')
+ WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{{ kc_db_user }}')\gexec
+ALTER ROLE "{{ kc_db_user }}" WITH LOGIN PASSWORD '{{ pw }}';
+SELECT format('CREATE DATABASE %I OWNER %I', '{{ kc_db }}', '{{ kc_db_user }}')
+ WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '{{ kc_db }}')\gexec
+REVOKE ALL ON DATABASE "{{ kc_db }}" FROM PUBLIC;
+GRANT CONNECT, TEMPORARY ON DATABASE "{{ kc_db }}" TO "{{ kc_db_user }}";

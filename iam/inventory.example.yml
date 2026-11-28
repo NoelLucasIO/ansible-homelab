@@ -1,0 +1,16 @@
+---
+# Copy to inventory.yml (git-ignored) for CLI runs. In AAP, use your inventory
+# (host names there are FQDNs: pass -e kc_host=...).
+all:
+  hosts:
+    fedora:
+      ansible_host: 192.0.2.45
+      ansible_python_interpreter: /usr/bin/python3
+  vars:
+    iam_domain: example.com
+    kc_owner: CHANGE_ME
+    kc_ip: 192.0.2.45
+    nios_ip: 192.0.2.25
+    npm_api: http://192.0.2.45:81/api
+    npm_ip: 192.0.2.45
+    iam_dns_resolver: 192.0.2.1
