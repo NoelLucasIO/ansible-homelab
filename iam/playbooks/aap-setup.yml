@@ -30,6 +30,7 @@
     iam_ad_injectors:                                # !unsafe: AAP fills these in, not this play
       ad_admin_password: !unsafe "{{ ad_admin_password }}"
       ad_kc_bind_password: !unsafe "{{ ad_kc_bind_password }}"
+    aap_ee: ""                                       # execution environment name; blank = default
     aap_optional_credentials: ["{{ iam_aap_windows_credential }}", "{{ iam_aap_ad_credential }}"]
   module_defaults:
     ansible.builtin.uri:
