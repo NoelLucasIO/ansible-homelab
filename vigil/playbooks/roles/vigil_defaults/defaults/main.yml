@@ -101,7 +101,11 @@ vigil_checkov_frameworks: [ansible, dockerfile, github_actions]   # secrets: git
 
 # --- Falco: runtime detection on the host (modern eBPF), alerts -> Falcosidekick -> Loki ---
 vigil_falco_priority: notice              # lowest rule priority Falco emits
-vigil_falco_caps: [BPF, PERFMON, SYS_RESOURCE, SYS_PTRACE]   # older kernels (<5.8): SYS_ADMIN instead of BPF+PERFMON
+# Falco's own least-privilege container set (SYS_ADMIN, SYS_RESOURCE, SYS_PTRACE). BPF + PERFMON
+# alone is not enough under Podman: the default seccomp profile only allows perf_event_open with
+# SYS_ADMIN, so attaching the syscall tracepoints fails with "Operation not permitted".
+# DAC_OVERRIDE: root in the container must open the rootless owner's Podman socket (mode 0660).
+vigil_falco_caps: [SYS_ADMIN, SYS_RESOURCE, SYS_PTRACE, DAC_OVERRIDE]
 # Podman API sockets the container plugin reads names/images from: rootful, and the rootless
 # owner's (vigil_owner_uid is set in preflight). A socket listed here must exist at start.
 vigil_falco_podman_sockets:
