@@ -45,12 +45,12 @@ not here; link to the Trilium note instead of copying it.
 Protocol:
 1. When a conversation starts working on a known project, call cairn_open(project) once and
    treat the brief it returns as ground truth. Don't ask Noel for context that is in it.
-   Keep the session_id it returns and pass it to every write in this conversation.
+   Keep the session number it returns and pass it as `session` to every write in this conversation.
 2. As work happens, record it: cairn_add_task for genuinely new work, cairn_update_task when a
    task's status changes (in_progress, blocked with a blocker, done, dropped), cairn_add_decision
    for choices a future session needs to know, with the rationale and the alternatives rejected.
    Not every micro-step: only what someone picking this up cold would need.
-3. When Noel says /close, wraps up, or the work clearly ends, call cairn_close(session_id,
+3. When Noel says /close, wraps up, or the work clearly ends, call cairn_close(session,
    summary, next_step). The summary is what was actually done; next_step is the single most
    important thing to pick up next.
 Unknown project: cairn_projects lists them; cairn_add_project creates one when Noel asks.
@@ -187,7 +187,7 @@ async def cairn_add_project(slug: str, name: str, description: str = "", link: s
 async def cairn_open(project: str, client: str = "") -> dict[str, Any]:
     """Start a session on a project and return its brief: open/in-progress/blocked tasks,
     recent decisions and the last session's summary and next step. Call once per conversation;
-    pass the returned session_id to later calls. client: where this runs (e.g. "claude.ai mobile")."""
+    pass the returned session to later calls. client: where this runs (e.g. "claude.ai mobile")."""
     async with db() as cur:
         await _project_exists(cur, project)
         await cur.execute("SELECT * FROM projects WHERE slug = %s", (project,))
@@ -217,7 +217,7 @@ async def cairn_open(project: str, client: str = "") -> dict[str, Any]:
         session = await cur.fetchone()
     unclosed = [s["id"] for s in recent if s["closed_at"] is None]
     return {
-        "session_id": session["id"],
+        "session": session["id"],
         "project": _jsonable(proj),
         "last_session": _jsonable(recent[0]) if recent else None,
         "earlier_sessions": [_jsonable(s) for s in recent[1:]],
@@ -231,15 +231,15 @@ async def cairn_open(project: str, client: str = "") -> dict[str, Any]:
 @mcp.tool()
 async def cairn_add_task(project: str, title: str, detail: str = "", priority: int = 3,
                          tags: list[str] | None = None, status: Status = "open",
-                         session_id: int | None = None) -> dict[str, Any]:
+                         session: int | None = None) -> dict[str, Any]:
     """Record a genuinely new task. priority 1 (highest) to 5. title: short, imperative."""
     async with db() as cur:
         await _project_exists(cur, project)
-        await _session_ok(cur, session_id, project)
+        await _session_ok(cur, session, project)
         await cur.execute(
             """INSERT INTO tasks (project, title, detail, priority, tags, status, session_id)
                VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id, title, status, priority""",
-            (project, title, detail, priority, tags or [], status, session_id))
+            (project, title, detail, priority, tags or [], status, session))
         return await cur.fetchone()
 
 
@@ -247,7 +247,7 @@ async def cairn_add_task(project: str, title: str, detail: str = "", priority: i
 async def cairn_update_task(task_id: int, status: Status | None = None, blocker: str | None = None,
                             detail: str | None = None, priority: int | None = None,
                             title: str | None = None, note: str = "",
-                            session_id: int | None = None) -> dict[str, Any]:
+                            session: int | None = None) -> dict[str, Any]:
     """Change a task. Give a blocker when setting status to blocked; note explains the change
     (kept in the task's history). Fields left out are unchanged."""
     if status == "blocked" and not blocker:
@@ -263,10 +263,10 @@ async def cairn_update_task(task_id: int, status: Status | None = None, blocker:
     if not sets:
         raise ToolError("Nothing to change.")
     async with db() as cur:
-        await _session_ok(cur, session_id)
+        await _session_ok(cur, session)
         await cur.execute("SELECT set_config('cairn.note', %s, true), "
                           "set_config('cairn.session', %s, true)",
-                          (note, "" if session_id is None else str(session_id)))
+                          (note, "" if session is None else str(session)))
         await cur.execute(
             f"UPDATE tasks SET {', '.join(sets)} WHERE id = %s "
             "RETURNING id, project, title, status, priority, blocker, closed_at",
@@ -281,16 +281,16 @@ async def cairn_update_task(task_id: int, status: Status | None = None, blocker:
 async def cairn_add_decision(project: str, decision: str, rationale: str, alternatives: str = "",
                              tags: list[str] | None = None, link: str = "",
                              supersedes: int | None = None,
-                             session_id: int | None = None) -> dict[str, Any]:
+                             session: int | None = None) -> dict[str, Any]:
     """Record a decision a future session must know: what was chosen, why, and what was
     rejected. link: Trilium note or doc with the detail. supersedes: id of the decision it replaces."""
     async with db() as cur:
         await _project_exists(cur, project)
-        await _session_ok(cur, session_id, project)
+        await _session_ok(cur, session, project)
         await cur.execute(
             """INSERT INTO decisions (project, decision, rationale, alternatives, tags, link, session_id)
                VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id, decision""",
-            (project, decision, rationale, alternatives, tags or [], link, session_id))
+            (project, decision, rationale, alternatives, tags or [], link, session))
         row = await cur.fetchone()
         if supersedes is not None:
             await cur.execute(
@@ -302,23 +302,23 @@ async def cairn_add_decision(project: str, decision: str, rationale: str, altern
 
 
 @mcp.tool()
-async def cairn_close(session_id: int, summary: str, next_step: str) -> dict[str, Any]:
+async def cairn_close(session: int, summary: str, next_step: str) -> dict[str, Any]:
     """End a session with the handoff: summary of what was actually done (3-6 sentences) and the
     single most important next step. Calling it again on a closed session replaces the handoff."""
     async with db() as cur:
         await cur.execute(
             """UPDATE sessions SET closed_at = coalesce(closed_at, now()), summary = %s, next_step = %s
                 WHERE id = %s RETURNING id, project, opened_at, closed_at""",
-            (summary, next_step, session_id))
+            (summary, next_step, session))
         row = await cur.fetchone()
         if row is None:
-            raise ToolError(f"No session {session_id}.")
+            raise ToolError(f"No session {session}.")
         await cur.execute(
             """SELECT count(*) FILTER (WHERE session_id = %s) AS tasks_added,
                       (SELECT count(*) FROM task_events WHERE session_id = %s AND old_status IS NOT NULL)
                         AS task_changes,
                       (SELECT count(*) FROM decisions WHERE session_id = %s) AS decisions_added
-                 FROM tasks""", (session_id, session_id, session_id))
+                 FROM tasks""", (session, session, session))
         return _jsonable(row) | await cur.fetchone()
 
 
