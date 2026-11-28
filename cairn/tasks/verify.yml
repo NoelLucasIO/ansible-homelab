@@ -1,6 +1,22 @@
 ---
 # End to end through NPM, as Claude reaches it: no token is refused, the token gets an MCP
 # initialize and the tool list. Runs from the Cairn host (on the LAN, inside the access list).
+# A lookup made before the new record reached every DNS server is cached as "no such name" by
+# systemd-resolved for the zone's negative TTL (15 min here), far longer than the retries below.
+# Flush the stub cache on each try until the host itself resolves the name.
+- name: The host resolves {{ cairn_fqdn }}
+  ansible.builtin.shell: |
+    set -o pipefail
+    if command -v resolvectl >/dev/null; then resolvectl flush-caches || true; fi
+    getent hosts {{ cairn_fqdn | quote }} | awk '{print $1; exit}'
+  args:
+    executable: /bin/bash
+  register: cairn_resolved
+  until: cairn_resolved.rc == 0 and cairn_resolved.stdout == npm_ip
+  retries: 12
+  delay: 10
+  changed_when: false
+
 - name: Without the token, refused
   ansible.builtin.uri:
     url: "https://{{ cairn_fqdn }}/mcp"
@@ -9,11 +25,6 @@
     body: {jsonrpc: "2.0", id: 0, method: ping}
     validate_certs: "{{ cairn_verify_tls }}"
     status_code: [401]
-  register: cairn_noauth
-  # A new record reaches the secondary DNS servers on NOTIFY; give it a minute.
-  until: cairn_noauth.status == 401
-  retries: 12
-  delay: 10
 
 - name: MCP initialize and tools/list with the token
   ansible.builtin.uri:
