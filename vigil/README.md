@@ -24,7 +24,7 @@ Everything is a Quadlet in `/etc/containers/systemd/vigil*.{pod,container}`, ren
   - DefectDojo's nginx is `:8080` and uwsgi's HTTP side is `:8081` (both fixed by the images, all interfaces); uwsgi's socket is `127.0.0.1:3031`.
 - **DefectDojo's database is on the host's existing rootless Postgres** (`defectdojo` DB and role, plus a read-only `vigil_ro` role for Grafana). Greenbone keeps its own pg-gvm because it needs Greenbone's extension.
 - **Falco runs with four capabilities, not `--privileged`.** The modern eBPF probe is built into Falco (no kernel module, no headers): `DropCapability=all` plus `BPF PERFMON SYS_RESOURCE SYS_PTRACE` (kernel 5.8+; older kernels need `SYS_ADMIN`, see `vigil_falco_caps`). It reads the host's `/proc`, `/etc` and tracefs read-only, and the rootful and rootless Podman API sockets for container names and images. Its own `/healthz` (8765) and Falcosidekick (2801) listen on 127.0.0.1.
-- **DefectDojo images come from docker.io** (`defectdojo/defectdojo-django`, `-nginx`), pinned to one release.
+- **DefectDojo images come from docker.io** (`defectdojo/defectdojo-django`, `-nginx`), pinned to one release (`vigil_dojo_version`). To upgrade, change the pin and rerun deploy with `--tags config,quadlets,start`: every DefectDojo container moves together, and `vigil-dojo-init` runs the new migrations before uwsgi and celery restart. Editing `Image=` in the Quadlets by hand skips that: the app then queries columns the database doesn't have, and every import fails with HTTP 500.
 
 ## Data flow
 

@@ -20,11 +20,14 @@ vigil_min_podman: "5.3"                   # Quadlet StartWithPod=
 # --- Images -----------------------------------------------------------------------
 vigil_gb_registry: registry.community.greenbone.net/community
 vigil_gb_feed_release: "24.10"
-# DefectDojo publishes these on docker.io; pinned so upgrades are deliberate
-vigil_dojo_version: "3.5.200"
+# DefectDojo publishes these on docker.io; pinned so upgrades are deliberate.
+# Upgrade by changing this and rerunning deploy (--tags config,quadlets,start), never by
+# editing the Quadlets: vigil-dojo-init must run the new version's migrations before the
+# app starts, and a hand-edited app on an old init fails with missing-column errors.
+vigil_dojo_version: "3.5.300"
 vigil_dojo_image: "docker.io/defectdojo/defectdojo-django:{{ vigil_dojo_version }}"
 vigil_dojo_nginx_image: "docker.io/defectdojo/defectdojo-nginx:{{ vigil_dojo_version }}"
-vigil_valkey_image: docker.io/valkey/valkey:9.1.2-alpine
+vigil_valkey_image: docker.io/valkey/valkey:9.2.1-alpine   # don't go back down: an older valkey may not read newer data
 vigil_nuclei_image: docker.io/projectdiscovery/nuclei:v3.11.1
 vigil_zap_image: docker.io/zaproxy/zap-stable:2.17.0
 vigil_falco_image: docker.io/falcosecurity/falco:0.45.2
