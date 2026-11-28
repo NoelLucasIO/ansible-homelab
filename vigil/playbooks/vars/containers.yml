@@ -254,6 +254,9 @@ vigil_containers:
     drop_caps: [all]
     caps: "{{ vigil_falco_caps }}"
     label_disable: true             # reads the host's /proc and /etc under SELinux
+    # Podman's default seccomp profile blocks perf_event_open (returns ENOSYS) even with
+    # SYS_ADMIN, so the eBPF probe can't attach its syscall tracepoints. Same as vigil-gb-ospd.
+    seccomp_unconfined: true
     volumes: >-
       {{ ['/sys/kernel/tracing:/sys/kernel/tracing:ro', '/proc:/host/proc:ro', '/etc:/host/etc:ro',
           vigil_etc ~ '/falco/vigil.yaml:/etc/falco/config.d/zz-vigil.yaml:ro',
