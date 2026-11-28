@@ -12,3 +12,11 @@ regex = '''\b(10\.\d{1,3}|172\.(1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}\b'
 description = "HCP build number, not an address"
 regexTarget = "match"
 regexes = ['''^10\.1\.1\.14$''']
+
+# Microsoft's published KMS client setup keys (GVLKs) for the ipam-vm Windows images. They are
+# public by design (learn.microsoft.com "Key Management Services (KMS) client activation and
+# product keys") and activate nothing without a KMS host.
+[[allowlists]]
+description = "Public Windows KMS client keys (GVLK)"
+regexTarget = "line"
+regexes = ['''product_key: +[A-Z0-9]{5}(-[A-Z0-9]{5}){4} +# Microsoft's public KMS client key''']
