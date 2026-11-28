@@ -22,10 +22,10 @@ entra_client_id: CHANGE_ME                # app registration for Keycloak (secre
 
 # --- Keycloak (Red Hat build of Keycloak) on the Podman host -------------------------
 kc_host: fedora                           # inventory name of the Podman host
-kc_owner: CHANGE_ME                       # owner of the rootless postgres Quadlet (lingering on)
+kc_owner: "{{ pki_owner | default('CHANGE_ME') }}"   # owner of the rootless postgres Quadlet (lingering on); same as pki's
 kc_name: keycloak                         # container / unit / podman secret prefix
 kc_fqdn: "sso.{{ iam_domain }}"
-kc_ip: 192.0.2.45                         # the Podman host (NPM runs there too)
+kc_ip: "{{ npm_ip | default('192.0.2.45') }}"       # the Podman host; NPM must run there too
 # RHBK needs a registry.redhat.io login (Red Hat Developer account / registry service
 # account, in the vault/credential). Upstream alternative: quay.io/keycloak/keycloak:26.7
 kc_image: registry.redhat.io/rhbk/keycloak-rhel9:26.6
@@ -56,5 +56,5 @@ npm_api: http://192.0.2.45:81/api
 npm_ip: 192.0.2.45
 npm_cert_domain: "*.{{ iam_domain }}"
 npm_access_list_name: "LAN-only"
-iam_dns_resolver: 192.0.2.1               # the resolver clients use
+iam_dns_resolver: "{{ pki_dns_resolver | default('192.0.2.1') }}"   # the resolver clients use
 iam_record_comment: "iam: managed by Ansible"

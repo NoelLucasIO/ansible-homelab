@@ -53,6 +53,16 @@ Red Hat Developer subscription, in `kc_registry_user` / `kc_registry_password`. 
 Then log in at `https://sso.<domain>/admin` as `tmp-admin`, create your permanent admin
 (register a YubiKey for WebAuthn), and delete `tmp-admin`.
 
+## AAP
+
+```bash
+ansible-playbook playbooks/aap-setup.yml -e @../hcp-vm/aap.local.yml -e @../site-vars.yml
+```
+
+Syncs the project and creates or updates the job template **Keycloak deploy** (survey: the
+Podman host) with `homelab-ssh`, `homelab-secrets` (NIOS and NPM logins) and `IAM secrets`
+attached. `kc_owner` and `kc_ip` default to the inventory's `pki_owner` and `npm_ip`.
+
 ## Secrets
 
 CLI: `playbooks/group_vars/all/vault.yml` from `vault.yml.example`, encrypted with

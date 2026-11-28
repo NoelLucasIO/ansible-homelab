@@ -1,0 +1,8 @@
+- question_name: Podman host
+  question_description: Inventory host that runs the rootless Postgres and NPM quadlets (Keycloak runs there too)
+  variable: kc_host
+  type: text
+  required: true
+  default: {{ iam_aap_kc_host }}
+  min: 1
+  max: 253
