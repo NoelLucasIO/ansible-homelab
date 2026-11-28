@@ -86,7 +86,7 @@
         fail_msg: "Project sync {{ aap_sync_job.json.status }}; see project update {{ aap_sync.json.id }} in AAP."
         quiet: true
 
-    - name: Credential type "{{ iam_aap_ad_credential }}" exists?
+    - name: Look up the AD credential type {{ iam_aap_ad_credential }}
       ansible.builtin.uri:
         url: "{{ aap_api }}/credential_types/?name={{ iam_aap_ad_credential | urlencode }}"
       register: iam_ct
