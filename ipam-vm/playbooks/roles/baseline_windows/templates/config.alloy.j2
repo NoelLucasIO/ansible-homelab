@@ -1,0 +1,22 @@
+// Managed by Ansible (baseline_windows role): Windows event logs -> Loki via the relay.
+{% for ch in baseline_windows_event_logs %}
+loki.source.windowsevent "{{ ch | lower }}" {
+  eventlog_name          = "{{ ch }}"
+  use_incoming_timestamp = true
+  labels                 = { channel = "{{ ch }}" }
+  forward_to             = [loki.process.windows.receiver]
+}
+{% endfor %}
+
+loki.process "windows" {
+  stage.static_labels {
+    values = { job = "windows", host = "{{ inventory_hostname_short }}" }
+  }
+  forward_to = [loki.write.relay.receiver]
+}
+
+loki.write "relay" {
+  endpoint {
+    url = "{{ baseline_windows_loki_push_url }}"
+  }
+}

@@ -1,0 +1,38 @@
+---
+- name: Automation user stays a local admin
+  ansible.windows.win_user:
+    name: "{{ baseline_windows_automation_user }}"
+    groups: [Administrators]
+    groups_action: add
+    state: present
+
+- name: Admin user (RDP and SSH)
+  ansible.windows.win_user:
+    name: "{{ baseline_windows_admin_user }}"
+    password: >-
+      {{ baseline_windows_admin_password if baseline_windows_admin_password | length > 0
+         else lookup('ansible.builtin.password', '/dev/null', length=24, chars=['ascii_letters', 'digits']) ~ 'aA1!' }}
+    update_password: "{{ 'always' if baseline_windows_admin_password | length > 0 else 'on_create' }}"
+    password_never_expires: true
+    groups: [Administrators, Remote Desktop Users]
+    groups_action: add
+    state: present
+  no_log: true
+
+- name: Admins' SSH keys
+  ansible.windows.win_copy:
+    dest: C:\ProgramData\ssh\administrators_authorized_keys
+    content: "{{ baseline_windows_ssh_pubkeys | join('\r\n') }}\r\n"
+  notify: Lock down the admins' keys file
+
+- name: RDP on, with Network Level Authentication
+  ansible.windows.win_regedit:
+    path: "{{ item.path }}"
+    name: "{{ item.name }}"
+    data: "{{ item.data }}"
+    type: dword
+  loop:
+    - {path: 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server', name: fDenyTSConnections, data: 0}
+    - {path: 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp', name: UserAuthentication, data: 1}
+  loop_control:
+    label: "{{ item.name }}"

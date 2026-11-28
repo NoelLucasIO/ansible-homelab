@@ -1,0 +1,21 @@
+---
+- name: Windows Firewall on, with this baseline's inbound rules
+  ansible.windows.win_powershell:
+    script: |
+      param([object[]]$Rules)
+      $changed = $false
+      Get-NetFirewallProfile | Where-Object { -not $_.Enabled } | ForEach-Object {
+        Set-NetFirewallProfile -Name $_.Name -Enabled True; $changed = $true }
+      foreach ($r in $Rules) {
+        $rule = Get-NetFirewallRule -Name $r.name -ErrorAction SilentlyContinue
+        $port = if ($rule) { ($rule | Get-NetFirewallPortFilter).LocalPort } else { $null }
+        if (-not $rule -or "$port" -ne "$($r.port)" -or $rule.Enabled -ne 'True') {
+          if ($rule) { Remove-NetFirewallRule -Name $r.name }
+          New-NetFirewallRule -Name $r.name -DisplayName $r.display -Direction Inbound `
+            -Protocol TCP -LocalPort $r.port -Action Allow -Profile Any | Out-Null
+          $changed = $true
+        }
+      }
+      $Ansible.Changed = $changed
+    parameters:
+      Rules: "{{ baseline_windows_firewall_rules }}"

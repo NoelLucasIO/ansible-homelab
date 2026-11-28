@@ -1,0 +1,16 @@
+---
+- name: Users, keys and RDP
+  ansible.builtin.import_tasks: users.yml
+  tags: [users]
+- name: Time, Windows Update
+  ansible.builtin.import_tasks: system.yml
+  tags: [system]
+- name: Windows Firewall
+  ansible.builtin.import_tasks: firewall.yml
+  tags: [firewall]
+- name: Monitoring with windows_exporter + registration
+  ansible.builtin.import_tasks: monitoring.yml
+  tags: [monitoring]
+- name: Event logs to Loki and Splunk
+  ansible.builtin.import_tasks: logging.yml
+  tags: [logging]

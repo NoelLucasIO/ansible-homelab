@@ -1,0 +1,44 @@
+# Rendered by ipam-vm: runs once, at the build VM's first (auto)logon. Installs the virtio
+# guest tools and QEMU guest agent, turns on OpenSSH, installs cloudbase-init with this
+# project's config, then generalizes the image with Sysprep and shuts down. The ipam-vm
+# build waits for that shutdown before publishing the golden image.
+param([string]$Seed = 'D:')
+$ErrorActionPreference = 'Stop'
+Start-Transcript -Path C:\Windows\Temp\firstlogon-transcript.log -Append
+
+function Find-Drive([string]$file) {
+    foreach ($l in 'D','E','F','G','H') { if (Test-Path "${l}:\$file") { return "${l}:" } }
+    throw "$file not found on any CD drive"
+}
+function Install-Msi([string]$path, [string]$extra = '') {
+    $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i `"$path`" /qn /norestart $extra"
+    if ($p.ExitCode -notin 0, 3010) { throw "msiexec $path exited $($p.ExitCode)" }
+}
+
+# Virtio drivers (network, balloon, serial, ...) and the QEMU guest agent
+$virtio = Find-Drive 'virtio-win-gt-x64.msi'
+Install-Msi "$virtio\virtio-win-gt-x64.msi"
+Install-Msi "$virtio\guest-agent\qemu-ga-x86_64.msi"
+
+# OpenSSH server ships with Server 2025 (disabled); add it if this build lacks it.
+if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
+    Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0 | Out-Null
+}
+Set-Service sshd -StartupType Automatic
+New-Item -Path HKLM:\SOFTWARE\OpenSSH -Force | Out-Null
+New-ItemProperty -Path HKLM:\SOFTWARE\OpenSSH -Name DefaultShell -PropertyType String -Force `
+    -Value "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" | Out-Null
+if (-not (Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue)) {
+    New-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -DisplayName 'OpenSSH Server (sshd)' `
+        -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 | Out-Null
+}
+
+# cloudbase-init, as LocalSystem, with this project's config
+Install-Msi "$Seed\CloudbaseInitSetup.msi" 'RUN_SERVICE_AS_LOCAL_SYSTEM=1 LOGGINGSERIALPORTNAME=COM1'
+$cbi = "$env:ProgramFiles\Cloudbase Solutions\Cloudbase-Init\conf"
+Copy-Item "$Seed\cloudbase-init.conf", "$Seed\cloudbase-init-unattend.conf" $cbi -Force
+Copy-Item "$Seed\sysprep-unattend.xml" "$cbi\Unattend.xml" -Force
+
+Stop-Transcript
+# Generalize (keep the virtio drivers: /mode:vm) and power off; the build waits for this.
+& "$env:SystemRoot\System32\Sysprep\sysprep.exe" /generalize /oobe /shutdown /mode:vm /quiet "/unattend:$cbi\Unattend.xml"

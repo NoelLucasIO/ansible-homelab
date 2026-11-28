@@ -1,0 +1,29 @@
+---
+- name: Install windows_exporter {{ baseline_windows_exporter_version }}
+  vars:
+    baseline_windows_exporter_msi: >-
+      https://github.com/prometheus-community/windows_exporter/releases/download/v{{
+      baseline_windows_exporter_version }}/windows_exporter-{{ baseline_windows_exporter_version }}-amd64.msi
+  ansible.windows.win_package:
+    path: "{{ baseline_windows_exporter_msi }}"
+    arguments: LISTEN_PORT={{ baseline_windows_exporter_port }}
+    state: present
+
+- name: Ensure windows_exporter is running
+  ansible.windows.win_service:
+    name: windows_exporter
+    start_mode: auto
+    state: started
+
+- name: Register with Prometheus (file_sd on {{ baseline_windows_prometheus_host }})
+  ansible.builtin.copy:
+    dest: "{{ baseline_windows_prometheus_targets_dir }}/{{ inventory_hostname_short }}.yml"
+    owner: "{{ baseline_windows_prometheus_owner }}"
+    mode: "0644"
+    content: |
+      - targets: ['{{ ansible_host | default(inventory_hostname) }}:{{ baseline_windows_exporter_port }}']
+        labels:
+          instance: {{ inventory_hostname_short }}
+          os: windows
+  delegate_to: "{{ baseline_windows_prometheus_host }}"
+  become: true

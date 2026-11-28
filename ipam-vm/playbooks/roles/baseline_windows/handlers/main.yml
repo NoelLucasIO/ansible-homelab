@@ -1,0 +1,10 @@
+---
+- name: Restart Alloy
+  ansible.windows.win_service:
+    name: Alloy
+    state: restarted
+
+# sshd ignores administrators_authorized_keys unless only SYSTEM and Administrators can access it.
+- name: Lock down the admins' keys file
+  ansible.windows.win_command: icacls.exe C:\ProgramData\ssh\administrators_authorized_keys /inheritance:r /grant Administrators:F /grant SYSTEM:F
+  changed_when: true

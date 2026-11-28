@@ -63,7 +63,21 @@ vm_os_catalog:
     kernel: casper/vmlinuz
     initrd: casper/initrd
     variants: [ubuntu26.04, ubuntu24.04]
+  ws2025:
+    iso: WS2025_*.iso
+    family: windows
+    installer: windows
+    image_name: Windows Server 2025 SERVERSTANDARD   # index 2: Standard (Desktop Experience)
+    product_key: TVRH6-WHNXV-R9WG3-9XRFY-MY832       # Microsoft's public KMS client key (GVLK)
+    base_disk_gb: 40
+    build_timeout: 7200
+    variants: [win2k25, win2k22, win2k19]
 vm_os_variant_fallbacks: [linux2024, linux2022]
+
+# Windows golden images: drivers from the virtio-win ISO, cloudbase-init (Windows cloud-init).
+vm_virtio_iso: virtio-win-*.iso          # newest match in vm_iso_dir
+vm_cloudbase_init_url: https://www.cloudbase.it/downloads/CloudbaseInitSetup_Stable_x64.msi
+vm_win_timezone: Eastern Standard Time
 
 # Golden-image build
 vm_base_disk_gb: 12              # overlays grow past this; cloud-init grows the root fs

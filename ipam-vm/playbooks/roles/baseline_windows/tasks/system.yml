@@ -1,0 +1,46 @@
+---
+- name: Time zone
+  ansible.windows.win_powershell:
+    script: |
+      param([string]$Zone)
+      if ((Get-TimeZone).Id -ne $Zone) { Set-TimeZone -Id $Zone; $Ansible.Changed = $true }
+      else { $Ansible.Changed = $false }
+    parameters:
+      Zone: "{{ baseline_windows_timezone }}"
+
+- name: W32Time uses the gateway only
+  ansible.windows.win_powershell:
+    script: |
+      param([string]$Peers)
+      $cur = (Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\Parameters).NtpServer
+      if ($cur -ne $Peers) {
+        Set-Service W32Time -StartupType Automatic
+        Start-Service W32Time
+        w32tm /config /manualpeerlist:"$Peers" /syncfromflags:manual /reliable:no /update | Out-Null
+        Restart-Service W32Time
+        w32tm /resync /nowait | Out-Null
+        $Ansible.Changed = $true
+      } else { $Ansible.Changed = $false }
+    parameters:
+      Peers: "{{ baseline_windows_ntp_servers | map('regex_replace', '$', ',0x8') | join(' ') }}"
+
+# One full update on a new VM, so it starts current however old its golden image is.
+- name: Full update already done on this host?
+  ansible.windows.win_stat:
+    path: "{{ baseline_windows_full_update_marker }}"
+  register: baseline_windows_upd
+  when: baseline_windows_full_update | bool
+
+- name: Full Windows Update (reboots as often as it needs)
+  ansible.windows.win_updates:
+    category_names: ["*"]
+    state: installed
+    reboot: true
+    reboot_timeout: 3600
+  when: baseline_windows_full_update | bool and not baseline_windows_upd.stat.exists
+
+- name: Record the full update
+  ansible.windows.win_copy:
+    dest: "{{ baseline_windows_full_update_marker }}"
+    content: "full update applied by the baseline_windows role\r\n"
+  when: baseline_windows_full_update | bool and not baseline_windows_upd.stat.exists

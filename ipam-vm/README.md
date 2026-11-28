@@ -25,6 +25,7 @@ Optional: `-e vm_memory_mb=8192 -e vm_vcpus=4 -e vm_disk_gb=80`
 | `fedora44` | `Fedora-Server-dvd-x86_64-44-*.iso` (packages from the Fedora mirrors) | kickstart |
 | `debian13` | `debian-13.*-amd64-DVD-1.iso` (packages from deb.debian.org) | preseed |
 | `ubuntu2604` | `ubuntu-26.04*-live-server-amd64.iso` (LTS) | autoinstall |
+| `ws2025` | `WS2025_*.iso` + `virtio-win-*.iso` (Standard, Desktop Experience) | autounattend + Sysprep |
 
 - **First use of an ISO OS** runs one unattended install (10–30 min) into a golden image,
   `base-<iso name>-<iso date>.qcow2`, with cloud-init and the baseline packages baked in, then seals it
@@ -33,6 +34,16 @@ Optional: `-e vm_memory_mb=8192 -e vm_vcpus=4 -e vm_disk_gb=80`
 - **Newest matching ISO wins.** Pin one with `-e vm_iso=<file name>`. A new ISO makes a new
   golden image; existing VMs keep the one they were built on. Golden images are never rebuilt
   in place (overlays depend on them), so delete an old one by hand only when no VM uses it.
+- **Windows Server 2025 (`ws2025`):** a 40 GB golden image (30-60 min to build): unattended Setup
+  with the virtio drivers, then the guest tools, OpenSSH and cloudbase-init, sealed with Sysprep.
+  Each VM gets its static IP, `ansible` user and SSH keys from a PowerShell first-boot script run by
+  cloudbase-init; Ansible then manages it over SSH (PowerShell shell; needs the `ansible.windows`
+  collection). The `baseline_windows` role adds the admin user (password: `baseline_windows_admin_password`
+  in the vault / AAP "Windows VM secrets"), W32Time to the gateway, Windows Firewall (SSH, RDP, 9182),
+  a one-time Windows Update, windows_exporter registered in Prometheus, event logs to Loki via Alloy,
+  and a Splunk Universal Forwarder when `splunk_uf_msi_url`, `splunk_uf_admin_password` and
+  `splunk_deployment_server` are set. Names are limited to 15 characters; no Cockpit (use RDP).
+  Uses Microsoft's public KMS client key, so it installs but stays unactivated without a KMS host.
 - **Firmware:** ISO-built OSes boot UEFI; decommission uses `virsh undefine --nvram`.
 - **os-variant** is the most specific one the host's osinfo-db knows (falls back to `linux2024`).
   Override with `-e vm_os_variant=<short-id>`.

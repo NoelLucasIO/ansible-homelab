@@ -15,8 +15,16 @@
     fail_msg: "{{ vm_base_image }} not found, and {{ vm_os }} has no ISO to build it from."
     quiet: true
 
+- name: Build the Windows golden image
+  ansible.builtin.include_tasks: build_base_image_windows.yml
+  when:
+    - not vm_base_stat.stat.exists
+    - vm_os_entry.installer | default('') == 'windows'
+
 - name: Build the golden image from {{ vm_iso_path | default('') | basename }}
-  when: not vm_base_stat.stat.exists
+  when:
+    - not vm_base_stat.stat.exists
+    - vm_os_entry.installer | default('') != 'windows'
   vars:
     vm_builder: "ipam-base-{{ vm_os }}"
     vm_partial: "{{ vm_base_image }}.partial"

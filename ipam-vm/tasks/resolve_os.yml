@@ -38,7 +38,30 @@
       {{ vm_image_dir }}/{{ vm_os_entry.image if vm_os_entry.image is defined
          else 'base-' ~ (vm_iso_path | basename | regex_replace('(?i)\.iso$', '')) ~ '-' ~ vm_iso_date ~ '.qcow2' }}
     vm_firmware: "{{ vm_os_entry.firmware | default('' if vm_os_entry.image is defined else 'uefi') }}"
-    vm_admin_group: "{{ 'sudo' if vm_os_entry.family == 'debian' else 'wheel' }}"
+    vm_admin_group: >-
+      {{ {'debian': 'sudo', 'windows': 'Administrators'}.get(vm_os_entry.family, 'wheel') }}
+    vm_windows: "{{ vm_os_entry.family == 'windows' }}"
+    vm_base_size_gb: "{{ vm_os_entry.base_disk_gb | default(vm_base_disk_gb) | int }}"
+
+- name: Virtio driver ISO for Windows
+  when: vm_os_entry.family == 'windows'
+  block:
+    - name: Find the virtio-win ISO in {{ vm_iso_dir }}
+      ansible.builtin.find:
+        paths: "{{ vm_iso_dir }}"
+        patterns: "{{ vm_virtio_iso }}"
+        file_type: file
+      register: vm_virtio_found
+
+    - name: Virtio ISO present
+      ansible.builtin.assert:
+        that: vm_virtio_found.files | length > 0
+        fail_msg: "Windows needs the virtio-win ISO ({{ vm_virtio_iso }}) in {{ vm_iso_dir }}."
+        quiet: true
+
+    - name: Newest virtio-win ISO
+      ansible.builtin.set_fact:
+        vm_virtio_iso_path: "{{ (vm_virtio_found.files | sort(attribute='mtime') | last).path }}"
 
 - name: OS variants this host's osinfo-db knows
   ansible.builtin.command: osinfo-query os -f short-id

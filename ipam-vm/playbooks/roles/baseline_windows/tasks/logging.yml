@@ -1,0 +1,50 @@
+---
+# ---------------------------------------------------------------- Alloy -> Loki
+- name: Alloy installed?
+  ansible.windows.win_stat:
+    path: C:\Program Files\GrafanaLabs\Alloy\alloy-windows-amd64.exe
+  register: baseline_windows_alloy_bin
+
+- name: Install Alloy {{ baseline_windows_alloy_version }}
+  when: not baseline_windows_alloy_bin.stat.exists
+  block:
+    - name: Download the Alloy installer
+      ansible.windows.win_get_url:
+        url: "https://github.com/grafana/alloy/releases/download/v{{ baseline_windows_alloy_version }}/alloy-installer-windows-amd64.exe"
+        dest: C:\Windows\Temp\alloy-installer-windows-amd64.exe
+
+    - name: Silent install
+      ansible.windows.win_command: C:\Windows\Temp\alloy-installer-windows-amd64.exe /S /DISABLEREPORTING=yes
+      args:
+        creates: C:\Program Files\GrafanaLabs\Alloy\alloy-windows-amd64.exe
+
+- name: Alloy config (Windows event logs -> Loki relay)
+  ansible.windows.win_template:
+    src: config.alloy.j2
+    dest: C:\Program Files\GrafanaLabs\Alloy\config.alloy
+  notify: Restart Alloy
+
+- name: Ensure Alloy is running
+  ansible.windows.win_service:
+    name: Alloy
+    start_mode: auto
+    state: started
+
+# ---------------------------------------------------- Splunk Universal Forwarder
+- name: Splunk Universal Forwarder (deployment client of {{ baseline_windows_splunk_deployment_server }})
+  ansible.windows.win_package:
+    path: "{{ baseline_windows_splunk_uf_msi_url }}"
+    arguments: >-
+      AGREETOLICENSE=Yes DEPLOYMENT_SERVER="{{ baseline_windows_splunk_deployment_server }}"
+      SPLUNKUSERNAME=admin SPLUNKPASSWORD="{{ baseline_windows_splunk_uf_admin_password }}"
+      LAUNCHSPLUNK=1 SERVICESTARTTYPE=auto
+    state: present
+  no_log: true
+  when: baseline_windows_splunk_uf_enabled | bool
+
+- name: Splunk forwarder skipped
+  ansible.builtin.debug:
+    msg: >-
+      No Splunk Universal Forwarder on {{ inventory_hostname }}: set splunk_uf_msi_url,
+      splunk_uf_admin_password (8+ chars) and splunk_deployment_server to install it.
+  when: not baseline_windows_splunk_uf_enabled | bool

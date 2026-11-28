@@ -34,6 +34,16 @@
 
     - name: Resolve vm_os
       ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/resolve_os.yml"
+
+    - name: Check inputs for {{ vm_os }}
+      ansible.builtin.assert:
+        that:
+          - vm_disk_gb | int >= vm_base_size_gb | int
+          - not vm_windows or vm_name | length <= 15
+        fail_msg: >-
+          {{ vm_os }} needs vm_disk_gb >= {{ vm_base_size_gb }}{{
+          ' and a name of at most 15 characters (Windows computer-name limit)' if vm_windows else '' }}.
+        quiet: true
   tasks:
     # Built from the OS's ISO on first use, reused after that.
     - name: 0. Golden image for {{ vm_os }}
@@ -49,7 +59,7 @@
       ansible.builtin.wait_for:
         host: "{{ vm_ip }}"
         port: 22
-        timeout: 600
+        timeout: "{{ 1800 if vm_windows else 600 }}"   # Windows: Sysprep specialize + OOBE first
 
     - name: 4. Name resolves through Unbound (NIOS -> clients)
       ansible.builtin.command: dig @{{ vm_gateway }} +short {{ vm_fqdn }}
@@ -63,6 +73,7 @@
 
     - name: 5. Cockpit through NPM with the wildcard certificate
       ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/npm_proxy.yml"
+      when: not vm_windows   # no Cockpit on Windows; RDP instead
 
     - name: Forget old SSH host keys for this name and address (a reused IP has a new key)
       ansible.builtin.command: ssh-keygen -R {{ item }}
@@ -77,8 +88,9 @@
     - name: Hand the new VM to the baseline play
       ansible.builtin.add_host:
         name: "{{ vm_fqdn }}"
-        groups: [new_vm]
+        groups: ["{{ 'new_vm_windows' if vm_windows else 'new_vm' }}"]
         ansible_host: "{{ vm_ip }}"
+        ansible_shell_type: "{{ 'powershell' if vm_windows else omit }}"
         ansible_user: "{{ vm_admin_user }}"
         # CLI runs: the automation private key. In AAP, leave unset; the machine credential supplies it.
         ansible_ssh_private_key_file: "{{ vm_admin_private_key | default(omit) }}"
@@ -105,3 +117,20 @@
           {{ inventory_hostname }} is up at {{ ansible_host }} ({{ vm_spec }}), baselined:
           users, chrony->gw, host firewall, node_exporter (registered), rsyslog -> Loki + Splunk.
           Cockpit: https://{{ baseline_cockpit_fqdn }}
+
+- name: Apply the Windows baseline to the new VM
+  hosts: new_vm_windows
+  gather_facts: true
+  vars:
+    baseline_windows_full_update: "{{ vm_update_on_provision }}"
+  roles:
+    - ipam_vm_defaults
+    - baseline_windows
+  post_tasks:
+    - name: Done
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }} is up at {{ ansible_host }} ({{ vm_spec }}), baselined:
+          users, w32time->gw, Windows Firewall, windows_exporter (registered),
+          event logs -> Loki{{ ' + Splunk' if baseline_windows_splunk_uf_enabled | bool else '' }}.
+          RDP: {{ inventory_hostname }}:3389

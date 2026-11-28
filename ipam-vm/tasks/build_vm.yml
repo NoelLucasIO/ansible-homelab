@@ -28,7 +28,8 @@
 
     - name: Render cloud-init files
       ansible.builtin.template:
-        src: "{{ playbook_dir | dirname }}/templates/{{ item }}.j2"
+        # Windows: cloudbase-init runs a PowerShell user-data instead of cloud-config.
+        src: "{{ playbook_dir | dirname }}/templates/{{ item }}{{ '-windows' if vm_windows and item == 'user-data' else '' }}.j2"
         dest: "{{ vm_ci.path }}/{{ item }}"
         mode: "0644"
       loop: [user-data, meta-data, network-config]
@@ -61,6 +62,7 @@
                    '--disk=' ~ vm_image_dir ~ '/' ~ vm_name ~ '-cloudinit.iso,device=cdrom',
                    '--network=bridge=' ~ vm_bridge ~ ',model=virtio,mac=' ~ vm_mac,
                    '--os-variant=' ~ vm_os_variant,
-                   '--import', '--graphics=none', '--noautoconsole']
+                   '--import', '--noautoconsole',
+                   ('--graphics=vnc,listen=127.0.0.1' if vm_windows else '--graphics=none')]
                   + (['--boot=' ~ vm_firmware] if vm_firmware else []) }}"
       changed_when: true   # only runs when the domain doesn't exist

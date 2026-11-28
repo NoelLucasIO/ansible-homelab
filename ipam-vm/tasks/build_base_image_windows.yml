@@ -1,0 +1,119 @@
+---
+# Windows golden image: unattended Setup from the ISO (virtio drivers loaded from the
+# virtio-win ISO), then firstlogon.ps1 installs the guest tools, OpenSSH and cloudbase-init
+# and runs Sysprep /generalize, which powers the VM off. Built under a .partial name and
+# renamed only on success; never rebuilt in place (existing VMs' overlays depend on it).
+- name: Windows image build
+  vars:
+    vm_builder: "ipam-base-{{ vm_os }}"
+    vm_partial: "{{ vm_base_image }}.partial"
+    vm_inst_seed: "{{ vm_image_dir }}/{{ vm_builder }}-autounattend.iso"
+    vm_win_templates: "{{ playbook_dir | dirname }}/templates/install/windows"
+    vm_win_files: [autounattend.xml, firstlogon.ps1, sysprep-unattend.xml, cloudbase-init.conf, cloudbase-init-unattend.conf]
+  block:
+    - name: Staging dir for the answer files
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: -wininstall
+      register: vm_inst
+
+    - name: Throwaway Administrator password for the one build-time autologon
+      ansible.builtin.command: openssl rand -hex 16
+      register: vm_win_pw
+      changed_when: false
+      no_log: true
+
+    - name: Answer files and scripts
+      ansible.builtin.template:
+        src: "{{ vm_win_templates }}/{{ item }}.j2"
+        dest: "{{ vm_inst.path }}/{{ item }}"
+        mode: "0644"
+      loop: "{{ vm_win_files }}"
+      vars:
+        vm_win_build_password: "Ipam!{{ vm_win_pw.stdout }}"   # meets complexity rules
+
+    - name: Download cloudbase-init
+      ansible.builtin.get_url:
+        url: "{{ vm_cloudbase_init_url }}"
+        dest: "{{ vm_inst.path }}/CloudbaseInitSetup.msi"
+        mode: "0644"
+        timeout: 120
+
+    - name: Ensure xorriso is present
+      ansible.builtin.package:
+        name: xorriso
+        state: present
+
+    # Next to the disks, not in the 0700 staging dir: qemu (not root) opens attached disks.
+    - name: Answer-file ISO (Setup finds autounattend.xml at a CD root)
+      ansible.builtin.command:
+        argv: "{{ ['xorriso', '-as', 'genisoimage', '-output', vm_inst_seed, '-volid', 'IPAMSEED', '-joliet', '-rock']
+                  + (vm_win_files | map('regex_replace', '^', vm_inst.path ~ '/') | list)
+                  + [vm_inst.path ~ '/CloudbaseInitSetup.msi'] }}"
+      changed_when: true
+
+    - name: Clear a builder left by a failed run
+      ansible.builtin.shell: |
+        virsh destroy {{ vm_builder }} 2>/dev/null
+        virsh undefine --nvram {{ vm_builder }} 2>/dev/null
+        rm -f {{ vm_partial }}
+        true
+      changed_when: false
+
+    # --import, not --cdrom: no virt-install install phase, so Setup's own reboots just
+    # continue. Boot order disk then CD: the empty disk falls through to the CD; once
+    # Windows is on the disk, its boot entry wins.
+    - name: Start the Windows install
+      ansible.builtin.command:
+        argv:
+          - virt-install
+          - --name={{ vm_builder }}
+          - --memory={{ vm_base_build_memory_mb }}
+          - --vcpus={{ vm_base_build_vcpus }}
+          - --cpu=host-passthrough
+          - --disk=path={{ vm_partial }},size={{ vm_base_size_gb }},format=qcow2,bus=virtio,boot.order=1
+          - --disk={{ vm_iso_path }},device=cdrom,boot.order=2
+          - --disk={{ vm_virtio_iso_path }},device=cdrom
+          - --disk={{ vm_inst_seed }},device=cdrom
+          - --network=bridge={{ vm_bridge }},model=virtio
+          - --os-variant={{ vm_os_variant }}
+          - --boot=uefi
+          - --graphics=vnc,listen=127.0.0.1
+          - --import
+          - --noautoconsole
+      changed_when: true
+
+    # UEFI Windows media waits for "Press any key to boot from CD or DVD".
+    - name: Press a key at the boot prompt
+      ansible.builtin.shell: |
+        for i in $(seq 1 30); do virsh send-key {{ vm_builder }} KEY_ENTER >/dev/null 2>&1; sleep 1; done
+      changed_when: false
+
+    - name: Wait for Setup, first logon and Sysprep to power the VM off (30-60 min)
+      ansible.builtin.command: virsh domstate {{ vm_builder }}
+      register: vm_win_state
+      changed_when: false
+      until: "'shut off' in vm_win_state.stdout"
+      retries: "{{ ((vm_os_entry.build_timeout | default(vm_base_build_timeout)) | int / 30) | int }}"
+      delay: 30
+
+    - name: Remove the builder domain (disk stays)
+      ansible.builtin.command: virsh undefine --nvram {{ vm_builder }}
+      changed_when: true
+
+    - name: Publish the golden image
+      ansible.builtin.command: mv {{ vm_partial }} {{ vm_base_image }}
+      changed_when: true
+
+    - name: Golden image is read-only
+      ansible.builtin.file:
+        path: "{{ vm_base_image }}"
+        owner: root
+        group: root
+        mode: "0444"
+  always:
+    - name: Remove the answer-file ISO and staging dir
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: "{{ [vm_inst_seed] + ([vm_inst.path] if vm_inst.path is defined else []) }}"

@@ -1,0 +1,48 @@
+---
+# Windows counterpart of roles/baseline, for VMs provision.yml builds with vm_os=ws2025.
+# Inventory/site values for the Linux baseline are reused where they mean the same thing.
+
+# --- Who can log in ---------------------------------------------------------------
+baseline_windows_automation_user: "{{ vm_admin_user | default('ansible') }}"
+baseline_windows_admin_user: "{{ baseline_admin_user | default('admin') }}"
+# Plaintext (Windows has no crypt hash): vault, or the AAP "Windows VM secrets" credential.
+# Blank = a random password: SSH keys still work, RDP needs a reset first.
+baseline_windows_admin_password: ""
+# Windows OpenSSH keeps every admin's keys in one shared file.
+baseline_windows_ssh_pubkeys: "{{ vm_ssh_pubkeys | default([]) }}"
+
+# --- System -------------------------------------------------------------------------
+baseline_windows_timezone: "{{ vm_win_timezone | default('Eastern Standard Time') }}"
+baseline_windows_ntp_servers: "{{ baseline_ntp_servers | default(['192.0.2.1']) }}"
+# One full Windows Update + reboot; provision.yml turns it on for new VMs.
+baseline_windows_full_update: false
+baseline_windows_full_update_marker: C:\ProgramData\ipam-vm\full-update.done
+
+# --- Firewall (Windows Firewall stays on; these are opened inbound) -----------------
+baseline_windows_firewall_rules:
+  - {name: ipam-vm-ssh, display: "ipam-vm: SSH", port: 22}
+  - {name: ipam-vm-rdp, display: "ipam-vm: RDP", port: 3389}
+  - {name: ipam-vm-windows-exporter, display: "ipam-vm: windows_exporter", port: 9182}
+
+# --- Monitoring ----------------------------------------------------------------------
+baseline_windows_exporter_version: "0.31.8"
+baseline_windows_exporter_port: 9182
+baseline_windows_prometheus_host: "{{ nios_kvm_host | default('fedora') }}"
+baseline_windows_prometheus_targets_dir: "{{ baseline_prometheus_targets_dir | default('/etc/prometheus/targets/nodes') }}"
+baseline_windows_prometheus_owner: "{{ baseline_prometheus_owner | default('root') }}"
+
+# --- Logs: Alloy -> Loki relay (same push URL as observability-agents.yml) -----------
+baseline_windows_alloy_version: "1.22.0"
+baseline_windows_loki_push_url: "{{ alloy_loki_push_url | default('http://192.0.2.45:3500/loki/api/v1/push') }}"
+baseline_windows_event_logs: [Application, System, Security]
+
+# --- Logs: Splunk Universal Forwarder as a deployment client (like the Linux agents) --
+# Installed only when all three are set; the deployment server pushes the inputs/outputs
+# apps (it needs a server class with Windows event-log inputs for these hosts).
+baseline_windows_splunk_uf_msi_url: "{{ splunk_uf_msi_url | default('') }}"
+baseline_windows_splunk_uf_admin_password: "{{ splunk_uf_admin_password | default('') }}"
+baseline_windows_splunk_deployment_server: "{{ splunk_deployment_server | default('') }}"
+baseline_windows_splunk_uf_enabled: >-
+  {{ baseline_windows_splunk_uf_msi_url | length > 0
+     and baseline_windows_splunk_uf_admin_password | length >= 8
+     and baseline_windows_splunk_deployment_server | length > 0 }}

@@ -8,3 +8,7 @@ baseline_admin_password_hash: CHANGE_ME   # openssl passwd -6
 # Optional: register RHEL VMs (vm_os=rhel9/rhel10) so dnf has repos. Leave unset to skip.
 # rhsm_org: CHANGE_ME
 # rhsm_activation_key: CHANGE_ME
+# Optional, Windows VMs (vm_os=ws2025): the admin user's password (plaintext; Windows has no
+# crypt hash) and the Splunk UF admin password. aap-setup.yml copies both into AAP.
+# baseline_windows_admin_password: CHANGE_ME
+# splunk_uf_admin_password: CHANGE_ME

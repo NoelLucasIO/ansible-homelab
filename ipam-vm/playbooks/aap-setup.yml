@@ -5,6 +5,8 @@
 #     build) and "VM decommission", with the machine and secrets credentials attached
 #   * credential type "RHEL activation key" and, when rhsm_org / rhsm_activation_key are in
 #     the vault, credential "homelab-rhsm" with them, attached to "VM provision"
+#   * likewise "Windows VM secrets" / "homelab-windows" from baseline_windows_admin_password
+#     (and optional splunk_uf_admin_password) in the vault
 #
 #   ansible-playbook playbooks/aap-setup.yml --ask-vault-pass -e @../hcp-vm/aap.local.yml \
 #     -e aap_secrets_credential=homelab-secrets
@@ -23,6 +25,8 @@
     aap_secrets_credential: homelab-secrets
     aap_rhsm_type: RHEL activation key
     aap_rhsm_credential: homelab-rhsm
+    aap_win_type: Windows VM secrets
+    aap_win_credential: homelab-windows
     aap_ee: ""                     # execution environment name; blank = project/org default
     aap_provision_timeout: 5400    # seconds; a first-use golden image build can take 30 min
     # Literal AAP injector templates (!unsafe: not rendered by Ansible here).
@@ -32,6 +36,12 @@
     aap_rhsm_injectors:
       rhsm_org: !unsafe "{{ rhsm_org }}"
       rhsm_activation_key: !unsafe "{{ rhsm_activation_key }}"
+    aap_win_fields:
+      - {id: baseline_windows_admin_password, label: Windows admin user password, type: string, secret: true}
+      - {id: splunk_uf_admin_password, label: Splunk UF admin password (optional), type: string, secret: true}
+    aap_win_injectors:
+      baseline_windows_admin_password: !unsafe "{{ baseline_windows_admin_password }}"
+      splunk_uf_admin_password: !unsafe "{{ splunk_uf_admin_password | default('') }}"
   module_defaults:
     ansible.builtin.uri:
       headers: "{{ {'Authorization': 'Bearer ' ~ aap_token} if aap_token | default('') | length > 0 else omit }}"
@@ -153,6 +163,54 @@
           no_log: true
           changed_when: true
 
+    # --- Windows VM secrets: admin password (+ optional Splunk UF password) ---------------
+    - name: Windows VM secrets credential type exists?
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credential_types/?name={{ aap_win_type | urlencode }}"
+      register: aap_win_ct_q
+
+    - name: Create the Windows VM secrets credential type
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credential_types/"
+        method: POST
+        body:
+          name: "{{ aap_win_type }}"
+          description: Passwords for ipam-vm Windows VMs (baseline_windows role)
+          kind: cloud
+          inputs:
+            fields: "{{ aap_win_fields }}"
+            required: [baseline_windows_admin_password]
+          injectors:
+            extra_vars: "{{ aap_win_injectors }}"
+      register: aap_win_ct_new
+      when: aap_win_ct_q.json.count == 0
+      changed_when: true
+
+    - name: Windows VM secrets credential
+      when: baseline_windows_admin_password | default('') | length > 0
+      vars:
+        aap_win_ct_id: "{{ aap_win_ct_new.json.id if aap_win_ct_q.json.count == 0 else aap_win_ct_q.json.results[0].id }}"
+      block:
+        - name: Does the credential exist? {{ aap_win_credential }}
+          ansible.builtin.uri:
+            url: "{{ aap_api }}/credentials/?name={{ aap_win_credential | urlencode }}"
+          register: aap_win_q
+
+        - name: Create or update {{ aap_win_credential }}
+          ansible.builtin.uri:
+            url: "{{ aap_api }}/credentials/{{ (aap_win_q.json.results[0].id ~ '/') if aap_win_q.json.count else '' }}"
+            method: "{{ 'PATCH' if aap_win_q.json.count else 'POST' }}"
+            body:
+              name: "{{ aap_win_credential }}"
+              credential_type: "{{ aap_win_ct_id | int }}"
+              organization: "{{ aap_sec.json.results[0].organization }}"
+              inputs: >-
+                {{ {'baseline_windows_admin_password': baseline_windows_admin_password}
+                   | combine({'splunk_uf_admin_password': splunk_uf_admin_password}
+                             if splunk_uf_admin_password | default('') | length > 0 else {}) }}
+          no_log: true
+          changed_when: true
+
     # --- Job templates ------------------------------------------------------------------
     - name: Create or update the job templates
       ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/aap_job_template.yml"
@@ -161,7 +219,7 @@
           playbook: ipam-vm/playbooks/provision.yml
           description: KVM VM on fedora with its address from NIOS IPAM; choice of OS; baselined
           timeout: "{{ aap_provision_timeout }}"
-          extra_credentials: ["{{ aap_rhsm_credential }}"]   # attached if it exists
+          extra_credentials: ["{{ aap_rhsm_credential }}", "{{ aap_win_credential }}"]   # attached if they exist
           survey: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-provision.yml.j2') | from_yaml }}"
         - name: VM decommission
           playbook: ipam-vm/playbooks/decommission.yml

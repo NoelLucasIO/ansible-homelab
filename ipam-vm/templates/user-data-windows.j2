@@ -1,0 +1,43 @@
+#ps1_sysnative
+# Rendered by ipam-vm: run once by cloudbase-init (as LocalSystem) on this VM's first boot.
+# Static address on the NIC with this VM's fixed MAC, the automation user with its SSH keys,
+# and sshd running, so the provision play can take over from here.
+$ErrorActionPreference = 'Stop'
+Start-Transcript -Path C:\Windows\Temp\ipam-vm-userdata.log -Append
+
+# --- Network: the NIC is matched by MAC, like the Linux network-config ---
+$nic = Get-NetAdapter | Where-Object { $_.MacAddress -eq '{{ vm_mac | upper | replace(":", "-") }}' }
+if (-not $nic) { throw 'No NIC with MAC {{ vm_mac }}' }
+$idx = $nic.ifIndex
+Set-NetIPInterface -InterfaceIndex $idx -Dhcp Disabled
+Get-NetIPAddress -InterfaceIndex $idx -AddressFamily IPv4 -ErrorAction SilentlyContinue | Remove-NetIPAddress -Confirm:$false
+Get-NetRoute -InterfaceIndex $idx -DestinationPrefix 0.0.0.0/0 -ErrorAction SilentlyContinue | Remove-NetRoute -Confirm:$false
+New-NetIPAddress -InterfaceIndex $idx -IPAddress {{ vm_ip }} -PrefixLength {{ vm_prefix }} -DefaultGateway {{ vm_gateway }} | Out-Null
+Set-DnsClientServerAddress -InterfaceIndex $idx -ServerAddresses {{ vm_dns | map('string') | join(',') }}
+Set-DnsClient -InterfaceIndex $idx -ConnectionSpecificSuffix '{{ vm_domain }}' -RegisterThisConnectionsAddress $false
+Set-DnsClientGlobalSetting -SuffixSearchList @('{{ vm_domain }}')
+Rename-NetAdapter -Name $nic.Name -NewName eth0 -ErrorAction SilentlyContinue
+Set-NetConnectionProfile -InterfaceIndex $idx -NetworkCategory Private -ErrorAction SilentlyContinue
+
+# --- Automation user: local admin, random password (SSH keys only) ---
+Add-Type -AssemblyName System.Web
+$pw = ConvertTo-SecureString ([System.Web.Security.Membership]::GeneratePassword(32, 6) + 'aA1!') -AsPlainText -Force
+if (-not (Get-LocalUser -Name '{{ vm_admin_user }}' -ErrorAction SilentlyContinue)) {
+    New-LocalUser -Name '{{ vm_admin_user }}' -Password $pw -PasswordNeverExpires -AccountNeverExpires `
+        -Description 'ipam-vm automation' | Out-Null
+}
+Add-LocalGroupMember -Group Administrators -Member '{{ vm_admin_user }}' -ErrorAction SilentlyContinue
+
+# Windows OpenSSH reads admins' keys from one shared file, owned by SYSTEM/Administrators only.
+$ak = "$env:ProgramData\ssh\administrators_authorized_keys"
+New-Item -ItemType Directory -Force -Path (Split-Path $ak) | Out-Null
+@'
+{% for k in vm_ssh_pubkeys %}
+{{ k }}
+{% endfor %}
+'@ | Set-Content -Path $ak -Encoding ascii
+icacls.exe $ak /inheritance:r /grant 'Administrators:F' /grant 'SYSTEM:F' | Out-Null
+
+Set-Service sshd -StartupType Automatic
+Restart-Service sshd
+Stop-Transcript
