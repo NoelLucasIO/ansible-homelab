@@ -1,0 +1,116 @@
+#!/usr/bin/python3
+# {{ ansible_managed }} (backup/pbs-deploy)
+{% raw %}# Size of the offsite bucket as B2 bills it, for Prometheus (node_exporter textfile collector).
+# B2 has no "bucket size" call, so this lists every file version (b2_list_file_versions, up to
+# 10,000 per call: class C transactions, 2,500 free a day) and adds them up. Hidden older versions
+# are counted too: B2 bills them until the bucket's lifecycle rule removes them.
+# Stdlib only. Settings from the environment (EnvironmentFile, root 0600):
+#   B2_KEY_ID, B2_APP_KEY   application key (the PBS offsite key: read access is enough)
+#   B2_BUCKET               bucket name
+#   B2_PRICE_TB_MONTH       USD per TB (10^12 bytes) per 30 days; B2_FREE_BYTES free allowance
+#   B2_TEXTFILE             output .prom file
+import base64, json, os, sys, tempfile, time, urllib.request
+
+KEY_ID, APP_KEY, BUCKET = os.environ["B2_KEY_ID"], os.environ["B2_APP_KEY"], os.environ["B2_BUCKET"]
+PRICE = float(os.environ.get("B2_PRICE_TB_MONTH", "6.95"))
+FREE = int(os.environ.get("B2_FREE_BYTES", str(10 * 10**9)))
+OUT = os.environ.get("B2_TEXTFILE", "/var/lib/node_exporter/textfile_collector/b2_usage.prom")
+
+
+def call(url, token=None, body=None, basic=None):
+    req = urllib.request.Request(url, data=json.dumps(body).encode() if body is not None else None)
+    if basic:
+        req.add_header("Authorization", "Basic " + base64.b64encode(basic.encode()).decode())
+    elif token:
+        req.add_header("Authorization", token)
+    if body is not None:
+        req.add_header("Content-Type", "application/json")
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.load(r)
+
+
+def write(lines):
+    d = os.path.dirname(OUT)
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=".b2_usage.")
+    with os.fdopen(fd, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, OUT)
+
+
+def main():
+    start = time.time()
+    auth = call("https://api.backblazeb2.com/b2api/v3/b2_authorize_account", basic=f"{KEY_ID}:{APP_KEY}")
+    api, token = auth["apiInfo"]["storageApi"]["apiUrl"], auth["authorizationToken"]
+    allowed = auth["apiInfo"]["storageApi"].get("allowed") or {}
+    bucket_id = next((b["id"] for b in allowed.get("buckets") or [] if b.get("name") == BUCKET), None)
+    if not bucket_id:
+        res = call(f"{api}/b2api/v3/b2_list_buckets", token,
+                   {"accountId": auth["accountId"], "bucketName": BUCKET})
+        bucket_id = res["buckets"][0]["bucketId"]
+
+    stored = live = 0
+    files = versions = calls = 0
+    nxt_name, nxt_id, last_name = None, None, None
+    while True:
+        body = {"bucketId": bucket_id, "maxFileCount": 10000}
+        if nxt_name:
+            body["startFileName"] = nxt_name
+            if nxt_id:
+                body["startFileId"] = nxt_id
+        res = call(f"{api}/b2api/v3/b2_list_file_versions", token, body)
+        calls += 1
+        for f in res["files"]:
+            if f["action"] != "upload":          # "hide" markers and unfinished "start" uploads hold no stored bytes here
+                if f["fileName"] != last_name:
+                    last_name = f["fileName"]    # newest entry is a hide marker: the file is hidden
+                continue
+            versions += 1
+            stored += f["contentLength"]
+            if f["fileName"] != last_name:       # versions come newest first: the first upload of a name is live
+                live += f["contentLength"]
+                files += 1
+            last_name = f["fileName"]
+        nxt_name, nxt_id = res.get("nextFileName"), res.get("nextFileId")
+        if not nxt_name:
+            break
+
+    cost = max(0, stored - FREE) / 10**12 * PRICE
+    lab = f'bucket="{BUCKET}"'
+    write([
+        "# HELP b2_bucket_stored_bytes Bytes stored in the bucket, every version (what B2 bills).",
+        "# TYPE b2_bucket_stored_bytes gauge",
+        f"b2_bucket_stored_bytes{{{lab}}} {stored}",
+        "# HELP b2_bucket_live_bytes Bytes in the newest, visible version of each file.",
+        "# TYPE b2_bucket_live_bytes gauge",
+        f"b2_bucket_live_bytes{{{lab}}} {live}",
+        "# HELP b2_bucket_files Visible files.",
+        "# TYPE b2_bucket_files gauge",
+        f"b2_bucket_files{{{lab}}} {files}",
+        "# HELP b2_bucket_versions Stored file versions (visible and hidden).",
+        "# TYPE b2_bucket_versions gauge",
+        f"b2_bucket_versions{{{lab}}} {versions}",
+        "# HELP b2_storage_cost_usd_month Storage cost at this size for 30 days (first B2_FREE_BYTES free).",
+        "# TYPE b2_storage_cost_usd_month gauge",
+        f"b2_storage_cost_usd_month{{{lab}}} {cost:.4f}",
+        "# HELP b2_price_usd_tb_month The price used for the cost (USD per TB per 30 days).",
+        "# TYPE b2_price_usd_tb_month gauge",
+        f"b2_price_usd_tb_month{{{lab}}} {PRICE}",
+        "# HELP b2_usage_list_calls Class C list calls the last run made.",
+        "# TYPE b2_usage_list_calls gauge",
+        f"b2_usage_list_calls{{{lab}}} {calls + 1}",
+        "# HELP b2_usage_last_success_timestamp_seconds When the size was last read.",
+        "# TYPE b2_usage_last_success_timestamp_seconds gauge",
+        f"b2_usage_last_success_timestamp_seconds{{{lab}}} {int(time.time())}",
+    ])
+    print(f"{BUCKET}: {stored / 10**9:.1f} GB stored ({live / 10**9:.1f} GB live, {files} files, "
+          f"{versions} versions), ${cost:.2f}/month at ${PRICE}/TB, {calls + 1} calls, {time.time() - start:.0f}s")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:  # keep the last good metrics; the job's exit code shows the failure
+        print(f"b2-usage failed: {e}", file=sys.stderr)
+        sys.exit(1)
+{% endraw %}

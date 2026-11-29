@@ -1,0 +1,17 @@
+# {{ ansible_managed }} (backup/pbs-deploy)
+[Unit]
+Description=PBS offsite: size and monthly cost of the B2 bucket (textfile metrics)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile={{ pbs_client_conf_dir }}/b2-usage.env
+ExecStart={{ pbs_client_lib_dir }}/b2-usage
+TimeoutStartSec=30min
+# Reads B2 and writes one file: nothing else.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths={{ pbs_client_textfile_dir }}

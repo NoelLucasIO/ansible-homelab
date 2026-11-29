@@ -96,6 +96,14 @@ The jobs are systemd timers on the hosts, not AAP schedules: backups keep runnin
 
 The first sync is the whole datastore: at 100 Mbit/s that's about 1.08 TB a day.
 
+**Size and cost.** B2 has no bucket-size call, and its web UI lags. A timer on the Prometheus host
+(`b2-usage.timer`, every 6 h, `tasks/offsite_usage.yml`) lists every file version in the bucket
+with the B2 API (about one class C call per 10,000 files; 2,500 a day are free) and writes
+`b2_bucket_stored_bytes` (every version: what B2 bills), `b2_bucket_live_bytes`, `b2_bucket_files`
+and `b2_storage_cost_usd_month` (at `pbs_offsite_price_tb_month`, $6.95/TB per 30 days in 2026,
+first 10 GB free) for node_exporter's textfile collector. *Backups (PBS)* shows size, cost and
+trend; PBS's own *Datastore used* for `b2-offsite` is only its local cache disk.
+
 ## Monitoring
 
 | Alert | When |
@@ -107,6 +115,7 @@ The first sync is the whole datastore: at 100 Mbit/s that's about 1.08 TB a day.
 | PBSDatastoreFilling | a datastore is over `pbs_store_full_pct` (85 %) |
 | PBSVerifyOverdue | a group's newest snapshot in the local store hasn't verified OK for 30 h (the nightly verify isn't running, or the snapshot fails it); the offsite store is verified monthly, not covered |
 | OffsiteBehind | the B2 copy of a group is more than 2 days behind the local one |
+| B2UsageStale | the bucket's size hasn't been read for over a day (`b2-usage.service`) |
 
 Job metrics (`pbs_backup_last_success_timestamp_seconds`, `_last_exit_code`, `_duration_seconds`,
 labels `kind` = host / vm / restore and `target`) are written by the jobs to node_exporter's
@@ -220,5 +229,8 @@ CLI from the workstation):
   `openipmi` is disabled (neither works in a VM); dashboards pin their Prometheus datasource.
 * **2026-11-29, weekly restore test:** first run on both hosts, exit 0 (fedora 1,005 files, the
   workstation 1,450, 0 mismatches). Every nightly job has exited 0 since 2026-11-23.
+* **2026-11-29, restore test fixed:** it compared only empty files (`find -size -1M` rounds up
+  to whole MiB, so it matches 0-byte files only); with `-size -1024k` it compares 50 files per
+  host, 0 bad. **B2 size and cost** on the dashboards: 262.8 GB billed, $1.76 a month.
 * **Not yet run:** an in-place restore that actually replaces files, and a Restore VM from
   `b2-offsite`.

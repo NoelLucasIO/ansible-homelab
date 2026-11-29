@@ -79,12 +79,43 @@
       "targets": [ { "expr": "pbs_used", "legendFormat": "{{datastore}}", "refId": "A" } ],
       "fieldConfig": { "defaults": { "unit": "bytes" } } },
 
-    { "type": "logs", "title": "Backup job logs (journal)", "gridPos": { "x": 0, "y": 21, "w": 24, "h": 10 },
+    { "type": "stat", "title": "B2 billed size", "gridPos": { "x": 0, "y": 21, "w": 5, "h": 6 },
+      "description": "Every stored version in the offsite bucket, as B2 bills it (b2-usage timer on the Prometheus host, every 6 h). The PBS 'Datastore used' figure for b2-offsite is only its local cache disk.",
+      "datasource": { "type": "prometheus", "uid": "${prom}" },
+      "targets": [ { "expr": "max(b2_bucket_stored_bytes)", "refId": "A" } ],
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "fieldConfig": { "defaults": { "unit": "decbytes", "decimals": 1, "color": { "mode": "fixed", "fixedColor": "blue" } } } },
+
+    { "type": "stat", "title": "B2 cost / month", "gridPos": { "x": 5, "y": 21, "w": 5, "h": 6 },
+      "description": "Storage at the current size for 30 days, at the price in b2_price_usd_tb_month (USD per TB = 10^12 bytes; first 10 GB free). Downloads stay free up to 3x the stored amount; API calls this setup makes stay in the free tier.",
+      "datasource": { "type": "prometheus", "uid": "${prom}" },
+      "targets": [ { "expr": "sum(b2_storage_cost_usd_month)", "refId": "A" } ],
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "fieldConfig": { "defaults": { "unit": "currencyUSD", "decimals": 2,
+        "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "orange", "value": 10 }, { "color": "red", "value": 25 } ] } } } },
+
+    { "type": "stat", "title": "B2 size read", "gridPos": { "x": 10, "y": 21, "w": 4, "h": 6 },
+      "description": "Age of the last successful size reading (every 6 h). Over a day old: B2UsageStale fires.",
+      "datasource": { "type": "prometheus", "uid": "${prom}" },
+      "targets": [ { "expr": "time() - max(b2_usage_last_success_timestamp_seconds)", "refId": "A" } ],
+      "options": { "colorMode": "value", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "fieldConfig": { "defaults": { "unit": "s", "decimals": 0, "noValue": "not read yet",
+        "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "orange", "value": 43200 }, { "color": "red", "value": 93600 } ] } } } },
+
+    { "type": "timeseries", "title": "B2 billed size and monthly cost", "gridPos": { "x": 14, "y": 21, "w": 10, "h": 6 },
+      "datasource": { "type": "prometheus", "uid": "${prom}" },
+      "targets": [ { "expr": "max(b2_bucket_stored_bytes)", "legendFormat": "billed size", "refId": "A" },
+                   { "expr": "sum(b2_storage_cost_usd_month)", "legendFormat": "cost / month", "refId": "B" } ],
+      "fieldConfig": { "defaults": { "unit": "decbytes", "custom": { "lineInterpolation": "stepAfter", "fillOpacity": 10 } },
+        "overrides": [ { "matcher": { "id": "byName", "options": "cost / month" }, "properties": [
+          { "id": "unit", "value": "currencyUSD" }, { "id": "custom.axisPlacement", "value": "right" }, { "id": "custom.fillOpacity", "value": 0 } ] } ] } },
+
+    { "type": "logs", "title": "Backup job logs (journal)", "gridPos": { "x": 0, "y": 27, "w": 24, "h": 10 },
       "datasource": { "type": "loki", "uid": "${loki}" },
       "targets": [ { "expr": "{unit=~\"pbs-backup-.*\"}", "refId": "A" } ],
       "options": { "showTime": true, "wrapLogMessage": true, "sortOrder": "Descending" } },
 
-    { "type": "logs", "title": "PBS server (syslog)", "gridPos": { "x": 0, "y": 31, "w": 24, "h": 10 },
+    { "type": "logs", "title": "PBS server (syslog)", "gridPos": { "x": 0, "y": 37, "w": 24, "h": 10 },
       "datasource": { "type": "loki", "uid": "${loki}" },
       "targets": [ { "expr": "{job=\"linux\", host=~\"{% endraw %}{{ pbs_name }}{% raw %}.*\"} |~ \"(?i)proxmox-backup|datastore|sync|verify|prune|garbage|error\"", "refId": "A" } ],
       "options": { "showTime": true, "wrapLogMessage": true, "sortOrder": "Descending" } }

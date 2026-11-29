@@ -1,0 +1,68 @@
+---
+# Size and monthly cost of the offsite bucket, as B2 bills it, for Prometheus: a systemd timer on
+# the Prometheus host runs templates/b2-usage.py.j2 every 6 h and writes textfile metrics
+# (b2_bucket_stored_bytes, b2_storage_cost_usd_month, ...) for node_exporter there. B2 has no
+# bucket-size call, so it lists every file version (~1 class C call per 10,000 files; 2,500 free a day).
+# Needs node_exporter's textfile collector reading pbs_client_textfile_dir on this host.
+- name: Offsite usage needs the bucket and its key
+  ansible.builtin.assert:
+    that:
+      - pbs_offsite_bucket | length > 0
+      - pbs_offsite_access_key | default('') | length > 0
+      - pbs_offsite_secret_key | default('') | length > 0
+    fail_msg: "Offsite usage needs pbs_offsite_bucket and the B2 key (pbs_offsite_access_key / pbs_offsite_secret_key)."
+    quiet: true
+
+- name: Directories (usage)
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ pbs_client_conf_dir }}", mode: "0700"}
+    - {path: "{{ pbs_client_lib_dir }}", mode: "0755"}
+    - {path: "{{ pbs_client_textfile_dir }}", mode: "0755"}
+  loop_control: { label: "{{ item.path }}" }
+
+- name: B2 key and settings for the usage job (root 0600)
+  ansible.builtin.copy:
+    dest: "{{ pbs_client_conf_dir }}/b2-usage.env"
+    mode: "0600"
+    content: |
+      # Managed by Ansible (backup/pbs-deploy): offsite bucket usage.
+      B2_KEY_ID={{ pbs_offsite_access_key }}
+      B2_APP_KEY={{ pbs_offsite_secret_key }}
+      B2_BUCKET={{ pbs_offsite_bucket }}
+      B2_PRICE_TB_MONTH={{ pbs_offsite_price_tb_month }}
+      B2_FREE_BYTES={{ pbs_offsite_free_bytes | int }}
+      B2_TEXTFILE={{ pbs_client_textfile_dir }}/b2_usage.prom
+  no_log: true
+  register: pbs_b2u_env
+
+- name: Usage job script
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/b2-usage.py.j2"
+    dest: "{{ pbs_client_lib_dir }}/b2-usage"
+    mode: "0755"
+  register: pbs_b2u_script
+
+- name: Usage job units
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/systemd/{{ item }}.j2"
+    dest: /etc/systemd/system/{{ item }}
+    mode: "0644"
+  loop: [b2-usage.service, b2-usage.timer]
+  register: pbs_b2u_units
+
+- name: Timer on
+  ansible.builtin.systemd_service:
+    name: b2-usage.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ pbs_b2u_units is changed }}"
+
+- name: Read the size now when anything changed (oneshot, so this waits)
+  ansible.builtin.systemd_service:
+    name: b2-usage.service
+    state: started
+  when: pbs_b2u_env is changed or pbs_b2u_script is changed or pbs_b2u_units is changed

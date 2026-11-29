@@ -1,0 +1,11 @@
+# {{ ansible_managed }} (backup/pbs-deploy)
+[Unit]
+Description=PBS offsite: B2 bucket size (every 6 h)
+
+[Timer]
+OnCalendar={{ pbs_offsite_usage_calendar }}
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

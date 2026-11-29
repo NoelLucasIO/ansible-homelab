@@ -57,6 +57,10 @@
   retries: 12
   delay: 5
 
+- name: Offsite bucket size and cost
+  ansible.builtin.include_tasks: offsite_usage.yml
+  when: pbs_offsite_enabled | bool and pbs_offsite_usage_enabled | bool
+
 - name: Prometheus fragments
   ansible.builtin.template:
     src: "{{ playbook_dir | dirname }}/templates/observability/{{ item.src }}"

@@ -24,7 +24,7 @@ else
       [ -f "$scratch/etc/$rel" ] || { log "missing in restore: $f"; bad=$((bad+1)); continue; }
       cmp -s "$f" "$scratch/etc/$rel" || { log "differs: $f"; bad=$((bad+1)); }
       checked=$((checked+1))
-    done < <(find /etc -xdev -type f -readable ! -newermt "@$last" -size -1M 2>/dev/null | shuf -n 50)
+    done < <(find /etc -xdev -type f -readable ! -newermt "@$last" -size -1024k 2>/dev/null | shuf -n 50)
     log "restored $n files; compared $checked unchanged files, $bad bad"
     { [ "$n" -gt 0 ] && [ "$checked" -gt 0 ] && [ "$bad" -eq 0 ]; } || rc=6
   else
