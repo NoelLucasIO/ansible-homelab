@@ -42,13 +42,25 @@
   failed_when: false
   no_log: true
 
+# Directories the owner can't read (/etc/containers/systemd is 0750 root on some hosts) make the
+# generator print "permission denied" and exit 1, though it still generates every unit it can
+# read. So the check is: our three units were generated, and no other error was reported.
 - name: Quadlet generator accepts the units
   ansible.builtin.assert:
     that:
-      - netbox_dryrun.rc == 0
-      - netbox_dryrun.stderr is not search('rror')
-    fail_msg: "Quadlet dry run failed (rc {{ netbox_dryrun.rc }}): {{ netbox_dryrun.stderr_lines | select('search', 'rror') | list }}"
+      - netbox_dryrun_errors | length == 0
+      - netbox_dryrun_missing | length == 0
+    fail_msg: >-
+      Quadlet dry run (rc {{ netbox_dryrun.rc }}): units not generated {{ netbox_dryrun_missing }};
+      errors {{ netbox_dryrun_errors }}
     quiet: true
+  vars:
+    netbox_dryrun_errors: >-
+      {{ netbox_dryrun.stderr_lines | select('search', 'rror') | reject('search', 'permission denied')
+         | reject('search', 'processing encountered some errors') | list }}
+    netbox_dryrun_missing: >-
+      {{ ['netbox-valkey', 'netbox', 'netbox-worker'] | reject('in', netbox_dryrun.stdout_lines
+         | select('match', '^---.*---$') | map('regex_replace', '^---(.*)[.]service---$', '\1') | list) | list }}
 
 - name: Reload the user's systemd (runs the Quadlet generator)
   ansible.builtin.systemd_service:

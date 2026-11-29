@@ -50,6 +50,7 @@
     netbox_api_type: NetBox API
     netbox_aap_host: "{{ netbox_host }}"                       # survey default
     netbox_aap_update_inventory: false
+    netbox_secrets_file: "{{ lookup('ansible.builtin.env', 'HOME') }}/netbox-aap-secrets.txt"   # outside the repo
     netbox_sync_schedule: "DTSTART;TZID=America/New_York:20261129T052300 RRULE:FREQ=DAILY;INTERVAL=1"
     aap_ee: ""                                                 # execution environment name; blank = default
     # Site values copied into the inventory (from -e @../site-vars.yml); everything else keeps its
@@ -270,12 +271,22 @@
       changed_when: true
       no_log: true
 
-    - name: Save these now (shown once; AAP won't show them again)
+    # ansible-core 2.22+ shows values made under no_log as $REDACTED$ even in debug, so they go
+    # to a private file instead of the screen.
+    - name: Save the admin password and API token to a private file (AAP never shows them again)
+      ansible.builtin.copy:
+        dest: "{{ netbox_secrets_file }}"
+        mode: "0600"
+        content: |
+          NetBox login: {{ netbox_url }}  user {{ netbox_admin_user }}  password {{ netbox_new_secrets.netbox_admin_password }}
+          Automation API token: nbt_{{ netbox_new_secrets.netbox_api_key }}.{{ netbox_new_secrets.netbox_api_token }}
+          Put both in a protected note, then delete this file. The admin password only applies when NetBox first creates the user.
+      when: netbox_write_secrets | bool
+      no_log: true
+
+    - name: Where they are
       ansible.builtin.debug:
-        msg:
-          - "NetBox login: {{ netbox_url }}  user {{ netbox_admin_user }}  password {{ netbox_new_secrets.netbox_admin_password }}"
-          - "Automation API token: nbt_{{ netbox_new_secrets.netbox_api_key }}.{{ netbox_new_secrets.netbox_api_token }}"
-          - "Put both in a protected note. The admin password only applies when NetBox first creates the user."
+        msg: "Admin password and API token written to {{ netbox_secrets_file }} (mode 0600). Copy them to a protected note, then delete the file."
       when: netbox_write_secrets | bool
 
     # --- Job templates --------------------------------------------------------------
@@ -328,7 +339,7 @@
         body:
           name: NetBox sync daily
           rrule: "{{ netbox_sync_schedule }}"
-          extra_data: {netbox_sync_targets: "{{ netbox_sync_targets }}"}   # the survey's answer (required)
+          extra_data: {netbox_sync_targets: "{{ netbox_sync_targets }}", netbox_host: "{{ netbox_host }}"}   # every required survey answer
           enabled: true
       changed_when: true
 
