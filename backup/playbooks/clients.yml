@@ -102,7 +102,7 @@
       until: pbs_zstd_pkg is succeeded
       retries: 10
       delay: 30
-      when: pbs_pg_dumps | length > 0
+      when: (pbs_pg_dumps + pbs_sqlite_dumps) | length > 0
 
     # --- Encryption key: decided once, on the first host, then the same file everywhere ---
     - name: Encryption key
@@ -147,7 +147,7 @@
           client_bin: "{{ pbs_client_bin }}"
           archives: >-
             {{ dict(pbs_host_backup_paths | map(attribute='name') | zip(pbs_host_backup_paths | map(attribute='path')))
-               | combine({'dumps': pbs_dump_dir} if pbs_pg_dumps | length > 0 else {}) }}
+               | combine({'dumps': pbs_dump_dir} if (pbs_pg_dumps + pbs_sqlite_dumps) | length > 0 else {}) }}
           host_backup: "{{ pbs_host_backup_enabled | bool }}"
           vm_backup: "{{ pbs_vm_backup_enabled | bool and pbs_vm_backup_domains | length > 0 }}"
           vm_domains: "{{ pbs_vm_backup_domains }}"

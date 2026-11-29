@@ -16,6 +16,9 @@ all:
       # archive's root (so "/prometheus/data" is /srv/prometheus/data in the srv archive).
       pbs_host_backup_extra_excludes: ["/prometheus/data", "/postgresql/data", "/vm"]
       pbs_pg_dumps: [{container: postgres, user: postgres, owner: CHANGE_ME}]
+      # SQLite apps: snapshot the live DB into the dumps archive; exclude the .db/-wal/-shm from its
+      # path archive with pxarexclude (see frigate in inventory.yml for the pattern).
+      # pbs_sqlite_dumps: [{name: frigate, db: /data/frigate/config/frigate.db, owner: CHANGE_ME}]
     workstation:
       ansible_host: 192.0.2.50
       pbs_host_backup_paths: [{name: etc, path: /etc}, {name: home, path: /home}]

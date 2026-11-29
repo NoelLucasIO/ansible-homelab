@@ -133,6 +133,7 @@ pbs_change_detection: metadata             # metadata = skip unchanged files (sp
 
 # Pre-backup database dumps (containers on the host), included as their own archive
 pbs_pg_dumps: []                           # [{container: postgres, user: postgres}]
+pbs_sqlite_dumps: []                       # [{name: frigate, db: /data/frigate/config/frigate.db, owner: nlucas}]
 pbs_dump_dir: /var/lib/pbs-backup/dumps
 
 # Stores the restore tokens can read (restore-files.yml / restore-vm.yml choose one per run)

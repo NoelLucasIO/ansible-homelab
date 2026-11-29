@@ -1,6 +1,7 @@
 #!/bin/bash
 # {{ ansible_managed }} (backup/clients)
-# File-level backup of this host to PBS: one pxar archive per path, database dumps first.
+# File-level backup of this host to PBS: one pxar archive per path, database dumps first
+# (Postgres: pg_dumpall in its container; SQLite: online-backup snapshot), archive "dumps".
 # Namespace "{{ pbs_host_namespace | default('hosts') }}", type host, id = short hostname. Encrypted client-side.
 # shellcheck disable=SC1091
 . {{ pbs_client_lib_dir }}/lib.sh
@@ -8,9 +9,11 @@ start=$(date +%s); rc=0
 DUMPS={{ pbs_dump_dir }}
 
 # --- Database dumps (pg_dumpall in the container, as the container's owner) ---------
-{% if pbs_pg_dumps | length > 0 %}
+{% if pbs_pg_dumps | length > 0 or pbs_sqlite_dumps | length > 0 %}
 install -d -m 0700 "$DUMPS"
-find "$DUMPS" -maxdepth 1 -name '*.sql.zst*' -delete
+find "$DUMPS" -maxdepth 1 \( -name '*.sql.zst*' -o -name '*.sqlite.zst*' \) -delete
+{% endif %}
+{% if pbs_pg_dumps | length > 0 %}
 {% for d in pbs_pg_dumps %}
 log "pg_dumpall: {{ d.container }}"
 if runuser -u {{ d.owner | default('root') }} -- env XDG_RUNTIME_DIR=/run/user/$(id -u {{ d.owner | default('root') }}) \
@@ -22,13 +25,28 @@ else
 fi
 {% endfor %}
 {% endif %}
+{% for d in pbs_sqlite_dumps %}
+# SQLite: an online-backup snapshot (consistent even while the app writes, WAL included), read as
+# the database's owner; restore = unzstd it back to a .db file with the app stopped.
+log "sqlite backup: {{ d.name }} ({{ d.db }})"
+if runuser -u {{ d.owner | default('root') }} -- python3 -c 'import sqlite3, sys
+src = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True, timeout=60)
+mem = sqlite3.connect(":memory:")
+src.backup(mem)
+sys.stdout.buffer.write(mem.serialize())' {{ d.db | quote }} \
+     | zstd -q -T0 -o "$DUMPS/{{ d.name }}.sqlite.zst.part"; then
+  mv -f "$DUMPS/{{ d.name }}.sqlite.zst.part" "$DUMPS/{{ d.name }}.sqlite.zst"
+else
+  log "ERROR: sqlite backup of {{ d.name }} failed"; rc=3
+fi
+{% endfor %}
 
 # --- Archives -----------------------------------------------------------------------
 args=()
 {% for a in pbs_host_backup_paths %}
 if [ -d "{{ a.path }}" ]; then args+=("{{ a.name }}.pxar:{{ a.path }}"); else log "skip {{ a.path }} (missing)"; fi
 {% endfor %}
-{% if pbs_pg_dumps | length > 0 %}
+{% if pbs_pg_dumps | length > 0 or pbs_sqlite_dumps | length > 0 %}
 args+=("dumps.pxar:$DUMPS")
 {% endif %}
 excl=(

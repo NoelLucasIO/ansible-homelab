@@ -13,7 +13,7 @@ The PBS web UI is the console for jobs, tasks, snapshots, verify state and resto
  │ pbs-backup-vm.timer           │  token per host  │ datastore store1 (vdb, XFS)  │
  │  virtnbdbackup -> local chain ├─────────────────►│  ns kvm / ns hosts           │
  │ pbs-backup-host.timer         │  encrypted       │  prune, verify, GC           │
- │  /etc /home /990 + pg dumps   │  chunks only     │ b2-offsite (S3, cache vdc)   │
+ │  /etc /home /990 + db dumps   │  chunks only     │ b2-offsite (S3, cache vdc)   │
  └───────────────────────────────┘                  │  sync job: encrypted only ───┼──► Backblaze B2
  p620 (CachyOS): pbs-backup-host.timer ────────────►│                              │
                                                     └──────────────────────────────┘
@@ -25,7 +25,7 @@ The PBS web UI is the console for jobs, tasks, snapshots, verify state and resto
 | Piece | Where | Notes |
 |---|---|---|
 | PBS | KVM VM on `pbs_kvm_host` | vda OS, vdb datastore, vdc S3 cache. Configured only through its REST API from the controller (no SSH, no agent). |
-| File backups | every host in `pbs_clients` | `pbs-backup-host.timer`: one pxar archive per path, database dumps first, metadata change detection (unchanged files are not re-read). |
+| File backups | every host in `pbs_clients` | `pbs-backup-host.timer`: one pxar archive per path, database dumps first (Postgres: `pg_dumpall` in its container; SQLite: an online-backup snapshot, consistent while the app writes) into the `dumps` archive, metadata change detection (unchanged files are not re-read). |
 | VM backups | hypervisors (`pbs_vm_backup_enabled`) | `pbs-backup-vm.timer`: [virtnbdbackup](https://github.com/abbbi/virtnbdbackup) keeps a monthly chain per domain (full, then incrementals from libvirt dirty bitmaps); each night the chain is uploaded, so every PBS snapshot is a complete, restorable chain. |
 | Restore test | every client | `pbs-restore-test.timer`, weekly: restores the newest `etc` archive and compares it with live files. |
 | Offsite | inside PBS | S3 datastore on a B2 bucket and a local sync job with `encrypted-only`, so B2 only ever holds ciphertext. Its own, longer retention. |
@@ -168,7 +168,9 @@ use the token and key already on each host). From the CLI, pass the same variabl
 
 1. **ISO** on the hypervisor at `pbs_iso`; `podman`, `virt-install`, `qemu-img`, `openssl` there.
 2. **Site values** in the inventory (or `site-vars.yml`): see `inventory.example.yml`. Per host:
-   `pbs_host_backup_paths`, `pbs_host_backup_extra_excludes`, `pbs_pg_dumps`, and on hypervisors
+   `pbs_host_backup_paths`, `pbs_host_backup_extra_excludes`, `pbs_pg_dumps`, `pbs_sqlite_dumps`
+   (restore: `unzstd` the `.sqlite.zst` back over the `.db` with the app stopped, and delete its
+   `-wal`/`-shm`), and on hypervisors
    `pbs_vm_backup_enabled`, `pbs_vm_backup_domains`, `pbs_vm_backup_dir`.
 3. **Secrets:** `pbs_root_password` (12+), later `pbs_client_encryption_key`, and the B2 keys:
    credential *PBS secrets* (`aap-setup.yml`), or `playbooks/group_vars/all/vault.yml`
