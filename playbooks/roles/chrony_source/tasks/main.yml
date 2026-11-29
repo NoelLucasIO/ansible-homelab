@@ -44,14 +44,6 @@
   ansible.builtin.meta: end_host
   when: not chrony_source_stat.stat.exists
 
-# The distro's own settings (driftfile, makestep, ntsdumpdir, leapsectz, ...) stay as they are.
-- name: Other time sources off (pool, server, peer, sourcedir incl. DHCP-supplied servers)
-  ansible.builtin.replace:
-    path: "{{ chrony_source_conf }}"
-    regexp: '^(?!server ({{ chrony_source_list | map("regex_escape") | join("|") }}) )((pool|server|peer|sourcedir)\s.*)$'
-    replace: '#\2   # off: chrony-source.yml'
-  when: chrony_source_only | bool
-
 - name: Time source
   ansible.builtin.blockinfile:
     path: "{{ chrony_source_conf }}"
@@ -61,6 +53,17 @@
       {% for s in chrony_source_list %}
       server {{ s }} {{ chrony_source_options }}
       {% endfor %}
+
+# The distro's own settings (driftfile, makestep, ntsdumpdir, leapsectz, ...) stay as they are.
+# Everything below the managed block: hand edits of the same server are switched off too, so
+# no source appears twice.
+- name: Other time sources off (pool, server, peer, sourcedir incl. DHCP-supplied servers)
+  ansible.builtin.replace:
+    path: "{{ chrony_source_conf }}"
+    after: "# END ANSIBLE MANAGED: time source"
+    regexp: '^((pool|server|peer|sourcedir)\s.*)$'
+    replace: '#\1   # off: chrony-source.yml'
+  when: chrony_source_only | bool
 
 - name: Restart {{ chrony_source_service }}
   ansible.builtin.systemd_service:
