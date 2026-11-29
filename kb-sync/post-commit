@@ -1,5 +1,6 @@
 #!/bin/sh
 # Mirror this repo into Trilium (ansible-homelab/kb-sync). Background, so a slow or
 # unreachable Trilium never holds up a commit; the last run's output is in .git/kb-sync.log.
+# Runs $KB_SYNC if set, else the script in its usual working copy.
 top=$(git rev-parse --show-toplevel)
-nohup /home/nlucas/ansible/ansible-homelab/kb-sync/kb_sync.py "$top" -q >"$top/.git/kb-sync.log" 2>&1 &
+nohup "${KB_SYNC:-$HOME/ansible/ansible-homelab/kb-sync/kb_sync.py}" "$top" -q >"$top/.git/kb-sync.log" 2>&1 &

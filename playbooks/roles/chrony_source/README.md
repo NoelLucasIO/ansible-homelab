@@ -13,9 +13,10 @@ failed host, not a silent drift.
 Only the time-source lines change:
 
 - a managed block at the top of the file holds `server <name> iburst`, one per server;
-- every other `pool`, `server`, `peer` and `sourcedir` line is commented out (marked
-  `# off: chrony-source.yml`), which also drops DHCP-supplied servers (`sourcedir
-  /run/chrony-dhcp`) and Debian's `sources.d`;
+- every `pool`, `server`, `peer` and `sourcedir` line below the block is commented out (marked
+  `# off: chrony-source.yml`), hand-written lines for the same server included so no source
+  appears twice; this also drops DHCP-supplied servers (`sourcedir /run/chrony-dhcp`) and
+  Debian's `sources.d`;
 - the distro's own settings (`driftfile`, `makestep`, `rtcsync`, `ntsdumpdir`, ...) stay.
 
 Rerunning with the same server changes nothing; with a new one, the block is rewritten.

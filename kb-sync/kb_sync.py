@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Mirror a git working copy into Trilium as notes, one note per tracked file.
 
-  kb_sync.py ~/ansible/ansible-homelab --root-note dQxT6YwygFay   # first run: links the repo
+  kb_sync.py ~/ansible/ansible-homelab --root-note <note-id>      # first run: links the repo
   kb_sync.py ~/ansible/ansible-homelab                            # later runs
   kb_sync.py ~/ansible/ansible-homelab ipam-vm pki                # only these subtrees
   kb_sync.py ~/ansible/ansible-homelab --dry-run                  # show what would change
@@ -9,7 +9,7 @@
 
 Only files git tracks are sent, so vault.yml, inventory.yml and anything else .gitignore'd
 never reaches Trilium. Symlinks and binary files are skipped. For a plain directory that
-isn't a git repo (homelab-private), --all-files sends every file in it instead.
+isn't a git repo, --all-files sends every file in it instead.
 
 How notes are matched:
   * each file note carries #kbSource=<host>:<absolute path> (the scheme the existing
