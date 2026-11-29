@@ -1,6 +1,12 @@
 ---
 # End to end through NPM, as AAP and the browser reach it. Runs from the NetBox host (on the LAN,
 # inside the access list).
+# The host may have cached "no such name" (systemd-resolved) from before the record existed.
+- name: Forget cached DNS answers on the NetBox host
+  ansible.builtin.command: resolvectl flush-caches
+  changed_when: false
+  failed_when: false
+
 - name: Login page through NPM
   ansible.builtin.uri:
     url: "{{ netbox_url }}/login/"

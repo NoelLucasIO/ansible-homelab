@@ -22,8 +22,9 @@ Secret={{ netbox_name }}-valkey-password,type=mount,target=redis_password,uid=99
 Secret={{ netbox_name }}-valkey-password,type=mount,target=redis_cache_password,uid=999,gid=0,mode=0400
 Secret={{ netbox_name }}-secret-key,type=mount,target=secret_key,uid=999,gid=0,mode=0400
 Secret={{ netbox_name }}-api-token-pepper,type=mount,target=api_token_pepper_1,uid=999,gid=0,mode=0400
-# No docker-entrypoint.sh: the web container owns migrations and the superuser.
-Exec=/opt/netbox/venv/bin/python /opt/netbox/netbox/manage.py rqworker
+# No docker-entrypoint.sh: the web container owns migrations and the superuser. Wait until they
+# are applied (first start, upgrades) instead of crash-looping on missing tables.
+Exec=/bin/bash -c "until /opt/netbox/venv/bin/python /opt/netbox/netbox/manage.py migrate --check >/dev/null 2>&1; do echo 'netbox-worker: waiting for migrations'; sleep 15; done; exec /opt/netbox/venv/bin/python /opt/netbox/netbox/manage.py rqworker"
 
 [Service]
 Restart=always
