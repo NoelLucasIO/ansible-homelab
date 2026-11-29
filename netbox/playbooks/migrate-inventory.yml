@@ -1,0 +1,105 @@
+---
+# One-time (rerunnable) copy of the static AAP inventory's host variables and group memberships
+# into NetBox, so the "NetBox" inventory source gives every host the same variables and groups:
+#   * each host's variables become the local config context data of its device/VM in NetBox
+#     (inventory/netbox.yml has config_context on, so they come back as host variables)
+#   * its groups go in the same data as ansible_groups: [...], which inventory/netbox.yml
+#     turns back into groups of the same names (keyed_groups)
+# Inventory-level variables are not touched: aap-setup.yml copies them to homelab-netbox.
+# Without apply=true it only shows what it would write.
+#   NETBOX_TOKEN=nbt_<key>.<token> ansible-playbook playbooks/migrate-inventory.yml \
+#     -e @../hcp-vm/aap.local.yml -e @../site-vars.yml [-e apply=true]
+- name: Copy host variables and groups from the AAP inventory into NetBox
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - netbox_defaults
+  vars:
+    apply: false
+    aap_api: "{{ aap_url }}/api/controller/v2"
+    aap_inventory: homelab
+    netbox_auth: "{{ lookup('ansible.builtin.env', 'NETBOX_TOKEN') }}"
+    nb_headers: {Authorization: "Bearer {{ netbox_auth }}", Accept: application/json}
+  module_defaults:
+    ansible.builtin.uri:
+      validate_certs: "{{ aap_validate_certs | default(false) }}"
+      return_content: true
+  tasks:
+    - name: Settings given
+      ansible.builtin.assert:
+        that:
+          - aap_url is defined
+          - aap_token | default('') | length > 0
+          - netbox_auth is match('^nbt_')
+        fail_msg: "Pass -e @../hcp-vm/aap.local.yml (aap_url, aap_token) and set NETBOX_TOKEN=nbt_<key>.<token>."
+        quiet: true
+
+    - name: Inventory id
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/inventories/?name={{ aap_inventory | urlencode }}"
+        headers: {Authorization: "Bearer {{ aap_token }}"}
+      register: mi_inv
+
+    - name: Hosts and groups of {{ aap_inventory }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/inventories/{{ mi_inv.json.results[0].id }}/{{ item }}/?page_size=200"
+        headers: {Authorization: "Bearer {{ aap_token }}"}
+      loop: [hosts, groups]
+      register: mi_lists
+
+    - name: Members of each group
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/groups/{{ item.id }}/all_hosts/?page_size=200"
+        headers: {Authorization: "Bearer {{ aap_token }}"}
+      loop: "{{ mi_lists.results[1].json.results }}"
+      loop_control: { label: "{{ item.name }}" }
+      register: mi_members
+
+    - name: What each host should carry in NetBox
+      ansible.builtin.set_fact:
+        mi_wanted: >-
+          {% set out = {} %}{% for h in mi_lists.results[0].json.results %}{%
+          set g = [] %}{% for r in mi_members.results %}{%
+          if h.name in (r.json.results | map(attribute='name')) %}{% set _ = g.append(r.item.name) %}{% endif %}{% endfor %}{%
+          set _ = out.update({h.name: (h.variables | default('', true) | from_yaml or {}) | combine({'ansible_groups': g | sort})}) %}{%
+          endfor %}{{ out }}
+
+    - name: NetBox object for each host (device or VM)
+      ansible.builtin.uri:
+        url: "{{ netbox_url }}/api/{{ item.1 }}/?name={{ item.0 | urlencode }}"
+        headers: "{{ nb_headers }}"
+        validate_certs: "{{ netbox_validate_certs }}"
+      loop: "{{ mi_wanted.keys() | product(['dcim/devices', 'virtualization/virtual-machines']) | list }}"
+      loop_control: { label: "{{ item.1 }} {{ item.0 }}" }
+      register: mi_nb
+
+    - name: Hosts and their NetBox records
+      ansible.builtin.set_fact:
+        mi_targets: >-
+          {% set l = [] %}{% for r in mi_nb.results %}{% for o in r.json.results %}{%
+          set _ = l.append({'host': r.item.0, 'url': o.url, 'current': o.local_context_data,
+                            'wanted': mi_wanted[r.item.0]}) %}{% endfor %}{% endfor %}{{ l }}
+
+    - name: Hosts not found in NetBox (run "NetBox sync" first)
+      ansible.builtin.debug:
+        msg: "{{ mi_wanted.keys() | difference(mi_targets | map(attribute='host')) | list }}"
+
+    - name: Planned local config context data (apply=true writes it)
+      ansible.builtin.debug:
+        msg: "{{ item.host }}: {{ 'unchanged' if item.current == item.wanted else item.wanted }}"
+      loop: "{{ mi_targets }}"
+      loop_control: { label: "{{ item.host }}" }
+
+    - name: Write local config context data
+      ansible.builtin.uri:
+        url: "{{ item.url }}"
+        method: PATCH
+        headers: "{{ nb_headers }}"
+        body_format: json
+        body: {local_context_data: "{{ item.wanted }}"}
+        validate_certs: "{{ netbox_validate_certs }}"
+      loop: "{{ mi_targets }}"
+      loop_control: { label: "{{ item.host }}" }
+      when: apply | bool and item.current != item.wanted
+      changed_when: true

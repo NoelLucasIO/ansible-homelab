@@ -33,6 +33,12 @@ device_query_filters:
 vm_query_filters:
   - has_primary_ip: 'true'
 # Same group names the static "homelab" inventory uses, so playbook patterns keep working.
+# The static inventory's groups, carried in each host's local config context as ansible_groups
+# (netbox/playbooks/migrate-inventory.yml); the group names come back unchanged.
+keyed_groups:
+  - key: ansible_groups | default([])
+    prefix: ''
+    separator: ''
 groups:
   kvm_hosts: role | default('') == 'hypervisor'
   windows: platform | default('') is search('windows')
