@@ -52,7 +52,7 @@
     netbox_aap_update_inventory: false
     netbox_secrets_file: "{{ lookup('ansible.builtin.env', 'HOME') }}/netbox-aap-secrets.txt"   # outside the repo
     netbox_sync_schedule: "DTSTART;TZID=America/New_York:20261129T052300 RRULE:FREQ=DAILY;INTERVAL=1"
-    aap_ee: ""                                                 # execution environment name; blank = default
+    aap_ee: homelab-ee                                         # needs netbox.netbox; inventory sources ignore the project default EE
     # Site values copied into the inventory (from -e @../site-vars.yml); everything else keeps its
     # role default, so later default changes in the repo still apply.
     netbox_site_keys: [netbox_host, netbox_owner, netbox_ip, netbox_domain, netbox_data_dir, netbox_prom_config,
@@ -402,6 +402,7 @@
           ansible.builtin.uri:
             url: "{{ aap_api }}/inventory_sources/{{ netbox_src.json.id }}/update/"
             method: POST
+            body: {}                    # body_format json with no body sends null, which this endpoint refuses
           register: netbox_inv_update
           changed_when: true
 
