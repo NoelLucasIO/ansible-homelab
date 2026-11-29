@@ -40,8 +40,10 @@ The jobs are systemd timers on the hosts, not AAP schedules: backups keep runnin
 |---|---|
 | `pbs-deploy.yml` | Address from NIOS, auto-install ISO, VM, unattended install, first boot, datastore and jobs, users and tokens, offsite, NPM proxy for the UI, monitoring. Rerun-safe; an existing VM is left alone. |
 | `clients.yml` | On `pbs_clients`: verified client binary, one API token per host, the shared encryption key, textfile collector, job scripts and timers. `-e pbs_run_now=true` runs the jobs once and waits. |
-| `restore-vm.yml` | Restores a domain's chain from PBS and rebuilds its disks with `virtnbdrestore` into a scratch directory (never over the running VM). |
-| `aap-setup.yml` | Credential type *PBS secrets*, credential, group `pbs_clients`, job templates *PBS deploy* and *Backup clients*. |
+| `backup-now.yml` | Runs the nightly jobs on demand (files, VMs or both, optionally only some VMs) and waits for them. |
+| `restore-files.yml` | Restores an archive, or paths in it, from the local store or B2 into a staging directory; in place only with a typed confirmation. |
+| `restore-vm.yml` | Restores a domain from the local store or B2 as a new, stopped domain beside the original (new name, no UUID/MAC, links down). |
+| `aap-setup.yml` | Credential type *PBS secrets*, credential, group `pbs_clients`, job templates *PBS deploy* and *Backup clients*, and *Backup now*, *Restore files*, *Restore VM* with surveys. |
 
 ### How the install works
 
@@ -103,7 +105,7 @@ The first sync is the whole datastore: at 100 Mbit/s that's about 1.08 TB a day.
 | RestoreTestStale | no passing restore test in `pbs_restore_stale_days` (9) |
 | PBSDown | the exporter can't reach PBS for 10 min |
 | PBSDatastoreFilling | a datastore is over `pbs_store_full_pct` (85 %) |
-| PBSVerifyOverdue | a group's newest verify is over 45 days old |
+| PBSVerifyOverdue | a group's newest snapshot in the local store hasn't verified OK for 30 h (the nightly verify isn't running, or the snapshot fails it); the offsite store is verified monthly, not covered |
 | OffsiteBehind | the B2 copy of a group is more than 2 days behind the local one |
 
 Job metrics (`pbs_backup_last_success_timestamp_seconds`, `_last_exit_code`, `_duration_seconds`,
@@ -189,7 +191,7 @@ Loki, OpenSearch, ClickHouse) are excluded by the lab inventory as replaceable.
 
 ## Status
 
-Run on 2026-11-22 and 2026-11-23 against the lab (PBS 4.2-1 ISO, Fedora 44 KVM host, CachyOS workstation,
+Run from 2026-11-22 to 2026-11-29 against the lab (PBS 4.2-1 ISO, Fedora 44 KVM host, CachyOS workstation,
 CLI from the workstation):
 
 * **pbs-deploy.yml:** unattended install from the ISO (about 2 minutes to power-off), first boot,
@@ -206,11 +208,17 @@ CLI from the workstation):
   The Ansible VM's internal snapshots did not block checkpoints.
 * **2026-11-23, workstation:** first file backup, 209 GiB read, 178 GiB uploaded, 43 min, exit 0.
 * **2026-11-23, offsite (Backblaze B2):** S3 endpoint capped at 100 Mbit/s, local pull sync with
-  encrypted-only; first sync of the fedora snapshot OK, full first copy (~374 GiB) running.
+  encrypted-only. The first full copy (~374 GiB) took 8.5 h (12:35 to 21:11, about 55 Mbit/s on
+  average); the daily 06:00 sync has taken minutes since.
 * **2026-11-23, on-demand jobs:** from the CLI, file restores from `store1` and from `b2-offsite`
   (single file, directory), in-place restore refused without the confirmation and a no-op when
   identical, `restore-vm.yml` of vtm01 as a new domain (new UUID and MAC, link down) that booted,
   `backup-now.yml` for one VM. In AAP: `aap-setup.yml` made the three templates and surveys; a
   "Restore files" job ran successfully.
-* **Not yet run:** the weekly restore test (first run Sunday), an in-place restore that actually
-  replaces files, a Restore VM from `b2-offsite` (waits for the first full sync).
+* **2026-11-24 to 26, fixes:** `PBSVerifyOverdue` reads the verify state; the dashboard's *Backup
+  jobs* table shows one row per job; the PBS VM's node_exporter runs without the xfs collector and
+  `openipmi` is disabled (neither works in a VM); dashboards pin their Prometheus datasource.
+* **2026-11-29, weekly restore test:** first run on both hosts, exit 0 (fedora 1,005 files, the
+  workstation 1,450, 0 mismatches). Every nightly job has exited 0 since 2026-11-23.
+* **Not yet run:** an in-place restore that actually replaces files, and a Restore VM from
+  `b2-offsite`.
