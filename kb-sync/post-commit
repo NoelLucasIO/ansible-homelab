@@ -1,0 +1,5 @@
+#!/bin/sh
+# Mirror this repo into Trilium (ansible-homelab/kb-sync). Background, so a slow or
+# unreachable Trilium never holds up a commit; the last run's output is in .git/kb-sync.log.
+top=$(git rev-parse --show-toplevel)
+nohup /home/nlucas/ansible/ansible-homelab/kb-sync/kb_sync.py "$top" -q >"$top/.git/kb-sync.log" 2>&1 &
