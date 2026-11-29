@@ -14,6 +14,9 @@ Group=0
 NoNewPrivileges=true
 DropCapability=ALL
 EnvironmentFile={{ netbox_config_dir }}/netbox.env
+# Web only: launch-netbox.sh creates it fresh so /metrics adds up all Granian workers. The worker
+# has no such step, and prometheus_client fails at its first metric write if the dir is missing.
+Environment=PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus
 Volume={{ netbox_data_dir }}/media:/opt/netbox/netbox/media:U
 Volume={{ netbox_data_dir }}/scripts:/opt/netbox/netbox/scripts:U
 Volume={{ netbox_data_dir }}/reports:/opt/netbox/netbox/reports:U
