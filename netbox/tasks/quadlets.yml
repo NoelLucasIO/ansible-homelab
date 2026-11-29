@@ -69,4 +69,6 @@
   become: true
   become_user: "{{ netbox_owner }}"
   environment: "{{ netbox_user_env }}"
-  when: netbox_units is changed  # noqa: no-handler
+  # Every run, not only when a unit file changed: a run that wrote the units and then failed
+  # before this step would otherwise leave them unknown to systemd on the next run.
+  changed_when: netbox_units is changed
