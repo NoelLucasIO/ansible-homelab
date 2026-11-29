@@ -44,6 +44,7 @@
           {{ {'address': nb_s.address, 'status': 'active', 'tags': [netbox_sync_tag],
               'assigned_object': {'device': nb_s.name, 'name': nb_s.interface}}
              | combine({'dns_name': nb_s.dns_name} if nb_s.dns_name is defined else {}) }}
+        query_params: [address]
         state: present
 
     - name: "Primary IPv4: {{ nb_s.name }}"

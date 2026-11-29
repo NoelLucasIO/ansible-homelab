@@ -35,12 +35,58 @@
   loop_control: { label: "{{ item.name }}" }
   when: nb_kind == 'vm'
 
+# An address recorded on another object (host renamed, re-IP, VM rebuilt) is moved to this one.
+# NetBox refuses to move an address that is still its old owner's primary IP, so clear that first.
+- name: "Addresses already recorded: {{ nb_name }}"
+  ansible.builtin.uri:
+    url: "{{ netbox_url }}/api/ipam/ip-addresses/?address={{ item.address | urlencode }}"
+    headers: {Authorization: "Bearer {{ netbox_auth }}", Accept: application/json}
+    validate_certs: "{{ netbox_validate_certs }}"
+  loop: "{{ nb_ifaces | selectattr('address', 'truthy') | list }}"
+  loop_control: { label: "{{ item.address }}" }
+  register: nb_ip_existing
+
+- name: "Old owners of addresses that move here: {{ nb_name }}"
+  ansible.builtin.set_fact:
+    nb_ip_moves: >-
+      {% set l = [] %}{% for r in nb_ip_existing.results %}{% for ip in r.json.results | default([]) %}{%
+      set o = ip.assigned_object | default(none) %}{% if o %}{%
+      set parent = o.device | default(o.virtual_machine | default(none)) %}{%
+      if parent and (parent.name != nb_name or o.name != r.item.name) %}{%
+      set _ = l.append({'ip_id': ip.id, 'address': ip.address, 'parent': parent.name, 'parent_url': parent.url}) %}{%
+      endif %}{% endif %}{% endfor %}{% endfor %}{{ l }}
+
+- name: "Old owners' records: {{ nb_name }}"
+  ansible.builtin.uri:
+    url: "{{ item.parent_url }}"
+    headers: {Authorization: "Bearer {{ netbox_auth }}", Accept: application/json}
+    validate_certs: "{{ netbox_validate_certs }}"
+  loop: "{{ nb_ip_moves }}"
+  loop_control: { label: "{{ item.address }} on {{ item.parent }}" }
+  register: nb_ip_parents
+
+- name: "Clear the old owner's primary IP when it is the address that moves: {{ nb_name }}"
+  ansible.builtin.uri:
+    url: "{{ item.item.parent_url }}"
+    method: PATCH
+    headers: {Authorization: "Bearer {{ netbox_auth }}", Accept: application/json}
+    body_format: json
+    body: {primary_ip4: null}
+    validate_certs: "{{ netbox_validate_certs }}"
+  loop: "{{ nb_ip_parents.results | default([]) }}"
+  loop_control: { label: "{{ item.item.address }} off {{ item.item.parent }}" }
+  changed_when: true
+  when: (item.json.primary_ip4.id | default(0)) == item.item.ip_id
+
 - name: "IPv4 addresses on their interfaces: {{ nb_name }}"
   netbox.netbox.netbox_ip_address:
     data: >-
       {{ {'address': item.address, 'status': 'active', 'tags': [netbox_sync_tag],
           'assigned_object': {('device' if nb_kind == 'device' else 'virtual_machine'): nb_name, 'name': item.name}}
          | combine({'dns_name': nb_f.fqdn} if item.address == nb_primary and nb_f.fqdn | default('') is search('\.') else {}) }}
+    # Look the address up by itself, so one that moved (rename, re-IP, VM rebuilt) is reassigned
+    # rather than refused as a duplicate.
+    query_params: [address]
     state: present
   loop: "{{ nb_ifaces | selectattr('address', 'truthy') | list }}"
   loop_control: { label: "{{ item.name }} {{ item.address }}" }

@@ -55,7 +55,7 @@
     aap_ee: ""                                                 # execution environment name; blank = default
     # Site values copied into the inventory (from -e @../site-vars.yml); everything else keeps its
     # role default, so later default changes in the repo still apply.
-    netbox_site_keys: [netbox_owner, netbox_ip, netbox_domain, netbox_data_dir, netbox_prom_config,
+    netbox_site_keys: [netbox_host, netbox_owner, netbox_ip, netbox_domain, netbox_data_dir, netbox_prom_config,
                        netbox_prom_url, netbox_grafana_provisioning, netbox_grafana_folder,
                        netbox_site, netbox_static_devices, netbox_libvirt_roles]
     netbox_site_values: >-

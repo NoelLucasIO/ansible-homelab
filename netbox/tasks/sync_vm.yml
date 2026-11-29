@@ -43,11 +43,35 @@
   vars:
     nb_owners: >-
       {{ netbox_domains | selectattr('dom.name', 'equalto', nb_dom.name) | map(attribute='host')
-         | map('regex_replace', '^([^.]+).*$', '\\1-kvm') | list }}
+         | map('regex_replace', '^([^.]+).*$', '\1-kvm') | list }}
   when:
     - nb_cluster | length > 0
     - nb_vm_existing.json.count | default(0) == 1
     - (nb_vm_existing.json.results[0].cluster.name | default('')) not in nb_owners
+
+# Earlier syncs (before a guest was matched to its domain) recorded the domain under its own name:
+# remove that record, but only one the sync made itself, in this cluster, with no inventory host.
+- name: "Records under the domain's own name: {{ nb_vm_name }}"
+  ansible.builtin.uri:
+    url: >-
+      {{ netbox_url }}/api/virtualization/virtual-machines/?name={{ nb_dom.name | urlencode }}&cluster={{ nb_cluster | urlencode
+      }}&tag={{ netbox_sync_tag | urlencode }}&tag__n={{ netbox_managed_tag | urlencode }}
+    headers: {Authorization: "Bearer {{ netbox_auth }}", Accept: application/json}
+    validate_certs: "{{ netbox_validate_certs }}"
+  register: nb_vm_stale
+  when: nb_h | length > 0 and nb_dom and nb_dom.name != nb_vm_name and nb_cluster | length > 0
+
+- name: "Remove the record under the domain's own name: {{ nb_vm_name }}"
+  ansible.builtin.uri:
+    url: "{{ netbox_url }}/api/virtualization/virtual-machines/{{ item.id }}/"
+    method: DELETE
+    headers: {Authorization: "Bearer {{ netbox_auth }}", Accept: application/json}
+    validate_certs: "{{ netbox_validate_certs }}"
+    status_code: [204]
+  loop: "{{ nb_vm_stale.json.results | default([]) }}"
+  loop_control: { label: "{{ item.name }} ({{ item.cluster.name | default('') }})" }
+  changed_when: true
+  when: nb_vm_stale is not skipped
 
 - name: "Virtual machine: {{ nb_vm_name }}"
   netbox.netbox.netbox_virtual_machine:

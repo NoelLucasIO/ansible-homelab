@@ -41,9 +41,11 @@
         set -o pipefail
         virsh -c qemu:///system list --all --name | while read -r d; do
           [ -z "$d" ] && continue
-          virsh -c qemu:///system dominfo "$d" | awk -v d="$d" -F': +' '
+          macs=$(virsh -c qemu:///system domiflist "$d" | awk 'NR>2 && $5 ~ /:/ {printf "%s\"%s\"", (n++ ? "," : ""), tolower($5)}')
+          virsh -c qemu:///system dominfo "$d" | awk -v d="$d" -v macs="$macs" -F': +' '
             $1=="State"{st=$2} $1=="CPU(s)"{c=$2} $1=="Max memory"{split($2,a," "); m=a[1]} $1=="UUID"{u=$2}
-            END{gsub(/"/,"",d); printf "{\"name\":\"%s\",\"state\":\"%s\",\"vcpus\":%d,\"memory_kib\":%d,\"uuid\":\"%s\"}\n", d, st, c, m, u}'
+            END{gsub(/"/,"",d); printf "{\"name\":\"%s\",\"state\":\"%s\",\"vcpus\":%d,", d, st, c
+                printf "\"memory_kib\":%d,\"uuid\":\"%s\",\"macs\":[%s]}\n", m, u, macs}'
         done
       args:
         executable: /bin/bash
@@ -113,22 +115,35 @@
           not_reached_or_not_linux: "{{ netbox_targets | difference(netbox_ok) }}"
           kvm_hosts: "{{ netbox_kvm_hosts }}"
 
-    # libvirt domain name -> inventory host (hostvar netbox_libvirt_domain, else the short hostname),
-    # every domain with its KVM host, and the guests that matched a domain.
-    - name: Match libvirt domains to inventory hosts
+    # Every domain with its KVM host, then domain -> inventory host: by MAC address (a guest's NIC
+    # MAC is its domain's), else hostvar netbox_libvirt_domain, else the short hostname.
+    - name: Libvirt domains on every KVM host
       ansible.builtin.set_fact:
-        netbox_domain_map: >-
-          {% set m = {} %}{% for h in netbox_guests %}{% set _ = m.update({(hostvars[h].netbox_libvirt_domain
-          | default(h.split('.')[0])) | lower: h}) %}{% endfor %}{{ m }}
         netbox_domains: >-
           {% set l = [] %}{% for h in netbox_kvm_hosts %}{% for d in hostvars[h].netbox_libvirt_domains %}{%
           set _ = l.append({'host': h, 'dom': d}) %}{% endfor %}{% endfor %}{{ l }}
+
+    - name: Match libvirt domains to inventory hosts
+      ansible.builtin.set_fact:
+        netbox_domain_map: >-
+          {% set m = {} %}{% for h in netbox_guests %}{% set f = hostvars[h].ansible_facts %}{% set gm = [] %}{%
+          for i in f.interfaces | default([]) %}{% set x = f[i | regex_replace('[-.:]', '_')] | default({}) %}{%
+          if x.macaddress | default('') is match('^([0-9a-f]{2}:){5}[0-9a-f]{2}$') and x.macaddress != '00:00:00:00:00:00' %}{%
+          set _ = gm.append(x.macaddress | lower) %}{% endif %}{% endfor %}{% set ns = namespace(hit=false) %}{%
+          for e in netbox_domains %}{% if e.dom.macs | default([]) | intersect(gm) | length > 0 %}{%
+          set _ = m.update({e.dom.name | lower: h}) %}{% set ns.hit = true %}{% endif %}{% endfor %}{%
+          if not ns.hit %}{% set _ = m.update({(hostvars[h].netbox_libvirt_domain | default(h.split('.')[0])) | lower: h}) %}{%
+          endif %}{% endfor %}{{ m }}
 
     - name: Guests that matched a domain
       ansible.builtin.set_fact:
         netbox_matched: >-
           {{ netbox_domains | map(attribute='dom.name') | map('lower') | select('in', netbox_domain_map)
              | map('extract', netbox_domain_map) | list }}
+
+    - name: Domain matches
+      ansible.builtin.debug:
+        msg: "{{ netbox_domain_map }}"
 
   tasks:
     - name: Base objects (tags, site, roles, platforms, KVM clusters)
