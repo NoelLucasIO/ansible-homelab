@@ -1,0 +1,24 @@
+---
+# Read-only view of NIOS in NetBox: each NIOS network becomes a prefix (utilization then shows
+# against the addresses the sync records). Nothing is written back to NIOS.
+- name: NIOS networks
+  ansible.builtin.uri:
+    url: "{{ nios_wapi }}/network?_return_fields=network,comment&_max_results=1000"
+    user: "{{ nios_api_user }}"
+    password: "{{ nios_api_password }}"
+    force_basic_auth: true
+    validate_certs: false
+    return_content: true
+    timeout: 60
+  register: netbox_nios_networks
+
+- name: Prefixes
+  netbox.netbox.netbox_prefix:
+    data:
+      prefix: "{{ item.network }}"
+      status: active
+      description: "{{ item.comment | default('NIOS network') | truncate(200, true, '') }}"
+      tags: ["{{ netbox_sync_tag }}", nios]
+    state: present
+  loop: "{{ netbox_nios_networks.json }}"
+  loop_control: { label: "{{ item.network }}" }

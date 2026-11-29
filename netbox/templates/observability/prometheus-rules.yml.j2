@@ -1,0 +1,43 @@
+# {{ ansible_managed }} (netbox/deploy)
+groups:
+  - name: netbox
+    rules:
+      - alert: NetBoxDown
+        expr: up{job="netbox"} == 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "NetBox ({{ netbox_fqdn }}) is not answering /metrics"
+          description: "journalctl --user -u {{ netbox_name }} on {{ netbox_host }}. The AAP inventory source and the sync job depend on it."
+
+      - alert: NetBoxServerErrors
+        expr: sum(rate(django_http_responses_total_by_status_total{job="netbox",status=~"5.."}[10m])) > 0.05
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "NetBox is returning 5xx responses"
+          description: "{% raw %}{{ $value | humanize }}{% endraw %} 5xx/s over 10 minutes. Check the netbox and netbox-worker logs."
+
+      - alert: NetBoxSyncStale
+        expr: time() - netbox_sync_last_success_timestamp_seconds > {{ netbox_sync_stale_hours * 3600 }}
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: "The NetBox sync hasn't succeeded for {{ netbox_sync_stale_hours }}h"
+          description: "Last success {% raw %}{{ $value | humanizeDuration }}{% endraw %} ago. Run \"NetBox sync\" in AAP and read its output."
+
+      - alert: NetBoxSyncMissingFacts
+        expr: netbox_sync_hosts_unreachable > 0
+        for: 1h
+        labels: {severity: info}
+        annotations:
+          summary: "The last NetBox sync couldn't reach {% raw %}{{ $value }}{% endraw %} host(s)"
+          description: "Their NetBox records were left as they were. Unreachable hosts are listed in the job output."
+
+      - alert: NetBoxWorkerDown
+        expr: netbox_sync_rq_workers == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "NetBox reported no background workers at the last sync"
+          description: "systemctl --user status {{ netbox_name }}-worker on {{ netbox_host }}: scripts, webhooks and housekeeping are not running."

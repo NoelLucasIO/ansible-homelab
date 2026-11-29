@@ -1,0 +1,15 @@
+-- {{ ansible_managed }}
+-- NetBox's role and database. Idempotent: creates what is missing, keeps the password in sync.
+-- NetBox 4.7+ needs the ltree extension and CREATE on its database (it owns it).
+{% set pw = netbox_db_password | replace("'", "''") %}
+SELECT format('CREATE ROLE %I LOGIN', '{{ netbox_db_user }}')
+ WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{{ netbox_db_user }}')\gexec
+ALTER ROLE "{{ netbox_db_user }}" WITH LOGIN PASSWORD '{{ pw }}';
+SELECT format('CREATE DATABASE %I OWNER %I', '{{ netbox_db }}', '{{ netbox_db_user }}')
+ WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '{{ netbox_db }}')\gexec
+REVOKE ALL ON DATABASE "{{ netbox_db }}" FROM PUBLIC;
+GRANT CONNECT, CREATE, TEMPORARY ON DATABASE "{{ netbox_db }}" TO "{{ netbox_db_user }}";
+
+\connect {{ netbox_db }}
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS ltree;

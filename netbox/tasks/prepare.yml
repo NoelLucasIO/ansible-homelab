@@ -1,0 +1,50 @@
+---
+# Data lives on the host (backed up with it); the containers' users (netbox uid 999 gid 0,
+# valkey uid 999) get it through Volume=...:U, so the host directories just belong to the owner.
+- name: Data and config directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ netbox_owner }}"
+    group: "{{ netbox_owner }}"
+    mode: "0750"
+  loop:
+    - "{{ netbox_data_dir }}"
+    - "{{ netbox_data_dir }}/media"
+    - "{{ netbox_data_dir }}/scripts"
+    - "{{ netbox_data_dir }}/reports"
+    - "{{ netbox_data_dir }}/valkey"
+    - "{{ netbox_config_dir }}"
+
+# Pulled here rather than by systemd: the NetBox image is large, and a pull inside the unit's
+# start would count against TimeoutStartSec.
+- name: Images (rootless)
+  containers.podman.podman_image:
+    name: "{{ item }}"
+    state: present
+  loop: ["{{ netbox_image }}", "{{ netbox_valkey_image }}"]
+  become: true
+  become_user: "{{ netbox_owner }}"
+  environment: "{{ netbox_user_env }}"
+  register: netbox_images
+
+# Rootless Podman secrets, mounted as files under /run/secrets (netbox-docker reads them there);
+# never in the unit or the environment file.
+- name: Podman secrets
+  containers.podman.podman_secret:
+    name: "{{ netbox_name }}-{{ item.name }}"
+    data: "{{ item.value }}"
+    state: present
+  loop:
+    - {name: db-password, value: "{{ netbox_db_password }}"}
+    - {name: valkey-password, value: "{{ netbox_valkey_password }}"}
+    - {name: secret-key, value: "{{ netbox_secret_key }}"}
+    - {name: api-token-pepper, value: "{{ netbox_api_token_pepper }}"}
+    - {name: admin-password, value: "{{ netbox_admin_password }}"}
+    - {name: valkey-conf, value: "{{ lookup('ansible.builtin.template', (playbook_dir | dirname) ~ '/templates/valkey.conf.j2') }}"}
+  loop_control: { label: "{{ netbox_name }}-{{ item.name }}" }
+  become: true
+  become_user: "{{ netbox_owner }}"
+  environment: "{{ netbox_user_env }}"
+  register: netbox_secrets
+  no_log: true

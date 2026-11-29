@@ -1,0 +1,98 @@
+---
+# Defaults only. Role defaults have the lowest precedence, so anything set in the
+# inventory (AAP inventory variables included) or with -e overrides them.
+# Addresses use the RFC 5737 documentation ranges and example.com: set real values
+# in your inventory (see inventory.example.yml).
+
+# --- Names -------------------------------------------------------------------------
+netbox_domain: "{{ vm_domain | default('example.com') }}"   # shares ipam-vm's domain when set
+netbox_fqdn: "netbox.{{ netbox_domain }}"
+netbox_name: netbox                        # container / unit / podman secret prefix
+netbox_tz: America/New_York
+
+# --- Image (netbox-docker; pinned: NetBox version - netbox-docker version) -----------
+# Upgrading: read both projects' release notes, compare templates/launch-netbox.sh.j2 with
+# the new image's /opt/netbox/launch-netbox.sh, then bump this. Migrations run on start.
+netbox_image: docker.io/netboxcommunity/netbox:v4.7.6-5.1.2
+netbox_valkey_image: docker.io/valkey/valkey:9.2
+
+# --- The Podman host (Postgres, NPM, Prometheus and Grafana run there too) -----------
+netbox_host: fedora                        # inventory name
+netbox_owner: CHANGE_ME                    # owner of the rootless postgres/prometheus/grafana Quadlets (lingering on)
+netbox_ip: 192.0.2.45                      # must equal npm_ip: NPM forwards to loopback
+netbox_bind: 127.0.0.1                     # Granian and Valkey listen on loopback only (Network=host)
+netbox_port: 8590
+netbox_valkey_port: 6381                   # 6379/6380 are taken by netmon's Valkey on the lab host
+netbox_workers: 4                          # Granian worker processes
+netbox_min_podman: "5.0"
+netbox_data_dir: /srv/netbox               # media/, scripts/, reports/, valkey/ (lab: /990/netbox)
+netbox_config_dir: "{{ netbox_home | default('/home/' ~ netbox_owner) }}/.config/netbox"
+
+# --- NetBox settings -----------------------------------------------------------------
+netbox_admin_user: admin
+netbox_admin_email: "admin@{{ netbox_domain }}"
+netbox_changelog_retention: 365            # days
+netbox_job_retention: 90                   # days
+netbox_login_required: true
+netbox_extra_env: {}                       # any other netbox-docker variable, e.g. {BANNER_TOP: "Lab"}
+
+# --- Database on the existing rootless PostgreSQL Quadlet (Network=host on 5432) -----
+netbox_pg_container: postgres
+netbox_pg_unit: postgres.service
+netbox_pg_host: 127.0.0.1
+netbox_pg_port: 5432
+netbox_db: netbox
+netbox_db_user: netbox                     # owns the database (NetBox 4.7 needs CREATE for ltree)
+
+# --- Monitoring (Prometheus and Grafana Quadlets on the same host) ------------------
+netbox_prom_config: /srv/prometheus/config # host side of /etc/prometheus (scrape.d/, rules.d/)
+netbox_prom_url: http://127.0.0.1:9090
+netbox_prom_container: prometheus
+netbox_grafana: true                       # dashboard; false skips it
+netbox_grafana_provisioning: /srv/grafana-provisioning   # mounted at /etc/grafana/provisioning
+netbox_grafana_unit: grafana.service
+netbox_grafana_folder: Infrastructure
+netbox_textfile_dir: /var/lib/node_exporter/textfile_collector   # sync job writes netbox_sync.prom here
+netbox_sync_stale_hours: 30                # daily sync: alert when the last success is older
+
+# --- Reverse proxy and DNS (same variables as pki/ipam-vm/vigil/iam/hearth/cairn) ----
+nios_ip: 192.0.2.25
+nios_wapi: "https://{{ nios_ip }}/wapi/v2.12"
+nios_api_user: aap-ipam                    # password: nios_api_password (secret)
+npm_api: http://192.0.2.45:81/api
+npm_ip: 192.0.2.45
+npm_cert_domain: "*.{{ netbox_domain }}"
+npm_access_list_name: "LAN-only"
+netbox_record_comment: "netbox: managed by Ansible"
+
+# --- API (sync job, AAP inventory source) --------------------------------------------
+netbox_url: "https://{{ netbox_fqdn }}"
+netbox_validate_certs: true                # the wildcard certificate on NPM is publicly trusted
+# v2 token = nbt_<netbox_api_key>.<netbox_api_token>; both are secrets (see vault.yml.example)
+
+# --- Sync: Ansible facts (and libvirt, NIOS) -> NetBox --------------------------------
+netbox_sync_targets: "all:!network:!windows"   # hosts whose facts are gathered (Linux over SSH)
+netbox_site: Home Lab
+netbox_site_tz: "{{ netbox_tz }}"
+netbox_sync_tag: ansible-sync              # on everything the sync creates or updates
+netbox_managed_tag: ansible-managed        # on hosts Ansible manages: the AAP inventory source filters on it
+netbox_sync_interfaces: '^(en|eth|br|bond|wl)[a-z0-9._-]*$'   # interfaces recorded (no veth/podman/virbr/vnet)
+netbox_sync_libvirt: true                  # KVM hosts: every libvirt domain becomes a VM in "<host>-kvm"
+netbox_sync_nios: true                     # NIOS networks become NetBox prefixes (NIOS stays the IPAM)
+netbox_device_role: Server                 # physical hosts; hostvar netbox_role overrides
+netbox_vm_role: Virtual Machine            # guests; hostvar netbox_role overrides
+netbox_libvirt_roles: {}                   # libvirt-only domains: {Infoblox-9.1.0: Appliance, ...}; default Appliance
+netbox_roles:                              # created on every sync; name -> colour
+  - {name: Server, color: 2196f3}
+  - {name: Hypervisor, color: 3f51b5}
+  - {name: Workstation, color: 009688}
+  - {name: Firewall, color: f44336}
+  - {name: Switch, color: ff9800}
+  - {name: Access Point, color: ffc107}
+  - {name: Camera, color: 795548}
+  - {name: Virtual Machine, color: 9e9e9e, vm_role: true}
+  - {name: Appliance, color: 607d8b, vm_role: true}
+# Things that can't report facts (firewall, switch, cameras): set the real list in site-vars.
+#   - {name: gw, role: Firewall, manufacturer: Protectli, model: V1410, platform: OPNsense,
+#      interface: igc1, address: 192.0.2.1/24, managed: true}
+netbox_static_devices: []

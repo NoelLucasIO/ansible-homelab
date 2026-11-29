@@ -1,0 +1,86 @@
+---
+# Quadlet units are generated, so they can't be "enabled": [Install] WantedBy= does that.
+# Valkey first; restart a unit only when something it reads changed.
+- name: Restart decisions
+  ansible.builtin.set_fact:
+    netbox_restart_valkey: >-
+      {{ netbox_valkey_running and (netbox_units.results[0] is changed
+         or netbox_images.results[1] is changed or netbox_secrets.results[5] is changed) }}
+    netbox_restart_app: >-
+      {{ netbox_running and (netbox_units.results[1] is changed or netbox_units.results[2] is changed
+         or netbox_config is changed or netbox_images.results[0] is changed
+         or (netbox_secrets.results[:5] | select('changed') | list | length > 0)) }}
+
+- name: Valkey
+  ansible.builtin.systemd_service:
+    name: "{{ netbox_name }}-valkey.service"
+    scope: user
+    state: "{{ 'restarted' if netbox_restart_valkey | bool else 'started' }}"
+  become: true
+  become_user: "{{ netbox_owner }}"
+  environment: "{{ netbox_user_env }}"
+
+- name: NetBox web and worker
+  ansible.builtin.systemd_service:
+    name: "{{ item }}.service"
+    scope: user
+    state: "{{ 'restarted' if netbox_restart_app | bool else 'started' }}"
+  loop: ["{{ netbox_name }}", "{{ netbox_name }}-worker"]
+  become: true
+  become_user: "{{ netbox_owner }}"
+  environment: "{{ netbox_user_env }}"
+
+# First start: schema creation, search index and superuser take several minutes.
+- name: Wait for the login page (migrations done, Granian up)
+  ansible.builtin.uri:
+    url: "http://{{ netbox_bind }}:{{ netbox_port }}/login/"
+    status_code: [200]
+  register: netbox_login
+  until: netbox_login.status == 200
+  retries: 90
+  delay: 10
+
+# super_user.py in the image only makes a token when it first creates the user. This keeps the
+# automation token (nbt_<key>.<token>) in line with the secrets on every run, rotation included.
+- name: The admin user and the automation API token exist
+  ansible.builtin.command:
+    cmd: >-
+      podman exec -i {{ netbox_name }} /opt/netbox/venv/bin/python /opt/netbox/netbox/manage.py
+      shell --no-startup --no-imports --interface python
+    stdin: |
+      import sys
+      from users.choices import TokenVersionChoices
+      from users.models import Token, User
+      name, key, tok = {{ netbox_admin_user | to_json }}, {{ netbox_api_key | to_json }}, {{ netbox_api_token | to_json }}
+      u = User.objects.filter(username=name).first()
+      if u is None:
+          print('NO_USER')
+          sys.exit(0)
+      t = Token.objects.filter(key=key).first()
+      if t is not None and t.user_id == u.id and t.validate(tok):
+          print('TOKEN_OK')
+      else:
+          if t is not None:
+              t.delete()
+          Token.objects.create(user=u, token=tok, key=key, version=TokenVersionChoices.V2,
+                               write_enabled=True, description='Ansible / AAP (managed by netbox/deploy.yml)')
+          print('TOKEN_CREATED')
+    chdir: /
+  become: true
+  become_user: "{{ netbox_owner }}"
+  environment: "{{ netbox_user_env }}"
+  register: netbox_token_result
+  changed_when: "'TOKEN_CREATED' in netbox_token_result.stdout"
+  failed_when: false              # reported below with the token masked
+  no_log: true
+
+- name: Token step failed
+  ansible.builtin.fail:
+    msg: >-
+      Could not check or create the API token (rc {{ netbox_token_result.rc }}).
+      {{ 'The user ' ~ netbox_admin_user ~ ' does not exist: check journalctl --user -u ' ~ netbox_name
+         ~ ' for the superuser step.' if 'NO_USER' in netbox_token_result.stdout
+         else (netbox_token_result.stderr | default('') | replace(netbox_api_token, '***'))[-800:] }}
+  when: >-
+    netbox_token_result.rc != 0
+    or ('TOKEN_OK' not in netbox_token_result.stdout and 'TOKEN_CREATED' not in netbox_token_result.stdout)

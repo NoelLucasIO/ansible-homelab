@@ -1,0 +1,61 @@
+---
+# Objects everything else refers to. Names only: the collection derives slugs the same way
+# every time, so later references by name resolve.
+- name: Tags
+  netbox.netbox.netbox_tag:
+    data:
+      name: "{{ item.name }}"
+      color: "{{ item.color }}"
+      description: "{{ item.description }}"
+    state: present
+  loop:
+    - {name: "{{ netbox_sync_tag }}", color: 9e9e9e, description: "Created or updated by netbox/playbooks/sync.yml"}
+    - {name: "{{ netbox_managed_tag }}", color: 4caf50, description: "Managed by Ansible: in the AAP NetBox inventory source"}
+    - {name: libvirt, color: 3f51b5, description: "Seen as a libvirt domain on a KVM host"}
+    - {name: nios, color: ff5722, description: "Mirrored from Infoblox NIOS (NIOS is the IPAM)"}
+  loop_control: { label: "{{ item.name }}" }
+
+- name: Site
+  netbox.netbox.netbox_site:
+    data:
+      name: "{{ netbox_site }}"
+      status: active
+      time_zone: "{{ netbox_site_tz }}"
+      tags: ["{{ netbox_sync_tag }}"]
+    state: present
+
+- name: Device roles (vm_role ones can be used by VMs)
+  netbox.netbox.netbox_device_role:
+    data:
+      name: "{{ item.name }}"
+      color: "{{ item.color }}"
+      vm_role: "{{ item.vm_role | default(false) }}"
+    state: present
+  loop: "{{ netbox_roles }}"
+  loop_control: { label: "{{ item.name }}" }
+
+- name: Platforms (one per distribution seen, plus the static devices')
+  netbox.netbox.netbox_platform:
+    data:
+      name: "{{ item }}"
+    state: present
+  loop: >-
+    {{ (netbox_ok | map('extract', hostvars) | map(attribute='ansible_facts.distribution') | list
+        + netbox_static_devices | selectattr('platform', 'defined') | map(attribute='platform') | list)
+       | select | unique | sort }}
+
+- name: Cluster type
+  netbox.netbox.netbox_cluster_type:
+    data:
+      name: KVM
+    state: present
+
+- name: One cluster per KVM host
+  netbox.netbox.netbox_cluster:
+    data:
+      name: "{{ item.split('.')[0] }}-kvm"
+      cluster_type: KVM
+      status: active
+      tags: ["{{ netbox_sync_tag }}"]
+    state: present
+  loop: "{{ netbox_kvm_hosts }}"

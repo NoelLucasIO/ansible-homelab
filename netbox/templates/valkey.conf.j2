@@ -1,0 +1,13 @@
+# {{ ansible_managed }}
+# NetBox's own Valkey: task queue (db 0) and cache (db 1). Loopback only; stored as a Podman secret
+# because it carries the password.
+bind {{ netbox_bind }}
+port {{ netbox_valkey_port }}
+protected-mode yes
+requirepass {{ netbox_valkey_password }}
+dir /data
+appendonly yes
+appendfsync everysec
+save 3600 1 300 100
+maxmemory 512mb
+maxmemory-policy noeviction

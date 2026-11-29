@@ -1,0 +1,53 @@
+---
+# End to end through NPM, as AAP and the browser reach it. Runs from the NetBox host (on the LAN,
+# inside the access list).
+- name: Login page through NPM
+  ansible.builtin.uri:
+    url: "{{ netbox_url }}/login/"
+    validate_certs: "{{ netbox_validate_certs }}"
+    status_code: [200]
+  register: netbox_v_login
+  # A new record reaches the secondary DNS servers on NOTIFY; give it a minute.
+  until: netbox_v_login.status == 200
+  retries: 12
+  delay: 10
+
+- name: /metrics is not published
+  ansible.builtin.uri:
+    url: "{{ netbox_url }}/metrics"
+    validate_certs: "{{ netbox_validate_certs }}"
+    status_code: [404]
+
+- name: API without a token is refused
+  ansible.builtin.uri:
+    url: "{{ netbox_url }}/api/status/"
+    validate_certs: "{{ netbox_validate_certs }}"
+    status_code: [401, 403]
+
+- name: API status with the automation token
+  ansible.builtin.uri:
+    url: "{{ netbox_url }}/api/status/"
+    headers:
+      Authorization: "Bearer nbt_{{ netbox_api_key }}.{{ netbox_api_token }}"
+      Accept: application/json
+    validate_certs: "{{ netbox_validate_certs }}"
+    return_content: true
+  register: netbox_v_status
+  # The worker registers with Valkey a few seconds after it starts.
+  until: netbox_v_status.json['rq-workers-running'] | default(0) | int > 0
+  retries: 12
+  delay: 5
+
+- name: Metrics are being served on loopback
+  ansible.builtin.uri:
+    url: "http://{{ netbox_bind }}:{{ netbox_port }}/metrics"
+    return_content: true
+  register: netbox_v_metrics
+  failed_when: "'django_http_' not in netbox_v_metrics.content"
+
+- name: Next
+  ansible.builtin.debug:
+    msg: >-
+      NetBox {{ netbox_v_status.json['netbox-version'] }} is up at {{ netbox_url }}
+      ({{ netbox_v_status.json['rq-workers-running'] }} worker(s), Python {{ netbox_v_status.json['python-version'] }}).
+      Log in as {{ netbox_admin_user }}. Then run "NetBox sync" (playbooks/sync.yml) to fill it from Ansible facts.

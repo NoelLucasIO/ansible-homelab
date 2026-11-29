@@ -1,0 +1,28 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Valkey for NetBox (task queue and cache) on {{ netbox_bind }}:{{ netbox_valkey_port }}
+
+[Container]
+ContainerName={{ netbox_name }}-valkey
+Image={{ netbox_valkey_image }}
+Network=host
+LogDriver=journald
+User=999
+Group=999
+NoNewPrivileges=true
+DropCapability=ALL
+Environment=TZ={{ netbox_tz }}
+Volume={{ netbox_data_dir }}/valkey:/data:U
+Secret={{ netbox_name }}-valkey-conf,type=mount,target=/usr/local/etc/valkey/valkey.conf,uid=999,gid=999,mode=0400
+Exec=valkey-server /usr/local/etc/valkey/valkey.conf
+# Liveness only: an unauthenticated PING still gets an answer (NOAUTH) from a live server.
+HealthCmd=valkey-cli -h {{ netbox_bind }} -p {{ netbox_valkey_port }} PING
+HealthInterval=60s
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=120
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,61 @@
+---
+# Interfaces matching netbox_sync_interfaces and their IPv4 addresses, for one device or VM.
+# In: nb_kind (device|vm), nb_name, nb_f (facts), nb_ident (data that identifies the object).
+# The address of the default route becomes the primary IPv4 (and gets the host's FQDN as DNS name).
+- name: "Interfaces and addresses from facts: {{ nb_name }}"
+  ansible.builtin.set_fact:
+    nb_ifaces: >-
+      {% set l = [] %}{% for i in nb_f.interfaces | default([]) | select('match', netbox_sync_interfaces) | sort %}{%
+      set f = nb_f[i | regex_replace('[-.:]', '_')] | default({}) %}{%
+      set _ = l.append({'name': i, 'mtu': f.mtu | default(1500) | int, 'enabled': f.active | default(true) | bool,
+                        'type': 'bridge' if f.type | default('') == 'bridge' else ('lag' if f.type | default('') == 'bonding' else 'other'),
+                        'mac': f.macaddress | default('') if f.macaddress | default('') is match('^([0-9a-f]{2}:){5}[0-9a-f]{2}$') else '',
+                        'address': (f.ipv4.address ~ '/' ~ f.ipv4.prefix) if f.ipv4.address | default('') | length > 0 else ''}) %}{%
+      endfor %}{{ l }}
+    nb_primary: >-
+      {{ (nb_f.default_ipv4.address ~ '/' ~ nb_f.default_ipv4.prefix) if nb_f.default_ipv4.address | default('') | length > 0 else '' }}
+
+- name: "Device interfaces: {{ nb_name }}"
+  netbox.netbox.netbox_device_interface:
+    data: >-
+      {{ {'device': nb_name, 'name': item.name, 'type': item.type, 'mtu': item.mtu, 'enabled': item.enabled,
+          'tags': [netbox_sync_tag]} | combine({'mac_address': item.mac} if item.mac | length > 0 else {}) }}
+    state: present
+  loop: "{{ nb_ifaces }}"
+  loop_control: { label: "{{ item.name }}" }
+  when: nb_kind == 'device'
+
+- name: "VM interfaces: {{ nb_name }}"
+  netbox.netbox.netbox_vm_interface:
+    data: >-
+      {{ {'virtual_machine': nb_name, 'name': item.name, 'mtu': item.mtu, 'enabled': item.enabled,
+          'tags': [netbox_sync_tag]} | combine({'mac_address': item.mac} if item.mac | length > 0 else {}) }}
+    state: present
+  loop: "{{ nb_ifaces }}"
+  loop_control: { label: "{{ item.name }}" }
+  when: nb_kind == 'vm'
+
+- name: "IPv4 addresses on their interfaces: {{ nb_name }}"
+  netbox.netbox.netbox_ip_address:
+    data: >-
+      {{ {'address': item.address, 'status': 'active', 'tags': [netbox_sync_tag],
+          'assigned_object': {('device' if nb_kind == 'device' else 'virtual_machine'): nb_name, 'name': item.name}}
+         | combine({'dns_name': nb_f.fqdn} if item.address == nb_primary and nb_f.fqdn | default('') is search('\.') else {}) }}
+    state: present
+  loop: "{{ nb_ifaces | selectattr('address', 'truthy') | list }}"
+  loop_control: { label: "{{ item.name }} {{ item.address }}" }
+
+- name: "Primary IPv4: {{ nb_name ~ ' ' ~ nb_primary }}"
+  when: nb_primary in (nb_ifaces | map(attribute='address'))
+  block:
+    - name: "Primary IPv4 on the device: {{ nb_name }}"
+      netbox.netbox.netbox_device:
+        data: "{{ nb_ident | combine({'primary_ip4': nb_primary}) }}"
+        state: present
+      when: nb_kind == 'device'
+
+    - name: "Primary IPv4 on the VM: {{ nb_name }}"
+      netbox.netbox.netbox_virtual_machine:
+        data: "{{ nb_ident | combine({'primary_ip4': nb_primary}) }}"
+        state: present
+      when: nb_kind == 'vm'

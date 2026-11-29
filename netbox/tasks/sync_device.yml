@@ -1,0 +1,51 @@
+---
+# One physical host (nb_h) from its facts. Hostvars that change the result: netbox_role,
+# netbox_device_type (when DMI says nothing useful), netbox_manufacturer.
+- name: "What the facts say: {{ nb_h }}"
+  ansible.builtin.set_fact:
+    nb_f: "{{ hostvars[nb_h].ansible_facts }}"
+    nb_mfr: >-
+      {{ hostvars[nb_h].netbox_manufacturer | default(
+         (hostvars[nb_h].ansible_facts.system_vendor | default('') is search('(?i)^(|na|to be filled.*|default string|system manufacturer)$'))
+         | ternary('Unknown', hostvars[nb_h].ansible_facts.system_vendor | default('Unknown'))) }}
+    nb_model: >-
+      {{ hostvars[nb_h].netbox_device_type | default(
+         (hostvars[nb_h].ansible_facts.product_name | default('') is search('(?i)^(|na|to be filled.*|default string|system product name)$'))
+         | ternary('Unknown', hostvars[nb_h].ansible_facts.product_name | default('Unknown'))) }}
+    nb_serial: >-
+      {{ (hostvars[nb_h].ansible_facts.product_serial | default('NA') is search('(?i)^(|na|to be filled.*|default string|system serial number|0+)$'))
+         | ternary('', hostvars[nb_h].ansible_facts.product_serial | default('')) }}
+    nb_role: >-
+      {{ hostvars[nb_h].netbox_role | default('Hypervisor' if nb_h in netbox_kvm_hosts else netbox_device_role) }}
+
+- name: "Manufacturer: {{ nb_h ~ ' ' ~ nb_mfr }}"
+  netbox.netbox.netbox_manufacturer:
+    data: {name: "{{ nb_mfr }}"}
+    state: present
+
+- name: "Device type: {{ nb_h ~ ' ' ~ nb_model }}"
+  netbox.netbox.netbox_device_type:
+    data:
+      model: "{{ nb_model }}"
+      manufacturer: "{{ nb_mfr }}"
+      u_height: 0
+    state: present
+
+- name: "Device: {{ nb_h }}"
+  netbox.netbox.netbox_device:
+    data: >-
+      {{ {'name': nb_h, 'device_type': nb_model, 'device_role': nb_role, 'site': netbox_site,
+          'platform': nb_f.distribution, 'status': 'active',
+          'description': (nb_f.distribution ~ ' ' ~ nb_f.distribution_version ~ ', kernel ' ~ nb_f.kernel ~ ', '
+                          ~ nb_f.processor_vcpus | default('?') ~ ' vCPU, ' ~ nb_f.memtotal_mb | default('?') ~ ' MB')
+                         | truncate(200, true, ''),
+          'tags': [netbox_sync_tag, netbox_managed_tag]}
+         | combine({'serial': nb_serial} if nb_serial | length > 0 else {}) }}
+    state: present
+
+- name: "Interfaces and addresses: {{ nb_h }}"
+  ansible.builtin.include_tasks: sync_ips.yml
+  vars:
+    nb_kind: device
+    nb_name: "{{ nb_h }}"
+    nb_ident: {name: "{{ nb_h }}", site: "{{ netbox_site }}"}

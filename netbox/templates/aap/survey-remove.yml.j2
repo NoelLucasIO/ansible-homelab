@@ -1,0 +1,7 @@
+- question_name: Drop the data
+  question_description: Also drop the netbox database and role and delete the data directory; everything recorded in NetBox is lost
+  variable: netbox_drop_data
+  type: multiplechoice
+  choices: ["false", "true"]
+  required: true
+  default: "false"

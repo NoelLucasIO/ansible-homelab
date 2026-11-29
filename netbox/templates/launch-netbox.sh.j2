@@ -1,0 +1,32 @@
+#!/bin/bash
+# {{ ansible_managed }}
+# Replaces the image's /opt/netbox/launch-netbox.sh (netbox-docker 5.1.2) with two changes:
+#   * Granian listens on {{ netbox_bind }} instead of "::" (Network=host: loopback only, NPM in front)
+#   * a fresh Prometheus multiprocess directory, so /metrics adds up all Granian workers
+# When bumping netbox_image, diff this against the new image's script:
+#   podman run --rm --entrypoint cat <image> /opt/netbox/launch-netbox.sh
+
+export GRANIAN_PORT=${GRANIAN_PORT:-8080}
+export GRANIAN_WORKERS=${GRANIAN_WORKERS:-4}
+export GRANIAN_BLOCKING_THREADS=${GRANIAN_BLOCKING_THREADS:-4}
+
+if [ -n "${PROMETHEUS_MULTIPROC_DIR}" ]; then
+  rm -rf "${PROMETHEUS_MULTIPROC_DIR}"
+  mkdir -p "${PROMETHEUS_MULTIPROC_DIR}"
+fi
+
+exec granian \
+  --host "{{ netbox_bind }}" \
+  --interface "wsgi" \
+  --no-ws \
+  --respawn-failed-workers \
+  --loop "uvloop" \
+  --log \
+  --log-level "info" \
+  --access-log \
+  --working-dir "/opt/netbox/netbox/" \
+  --static-path-route "/static" \
+  --static-path-mount "/opt/netbox/netbox/static/" \
+  --static-path-dir-to-file index.html \
+  --pid-file "/tmp/granian.pid" \
+  "netbox.granian:application"

@@ -1,0 +1,63 @@
+---
+# One VM. In: nb_vm_name, nb_cluster ("" = none), nb_dom (libvirt dominfo, {} = none) and
+# nb_h (its inventory host, "" = an appliance seen only through libvirt).
+- name: "What is known: {{ nb_vm_name }}"
+  ansible.builtin.set_fact:
+    nb_f: "{{ hostvars[nb_h].ansible_facts if nb_h | length > 0 else {} }}"
+    nb_vm_data: >-
+      {% set f = hostvars[nb_h].ansible_facts if nb_h | length > 0 else {} %}{%
+      set states = {'running': 'active', 'idle': 'active', 'paused': 'offline', 'shut off': 'offline',
+                    'crashed': 'failed', 'pmsuspended': 'offline', 'in shutdown': 'offline'} %}{%
+      set d = {'name': nb_vm_name, 'site': netbox_site,
+               'status': states[nb_dom.state] | default('offline') if nb_dom else 'active',
+               'virtual_machine_role': hostvars[nb_h].netbox_role | default(netbox_vm_role) if nb_h | length > 0
+                       else (netbox_libvirt_roles | default({}))[nb_vm_name] | default('Appliance'),
+               'tags': [netbox_sync_tag] + (['libvirt'] if nb_dom else []) + ([netbox_managed_tag] if nb_h | length > 0 else [])} %}{%
+      if nb_cluster | length > 0 %}{% set _ = d.update({'cluster': nb_cluster}) %}{% endif %}{%
+      if nb_dom %}{% set _ = d.update({'vcpus': nb_dom.vcpus | int, 'memory': (nb_dom.memory_kib | int / 1024) | int,
+                                       'serial': nb_dom.uuid}) %}{%
+      elif f %}{% set _ = d.update({'vcpus': f.processor_vcpus | default(1) | int, 'memory': f.memtotal_mb | default(0) | int}) %}{% endif %}{%
+      if f %}{% set _ = d.update({'platform': f.distribution,
+                                  'description': (f.distribution ~ ' ' ~ f.distribution_version ~ ', kernel ' ~ f.kernel) | truncate(200, true, '')}) %}{%
+      else %}{% set _ = d.update({'description': 'libvirt domain on ' ~ nb_cluster | regex_replace('-kvm$', '')}) %}{% endif %}{{ d }}
+
+# A VM that moved to another KVM host would otherwise get a second record (VMs are looked up by
+# name and cluster): move the existing record to its new cluster instead.
+- name: "Existing records with this name: {{ nb_vm_name }}"
+  ansible.builtin.uri:
+    url: "{{ netbox_url }}/api/virtualization/virtual-machines/?name={{ nb_vm_name | urlencode }}"
+    headers: {Authorization: "Bearer {{ netbox_auth }}", Accept: application/json}
+    validate_certs: "{{ netbox_validate_certs }}"
+  register: nb_vm_existing
+  when: nb_cluster | length > 0
+
+- name: "Move the record to its current cluster: {{ nb_vm_name }}"
+  ansible.builtin.uri:
+    url: "{{ netbox_url }}/api/virtualization/virtual-machines/{{ nb_vm_existing.json.results[0].id }}/"
+    method: PATCH
+    headers: {Authorization: "Bearer {{ netbox_auth }}", Accept: application/json}
+    body_format: json
+    body: {cluster: {name: "{{ nb_cluster }}"}}
+    validate_certs: "{{ netbox_validate_certs }}"
+  changed_when: true
+  vars:
+    nb_owners: >-
+      {{ netbox_domains | selectattr('dom.name', 'equalto', nb_dom.name) | map(attribute='host')
+         | map('regex_replace', '^([^.]+).*$', '\\1-kvm') | list }}
+  when:
+    - nb_cluster | length > 0
+    - nb_vm_existing.json.count | default(0) == 1
+    - (nb_vm_existing.json.results[0].cluster.name | default('')) not in nb_owners
+
+- name: "Virtual machine: {{ nb_vm_name }}"
+  netbox.netbox.netbox_virtual_machine:
+    data: "{{ nb_vm_data }}"
+    state: present
+
+- name: "Interfaces and addresses: {{ nb_vm_name }}"
+  ansible.builtin.include_tasks: sync_ips.yml
+  when: nb_h | length > 0
+  vars:
+    nb_kind: vm
+    nb_name: "{{ nb_vm_name }}"
+    nb_ident: "{{ {'name': nb_vm_name} | combine({'cluster': nb_cluster} if nb_cluster | length > 0 else {}) }}"

@@ -1,0 +1,28 @@
+# {{ ansible_managed }} (netbox/sync)
+# HELP netbox_sync_last_success_timestamp_seconds When the NetBox sync last finished.
+# TYPE netbox_sync_last_success_timestamp_seconds gauge
+netbox_sync_last_success_timestamp_seconds {{ now(utc=true).timestamp() | int }}
+# HELP netbox_sync_hosts_total Hosts whose facts the last sync gathered.
+# TYPE netbox_sync_hosts_total gauge
+netbox_sync_hosts_total {{ m.hosts_total }}
+# HELP netbox_sync_hosts_unreachable Targeted hosts the last sync couldn't reach (or that aren't Linux).
+# TYPE netbox_sync_hosts_unreachable gauge
+netbox_sync_hosts_unreachable {{ m.hosts_unreachable }}
+# HELP netbox_sync_devices Devices in NetBox after the last sync.
+# TYPE netbox_sync_devices gauge
+netbox_sync_devices {{ m.devices }}
+# HELP netbox_sync_vms Virtual machines in NetBox after the last sync.
+# TYPE netbox_sync_vms gauge
+netbox_sync_vms {{ m.vms }}
+# HELP netbox_sync_ip_addresses IP addresses in NetBox after the last sync.
+# TYPE netbox_sync_ip_addresses gauge
+netbox_sync_ip_addresses {{ m.ip_addresses }}
+# HELP netbox_sync_prefixes Prefixes in NetBox after the last sync.
+# TYPE netbox_sync_prefixes gauge
+netbox_sync_prefixes {{ m.prefixes }}
+# HELP netbox_sync_rq_workers Background workers NetBox reported during the last sync.
+# TYPE netbox_sync_rq_workers gauge
+netbox_sync_rq_workers {{ m.rq_workers }}
+# HELP netbox_sync_info NetBox version seen by the last sync.
+# TYPE netbox_sync_info gauge
+netbox_sync_info{version="{{ m.netbox_version }}"} 1

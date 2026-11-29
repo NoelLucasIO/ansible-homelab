@@ -1,0 +1,21 @@
+---
+# CLI only: copy to vault.yml (git-ignored), fill in, then ansible-vault encrypt vault.yml
+# In AAP these come from the credentials "homelab-secrets" and "homelab-netbox" (aap-setup.yml).
+# Random values:
+#   python3 -c 'import secrets; print(secrets.token_urlsafe(48))'                        # passwords, keys
+#   python3 -c 'import secrets,string as s; a=s.ascii_letters+s.digits; print("".join(secrets.choice(a) for _ in range(12)))'   # API key (12)
+#   python3 -c 'import secrets,string as s; a=s.ascii_letters+s.digits; print("".join(secrets.choice(a) for _ in range(40)))'   # API token (40)
+
+# Shared with ipam-vm / pki / vigil / iam / hearth / cairn
+nios_api_password: CHANGE_ME
+npm_identity: CHANGE_ME                    # NPM login email
+npm_secret: CHANGE_ME
+
+# NetBox
+netbox_db_password: CHANGE_ME              # netbox database role, 20+ characters
+netbox_valkey_password: CHANGE_ME          # Valkey requirepass, 20+ characters
+netbox_secret_key: CHANGE_ME               # Django SECRET_KEY, 50+ characters; never change it afterwards
+netbox_api_token_pepper: CHANGE_ME         # API_TOKEN_PEPPERS[1], 50+ characters; changing it invalidates every v2 token
+netbox_admin_password: CHANGE_ME           # web login for netbox_admin_user, 16+ characters (used on first start only)
+netbox_api_key: CHANGE_ME                  # exactly 12 letters/digits: the token's public part
+netbox_api_token: CHANGE_ME                # exactly 40 letters/digits: the token's secret part

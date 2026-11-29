@@ -1,0 +1,213 @@
+---
+# Fill NetBox from what Ansible can see, so nobody types it in (and it doesn't go stale):
+#   * every reachable Linux host's facts: physical hosts become devices (vendor/model/serial,
+#     interfaces, IPv4 addresses, primary IP), guests become virtual machines
+#   * every libvirt domain on a KVM host becomes a VM in the cluster "<host>-kvm" (appliances
+#     such as NIOS, vTM, HCP and PBS included), matched to its inventory host when there is one
+#   * NIOS networks become prefixes (NIOS stays the IPAM and DNS; NetBox never writes to it)
+#   * netbox_static_devices (firewall, switch, cameras): what can't report facts
+# It creates and updates, never deletes. Everything it touches is tagged netbox_sync_tag; hosts
+# Ansible manages are also tagged netbox_managed_tag, which the AAP inventory source filters on.
+#   ansible-playbook -i <your inventory> playbooks/sync.yml -e @../site-vars.yml --ask-vault-pass -K
+#   Fewer hosts:  -e netbox_sync_targets=fedora:p620ai
+
+- name: Gather facts (and libvirt domains on KVM hosts)
+  hosts: "{{ netbox_sync_targets | default('all:!network:!windows') }}"
+  become: true
+  gather_facts: false
+  ignore_unreachable: true
+  roles:
+    - netbox_defaults
+  tasks:
+    - name: Facts
+      ansible.builtin.setup:
+        gather_subset: [hardware, network, virtual]
+        gather_timeout: 30
+      ignore_errors: true           # appliances without Python, and so on: counted, not fatal
+      register: netbox_setup
+
+    - name: Linux only
+      ansible.builtin.meta: end_host
+      when: netbox_setup is failed or netbox_setup is unreachable or ansible_facts.system | default('') != 'Linux'
+
+    - name: Is this a KVM host?
+      ansible.builtin.stat:
+        path: /usr/bin/virsh
+      register: netbox_virsh
+      when: netbox_sync_libvirt | bool
+
+    - name: Libvirt domains (one JSON object per line)
+      ansible.builtin.shell: |
+        set -o pipefail
+        virsh -c qemu:///system list --all --name | while read -r d; do
+          [ -z "$d" ] && continue
+          virsh -c qemu:///system dominfo "$d" | awk -v d="$d" -F': +' '
+            $1=="State"{st=$2} $1=="CPU(s)"{c=$2} $1=="Max memory"{split($2,a," "); m=a[1]} $1=="UUID"{u=$2}
+            END{gsub(/"/,"",d); printf "{\"name\":\"%s\",\"state\":\"%s\",\"vcpus\":%d,\"memory_kib\":%d,\"uuid\":\"%s\"}\n", d, st, c, m, u}'
+        done
+      args:
+        executable: /bin/bash
+      register: netbox_virsh_list
+      changed_when: false
+      when: netbox_sync_libvirt | bool and netbox_virsh.stat.exists | default(false)
+
+    - name: Remember what was found
+      ansible.builtin.set_fact:
+        netbox_sync_ok: true
+        netbox_libvirt_domains: "{{ netbox_virsh_list.stdout_lines | default([]) | map('from_json') | list }}"
+
+- name: Write to NetBox
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - netbox_defaults
+  module_defaults:
+    netbox.netbox.netbox_tag: &nb {netbox_url: "{{ netbox_url }}", netbox_token: "{{ netbox_auth }}", validate_certs: "{{ netbox_validate_certs }}"}
+    netbox.netbox.netbox_site: *nb
+    netbox.netbox.netbox_device_role: *nb
+    netbox.netbox.netbox_platform: *nb
+    netbox.netbox.netbox_manufacturer: *nb
+    netbox.netbox.netbox_device_type: *nb
+    netbox.netbox.netbox_device: *nb
+    netbox.netbox.netbox_device_interface: *nb
+    netbox.netbox.netbox_ip_address: *nb
+    netbox.netbox.netbox_cluster_type: *nb
+    netbox.netbox.netbox_cluster: *nb
+    netbox.netbox.netbox_virtual_machine: *nb
+    netbox.netbox.netbox_vm_interface: *nb
+    netbox.netbox.netbox_prefix: *nb
+  vars:
+    netbox_auth: "nbt_{{ netbox_api_key }}.{{ netbox_api_token }}"
+    netbox_targets: "{{ query('ansible.builtin.inventory_hostnames', netbox_sync_targets) }}"
+    netbox_ok: "{{ netbox_targets | select('in', hostvars) | map('extract', hostvars) | selectattr('netbox_sync_ok', 'defined')
+                   | map(attribute='inventory_hostname') | list }}"
+    netbox_kvm_hosts: "{{ netbox_ok | map('extract', hostvars) | selectattr('netbox_libvirt_domains', 'truthy')
+                          | map(attribute='inventory_hostname') | list }}"
+    # A guest is a VM if facts say so, a physical host otherwise; hostvar netbox_kind (device|vm) overrides.
+    netbox_guests: >-
+      {% set l = [] %}{% for h in netbox_ok %}{% set k = hostvars[h].netbox_kind | default(
+      'vm' if hostvars[h].ansible_facts.virtualization_role | default('') == 'guest' else 'device') %}{%
+      if k == 'vm' %}{% set _ = l.append(h) %}{% endif %}{% endfor %}{{ l }}
+    netbox_physical: "{{ netbox_ok | difference(netbox_guests) }}"
+  pre_tasks:
+    - name: Secrets are filled in
+      ansible.builtin.assert:
+        that: lookup('vars', item, default='CHANGE_ME') != 'CHANGE_ME'
+        fail_msg: "{{ item }} is missing (AAP credential homelab-netbox, or group_vars/all/vault.yml)."
+        quiet: true
+      loop: [netbox_api_key, netbox_api_token]
+      no_log: true
+
+    - name: NetBox answers with the token
+      ansible.builtin.uri:
+        url: "{{ netbox_url }}/api/status/"
+        headers: {Authorization: "Bearer {{ netbox_auth }}", Accept: application/json}
+        validate_certs: "{{ netbox_validate_certs }}"
+      register: netbox_status
+
+    - name: Hosts with facts, and those without
+      ansible.builtin.debug:
+        msg:
+          gathered: "{{ netbox_ok }}"
+          not_reached_or_not_linux: "{{ netbox_targets | difference(netbox_ok) }}"
+          kvm_hosts: "{{ netbox_kvm_hosts }}"
+
+    # libvirt domain name -> inventory host (hostvar netbox_libvirt_domain, else the short hostname),
+    # every domain with its KVM host, and the guests that matched a domain.
+    - name: Match libvirt domains to inventory hosts
+      ansible.builtin.set_fact:
+        netbox_domain_map: >-
+          {% set m = {} %}{% for h in netbox_guests %}{% set _ = m.update({(hostvars[h].netbox_libvirt_domain
+          | default(h.split('.')[0])) | lower: h}) %}{% endfor %}{{ m }}
+        netbox_domains: >-
+          {% set l = [] %}{% for h in netbox_kvm_hosts %}{% for d in hostvars[h].netbox_libvirt_domains %}{%
+          set _ = l.append({'host': h, 'dom': d}) %}{% endfor %}{% endfor %}{{ l }}
+
+    - name: Guests that matched a domain
+      ansible.builtin.set_fact:
+        netbox_matched: >-
+          {{ netbox_domains | map(attribute='dom.name') | map('lower') | select('in', netbox_domain_map)
+             | map('extract', netbox_domain_map) | list }}
+
+  tasks:
+    - name: Base objects (tags, site, roles, platforms, KVM clusters)
+      ansible.builtin.import_tasks: ../tasks/sync_base.yml
+
+    - name: NIOS networks -> prefixes
+      ansible.builtin.import_tasks: ../tasks/sync_nios.yml
+      when: netbox_sync_nios | bool
+
+    - name: Physical hosts -> devices
+      ansible.builtin.include_tasks: ../tasks/sync_device.yml
+      loop: "{{ netbox_physical }}"
+      loop_control: { loop_var: nb_h }
+
+    - name: Libvirt domains -> VMs in their host's cluster
+      ansible.builtin.include_tasks: ../tasks/sync_vm.yml
+      loop: "{{ netbox_domains }}"
+      loop_control:
+        loop_var: nb_item
+        label: "{{ nb_item.host }}/{{ nb_item.dom.name }}"
+      vars:
+        nb_cluster: "{{ nb_item.host.split('.')[0] }}-kvm"
+        nb_dom: "{{ nb_item.dom }}"
+        nb_h: "{{ netbox_domain_map[nb_item.dom.name | lower] | default('') }}"
+        nb_vm_name: "{{ nb_h if nb_h | length > 0 else nb_item.dom.name }}"
+
+    - name: Guests that aren't a libvirt domain here (PVE guests, cloud VMs) -> VMs without a cluster
+      ansible.builtin.include_tasks: ../tasks/sync_vm.yml
+      loop: "{{ netbox_guests | difference(netbox_matched) }}"
+      loop_control: { loop_var: nb_h }
+      vars:
+        nb_cluster: ""
+        nb_dom: {}
+        nb_vm_name: "{{ nb_h }}"
+
+    - name: Static devices -> devices
+      ansible.builtin.include_tasks: ../tasks/sync_static.yml
+      loop: "{{ netbox_static_devices }}"
+      loop_control:
+        loop_var: nb_s
+        label: "{{ nb_s.name }}"
+
+    - name: Totals for the metrics file
+      ansible.builtin.uri:
+        url: "{{ netbox_url }}/api/{{ item }}/?limit=1&brief=true"
+        headers: {Authorization: "Bearer {{ netbox_auth }}", Accept: application/json}
+        validate_certs: "{{ netbox_validate_certs }}"
+      loop: [dcim/devices, virtualization/virtual-machines, ipam/ip-addresses, ipam/prefixes]
+      register: netbox_counts
+
+    - name: Metrics for the textfile collector
+      ansible.builtin.set_fact:
+        netbox_sync_metrics:
+          devices: "{{ netbox_counts.results[0].json.count }}"
+          vms: "{{ netbox_counts.results[1].json.count }}"
+          ip_addresses: "{{ netbox_counts.results[2].json.count }}"
+          prefixes: "{{ netbox_counts.results[3].json.count }}"
+          hosts_total: "{{ netbox_ok | length }}"
+          hosts_unreachable: "{{ netbox_targets | difference(netbox_ok) | length }}"
+          rq_workers: "{{ netbox_status.json['rq-workers-running'] | default(0) }}"
+          netbox_version: "{{ netbox_status.json['netbox-version'] }}"
+
+- name: Record the run for Prometheus
+  hosts: "{{ netbox_host | default('fedora') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - netbox_defaults
+  tasks:
+    - name: Textfile collector directory exists?
+      ansible.builtin.stat:
+        path: "{{ netbox_textfile_dir }}"
+      register: netbox_textfile
+
+    - name: Metrics file netbox_sync.prom (the copy module writes it atomically)
+      ansible.builtin.copy:
+        dest: "{{ netbox_textfile_dir }}/netbox_sync.prom"
+        mode: "0644"
+        content: "{{ lookup('ansible.builtin.template', (playbook_dir | dirname) ~ '/templates/netbox_sync.prom.j2') }}"
+      vars:
+        m: "{{ hostvars['localhost'].netbox_sync_metrics }}"
+      when: netbox_textfile.stat.exists

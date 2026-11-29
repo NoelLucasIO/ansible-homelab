@@ -1,0 +1,38 @@
+---
+# AAP inventory source "NetBox" (inventory "homelab-netbox"): hosts are the NetBox devices and VMs
+# tagged ansible-managed, ansible_host is their primary IPv4, groups come from role, platform,
+# site, cluster and tags. NETBOX_API and NETBOX_TOKEN come from the "NetBox API" credential
+# (aap-setup.yml). Per-host variables can live in NetBox as local config context data.
+# CLI:  NETBOX_API=https://netbox.example.com NETBOX_TOKEN=nbt_<key>.<token> ansible-inventory -i inventory/netbox.yml --graph
+plugin: netbox.netbox.nb_inventory
+validate_certs: true
+token:
+  type: Bearer
+  value: "{{ lookup('ansible.builtin.env', 'NETBOX_TOKEN') }}"
+query_filters:
+  - tag: ansible-managed
+config_context: true          # local config context data -> host variables
+flatten_config_context: true
+flatten_custom_fields: true
+interfaces: false
+services: false
+plurals: false                # singular group names and host vars (role, platform, site)
+group_by:                     # role_server, platform_fedora, site_home_lab, cluster_fedora_kvm, tag_libvirt
+  - role
+  - platform
+  - site
+  - cluster
+  - tag
+group_names_raw: false
+fetch_all: true
+max_uri_length: 4000
+timeout: 60
+# Hosts without a primary IPv4 would have no ansible_host: leave them out.
+device_query_filters:
+  - has_primary_ip: 'true'
+vm_query_filters:
+  - has_primary_ip: 'true'
+# Same group names the static "homelab" inventory uses, so playbook patterns keep working.
+groups:
+  kvm_hosts: role | default('') == 'hypervisor'
+  windows: platform | default('') is search('windows')

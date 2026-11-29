@@ -1,0 +1,24 @@
+---
+# Same pattern as pki/, iam/, tideline/ and cairn/: psql runs inside the Postgres container as its
+# owner, so no superuser password is needed; the SQL (with the password) goes in on stdin.
+# NetBox creates and migrates its own tables on start; this only provides role, database and ltree.
+- name: Role, database and ltree on {{ netbox_pg_container }}
+  ansible.builtin.command:
+    cmd: podman exec -i {{ netbox_pg_container }} psql -U postgres -v ON_ERROR_STOP=1 -X -q
+    stdin: "{{ lookup('ansible.builtin.template', (playbook_dir | dirname) ~ '/templates/db.sql.j2') }}"
+    chdir: /
+  become: true
+  become_user: "{{ netbox_owner }}"
+  environment: "{{ netbox_user_env }}"
+  register: netbox_db_result
+  changed_when: "'CREATE ROLE' in netbox_db_result.stdout or 'CREATE DATABASE' in netbox_db_result.stdout"
+  failed_when: false              # reported below with the password masked
+  no_log: true
+
+- name: Database step failed (password masked)
+  ansible.builtin.fail:
+    msg: >-
+      rc={{ netbox_db_result.rc }}: {{ (netbox_db_result.stderr | default('') ~ ' ' ~ netbox_db_result.stdout | default(''))
+        | replace(netbox_db_password, '***')
+        | regex_replace("PASSWORD '(?:[^']|'')*'", "PASSWORD '***'") }}
+  when: netbox_db_result.rc | default(1) != 0

@@ -1,0 +1,114 @@
+---
+# Stop and remove NetBox: units, images, Podman secrets, environment file, Prometheus and Grafana
+# files. The database and the data directory (media, scripts, Valkey) stay unless
+# netbox_drop_data=true; the NPM proxy host and NIOS record stay too (delete them by hand).
+#   ansible-playbook playbooks/remove.yml -e @../site-vars.yml --ask-vault-pass -K
+#   ... -e netbox_drop_data=true    also drops the database and role and deletes the data directory (irreversible)
+- name: Remove NetBox
+  hosts: "{{ netbox_host | default('fedora') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - netbox_defaults
+  vars:
+    netbox_drop_data: false
+  tasks:
+    - name: Owner of the rootless Quadlets
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ netbox_owner }}"
+
+    - name: Paths and environment
+      ansible.builtin.set_fact:
+        netbox_home: "{{ ansible_facts.getent_passwd[netbox_owner][4] }}"
+        netbox_quadlet_dir: "{{ ansible_facts.getent_passwd[netbox_owner][4] }}/.config/containers/systemd"
+        netbox_user_env:
+          XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[netbox_owner][1] }}"
+          DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts.getent_passwd[netbox_owner][1] }}/bus"
+
+    - name: Stop the worker, web and Valkey
+      ansible.builtin.systemd_service:
+        name: "{{ item }}.service"
+        scope: user
+        state: stopped
+      loop: ["{{ netbox_name }}-worker", "{{ netbox_name }}", "{{ netbox_name }}-valkey"]
+      become: true
+      become_user: "{{ netbox_owner }}"
+      environment: "{{ netbox_user_env }}"
+      failed_when: false
+
+    - name: Remove units, config, Prometheus and Grafana files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ netbox_quadlet_dir }}/{{ netbox_name }}.container"
+        - "{{ netbox_quadlet_dir }}/{{ netbox_name }}-worker.container"
+        - "{{ netbox_quadlet_dir }}/{{ netbox_name }}-valkey.container"
+        - "{{ netbox_config_dir }}"
+        - "{{ netbox_prom_config }}/scrape.d/netbox.yml"
+        - "{{ netbox_prom_config }}/rules.d/netbox.yml"
+        - "{{ netbox_grafana_provisioning }}/dashboards/netbox.yaml"
+        - "{{ netbox_grafana_provisioning }}/dashboards/netbox"
+        - "{{ netbox_textfile_dir }}/netbox_sync.prom"
+      register: netbox_removed
+
+    - name: Reload the user's systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+        scope: user
+      become: true
+      become_user: "{{ netbox_owner }}"
+      environment: "{{ netbox_user_env }}"
+
+    - name: Reload Prometheus (scrape job and rules gone)
+      ansible.builtin.uri:
+        url: "{{ netbox_prom_url }}/-/reload"
+        method: POST
+        status_code: [200]
+      when: netbox_removed is changed  # noqa: no-handler
+      failed_when: false
+
+    - name: Podman secrets
+      containers.podman.podman_secret:
+        name: "{{ netbox_name }}-{{ item }}"
+        state: absent
+      loop: [db-password, valkey-password, secret-key, api-token-pepper, admin-password, valkey-conf]
+      become: true
+      become_user: "{{ netbox_owner }}"
+      environment: "{{ netbox_user_env }}"
+
+    - name: Images
+      containers.podman.podman_image:
+        name: "{{ item }}"
+        state: absent
+      loop: ["{{ netbox_image }}", "{{ netbox_valkey_image }}"]
+      become: true
+      become_user: "{{ netbox_owner }}"
+      environment: "{{ netbox_user_env }}"
+      failed_when: false            # still used by another container (the Valkey image, say)
+
+    - name: Drop the database and role (netbox_drop_data=true)
+      ansible.builtin.command:
+        cmd: podman exec -i {{ netbox_pg_container }} psql -U postgres -v ON_ERROR_STOP=1 -X -q
+        stdin: |
+          DROP DATABASE IF EXISTS "{{ netbox_db }}" WITH (FORCE);
+          DROP ROLE IF EXISTS "{{ netbox_db_user }}";
+        chdir: /
+      become: true
+      become_user: "{{ netbox_owner }}"
+      environment: "{{ netbox_user_env }}"
+      when: netbox_drop_data | bool
+      changed_when: true
+
+    # Files under the data directory belong to the containers' subordinate UIDs (Volume=:U),
+    # so remove it inside the owner's user namespace.
+    - name: Delete the data directory (netbox_drop_data=true)
+      ansible.builtin.command:
+        cmd: podman unshare rm -rf {{ netbox_data_dir | quote }}
+        chdir: /
+      become: true
+      become_user: "{{ netbox_owner }}"
+      environment: "{{ netbox_user_env }}"
+      when: netbox_drop_data | bool
+      changed_when: true

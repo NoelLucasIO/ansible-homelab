@@ -1,0 +1,16 @@
+- question_name: Hosts
+  question_description: Host pattern whose facts are gathered (Linux over SSH); the rest of NetBox is left as it is
+  variable: netbox_sync_targets
+  type: text
+  required: true
+  default: "{{ netbox_sync_targets }}"
+  min: 1
+  max: 1024
+- question_name: NetBox host
+  question_description: Inventory host that runs NetBox (the sync writes its metrics file there)
+  variable: netbox_host
+  type: text
+  required: true
+  default: {{ netbox_aap_host }}
+  min: 1
+  max: 253

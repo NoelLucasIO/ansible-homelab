@@ -1,0 +1,60 @@
+---
+- name: Quadlet directory
+  ansible.builtin.file:
+    path: "{{ netbox_quadlet_dir }}"
+    state: directory
+    owner: "{{ netbox_owner }}"
+    group: "{{ netbox_owner }}"
+    mode: "0755"
+
+- name: Environment file and launch script
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/{{ item.src }}"
+    dest: "{{ netbox_config_dir }}/{{ item.dest }}"
+    owner: "{{ netbox_owner }}"
+    group: "{{ netbox_owner }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {src: netbox.env.j2, dest: netbox.env, mode: "0640"}
+    - {src: launch-netbox.sh.j2, dest: launch-netbox.sh, mode: "0755"}   # read by uid 999 in the container
+  loop_control: { label: "{{ item.dest }}" }
+  register: netbox_config
+
+- name: Container units
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/{{ item }}.container.j2"
+    dest: "{{ netbox_quadlet_dir }}/{{ item }}.container"
+    owner: "{{ netbox_owner }}"
+    group: "{{ netbox_owner }}"
+    mode: "0644"
+  loop: [netbox-valkey, netbox, netbox-worker]
+  register: netbox_units
+
+# The dry run prints every Quadlet of the user, other services' settings included:
+# keep it out of the job log and report only the error lines.
+- name: Quadlet dry run (user)
+  ansible.builtin.command: /usr/libexec/podman/quadlet -dryrun -user
+  become: true
+  become_user: "{{ netbox_owner }}"
+  environment: "{{ netbox_user_env }}"
+  register: netbox_dryrun
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Quadlet generator accepts the units
+  ansible.builtin.assert:
+    that:
+      - netbox_dryrun.rc == 0
+      - netbox_dryrun.stderr is not search('rror')
+    fail_msg: "Quadlet dry run failed (rc {{ netbox_dryrun.rc }}): {{ netbox_dryrun.stderr_lines | select('search', 'rror') | list }}"
+    quiet: true
+
+- name: Reload the user's systemd (runs the Quadlet generator)
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    scope: user
+  become: true
+  become_user: "{{ netbox_owner }}"
+  environment: "{{ netbox_user_env }}"
+  when: netbox_units is changed  # noqa: no-handler

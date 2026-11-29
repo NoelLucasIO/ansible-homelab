@@ -1,0 +1,11 @@
+# {{ ansible_managed }} (netbox/deploy)
+# NetBox's django-prometheus metrics, straight from Granian on loopback (NPM blocks /metrics).
+scrape_configs:
+  - job_name: netbox
+    scrape_interval: 60s
+    scrape_timeout: 20s
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['{{ netbox_bind }}:{{ netbox_port }}']
+        labels:
+          instance: {{ netbox_fqdn }}

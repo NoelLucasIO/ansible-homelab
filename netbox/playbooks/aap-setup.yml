@@ -1,0 +1,419 @@
+---
+# Brings AAP in line with NetBox (controller API, built-in modules only). Idempotent.
+#   * inventory variables: netbox_* site values merged into "homelab" (other keys untouched)
+#   * credential type "NetBox secrets" + credential "homelab-netbox": prompted, or generated on
+#     the first run (Enter at every prompt); an existing credential is left alone unless you type values
+#   * credential type "NetBox API" + credential "homelab-netbox-api" (NETBOX_API/NETBOX_TOKEN env)
+#   * job templates "NetBox deploy", "NetBox sync" (daily schedule) and "NetBox remove"
+#   * inventory "homelab-netbox" with source "NetBox" (netbox/inventory/netbox.yml), run beside
+#     "homelab" until you move job templates over
+#
+#   ansible-playbook playbooks/aap-setup.yml -e @../hcp-vm/aap.local.yml -e @../site-vars.yml
+#   (aap.local.yml, git-ignored: aap_url and aap_token, or aap_user + aap_password)
+#   After "NetBox deploy" has run once:  ... -e netbox_aap_update_inventory=true  (syncs the source)
+- name: AAP setup for NetBox
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - netbox_defaults
+  vars_prompt:
+    - name: netbox_db_pw_in
+      prompt: "netbox database role password, 20+ characters (Enter: generate on first run / keep)"
+      private: true
+      default: ""
+    - name: netbox_valkey_pw_in
+      prompt: "Valkey password, 20+ characters (Enter: generate / keep)"
+      private: true
+      default: ""
+    - name: netbox_secret_key_in
+      prompt: "Django SECRET_KEY, 50+ characters (Enter: generate / keep; never change it later)"
+      private: true
+      default: ""
+    - name: netbox_pepper_in
+      prompt: "API token pepper, 50+ characters (Enter: generate / keep; changing it voids every token)"
+      private: true
+      default: ""
+    - name: netbox_admin_pw_in
+      prompt: "Password for the NetBox admin login, 16+ characters (Enter: generate / keep)"
+      private: true
+      default: ""
+  vars:
+    aap_api: "{{ aap_url }}/api/controller/v2"
+    aap_project: ansible-homelab
+    aap_inventory: homelab
+    aap_netbox_inventory: homelab-netbox
+    aap_machine_credential: homelab-ssh
+    netbox_aap_credentials: [homelab-secrets, homelab-netbox]   # NIOS/NPM logins; NetBox's own secrets
+    aap_optional_credentials: [homelab-netbox]
+    netbox_secrets_type: NetBox secrets
+    netbox_api_type: NetBox API
+    netbox_aap_host: "{{ netbox_host }}"                       # survey default
+    netbox_aap_update_inventory: false
+    netbox_sync_schedule: "DTSTART;TZID=America/New_York:20261129T052300 RRULE:FREQ=DAILY;INTERVAL=1"
+    aap_ee: ""                                                 # execution environment name; blank = default
+    # Site values copied into the inventory (from -e @../site-vars.yml); everything else keeps its
+    # role default, so later default changes in the repo still apply.
+    netbox_site_keys: [netbox_owner, netbox_ip, netbox_domain, netbox_data_dir, netbox_prom_config,
+                       netbox_prom_url, netbox_grafana_provisioning, netbox_grafana_folder,
+                       netbox_site, netbox_static_devices, netbox_libvirt_roles]
+    netbox_site_values: >-
+      {{ dict(netbox_site_keys | zip(query('ansible.builtin.vars', *netbox_site_keys))) }}
+  module_defaults:
+    ansible.builtin.uri:
+      headers: "{{ {'Authorization': 'Bearer ' ~ aap_token} if aap_token | default('') | length > 0 else omit }}"
+      user: "{{ omit if aap_token | default('') | length > 0 else aap_user }}"
+      password: "{{ omit if aap_token | default('') | length > 0 else aap_password }}"
+      force_basic_auth: "{{ aap_token | default('') | length == 0 }}"
+      validate_certs: "{{ aap_validate_certs | default(false) }}"
+      body_format: json
+      return_content: true
+      status_code: [200, 201, 202, 204]
+  tasks:
+    - name: Settings given
+      ansible.builtin.assert:
+        that:
+          - aap_url is defined
+          - aap_token | default('') | length > 0 or (aap_user is defined and aap_password is defined)
+          - netbox_owner != 'CHANGE_ME'
+        fail_msg: "Pass -e @../hcp-vm/aap.local.yml -e @../site-vars.yml (aap_url/aap_token, netbox_* site values)."
+        quiet: true
+
+    - name: Typed secrets are long enough
+      ansible.builtin.assert:
+        that: item.0 | length == 0 or item.0 | length >= item.1
+        fail_msg: "A typed secret is too short (passwords 20+, admin 16+, SECRET_KEY and pepper 50+)."
+        quiet: true
+      loop:
+        - ["{{ netbox_db_pw_in }}", 20]
+        - ["{{ netbox_valkey_pw_in }}", 20]
+        - ["{{ netbox_secret_key_in }}", 50]
+        - ["{{ netbox_pepper_in }}", 50]
+        - ["{{ netbox_admin_pw_in }}", 16]
+      no_log: true
+
+    - name: Project and inventory ids
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/{{ item.kind }}/?name={{ item.name | urlencode }}"
+      loop:
+        - {kind: projects, name: "{{ aap_project }}"}
+        - {kind: inventories, name: "{{ aap_inventory }}"}
+      register: aap_ids
+
+    - name: Both found
+      ansible.builtin.assert:
+        that: aap_ids.results | map(attribute='json.count') | min > 0
+        fail_msg: "Project '{{ aap_project }}' or inventory '{{ aap_inventory }}' not found in AAP."
+        quiet: true
+
+    - name: Sync the project
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/projects/{{ aap_ids.results[0].json.results[0].id }}/update/"
+        method: POST
+      register: aap_sync
+      changed_when: true
+
+    - name: Wait for the sync
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/project_updates/{{ aap_sync.json.id }}/"
+      register: aap_sync_job
+      until: aap_sync_job.json.status in ['successful', 'failed', 'error', 'canceled']
+      retries: 60
+      delay: 5
+      failed_when: aap_sync_job.json.status != 'successful'
+
+    # --- Inventory variables ----------------------------------------------------------
+    - name: Merged inventory variables
+      vars:
+        netbox_current: "{{ (aap_ids.results[1].json.results[0].variables | default('', true) | from_yaml) or {} }}"
+      ansible.builtin.set_fact:
+        netbox_inv_current: "{{ netbox_current }}"
+        netbox_inv_merged: "{{ netbox_current | combine(netbox_site_values) }}"
+        netbox_inv_changed: "{{ netbox_current | combine(netbox_site_values) != netbox_current }}"
+
+    - name: Site values into inventory "{{ aap_inventory }}"
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/inventories/{{ aap_ids.results[1].json.results[0].id }}/"
+        method: PATCH
+        body:
+          variables: "{{ netbox_inv_merged | to_nice_yaml(indent=2, width=200) }}"
+      when: netbox_inv_changed | bool
+      changed_when: true
+
+    # --- Credential types -----------------------------------------------------------
+    - name: Credential types exist?
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credential_types/?name={{ item | urlencode }}"
+      loop: ["{{ netbox_secrets_type }}", "{{ netbox_api_type }}"]
+      register: netbox_ct_q
+
+    - name: Create credential type {{ netbox_secrets_type }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credential_types/"
+        method: POST
+        body:
+          name: "{{ netbox_secrets_type }}"
+          description: NetBox's database/Valkey passwords, Django secret key, token pepper, admin login and automation token
+          kind: cloud
+          inputs:
+            fields:
+              - {id: netbox_db_password, label: Database password, type: string, secret: true}
+              - {id: netbox_valkey_password, label: Valkey password, type: string, secret: true}
+              - {id: netbox_secret_key, label: Django SECRET_KEY, type: string, secret: true}
+              - {id: netbox_api_token_pepper, label: API token pepper, type: string, secret: true}
+              - {id: netbox_admin_password, label: Admin password, type: string, secret: true}
+              - {id: netbox_api_key, label: API token key (12), type: string}
+              - {id: netbox_api_token, label: API token secret (40), type: string, secret: true}
+            required: [netbox_db_password, netbox_valkey_password, netbox_secret_key, netbox_api_token_pepper,
+                       netbox_admin_password, netbox_api_key, netbox_api_token]
+          injectors:
+            extra_vars:
+              netbox_db_password: !unsafe "{{ netbox_db_password }}"
+              netbox_valkey_password: !unsafe "{{ netbox_valkey_password }}"
+              netbox_secret_key: !unsafe "{{ netbox_secret_key }}"
+              netbox_api_token_pepper: !unsafe "{{ netbox_api_token_pepper }}"
+              netbox_admin_password: !unsafe "{{ netbox_admin_password }}"
+              netbox_api_key: !unsafe "{{ netbox_api_key }}"
+              netbox_api_token: !unsafe "{{ netbox_api_token }}"
+      register: netbox_ct_secrets_new
+      when: netbox_ct_q.results[0].json.count == 0
+      changed_when: true
+
+    # The shape the netbox.netbox inventory plugin (and pynetbox) read from the environment.
+    - name: Create credential type {{ netbox_api_type }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credential_types/"
+        method: POST
+        body:
+          name: "{{ netbox_api_type }}"
+          description: NetBox URL and API token for the netbox.netbox inventory plugin and modules
+          kind: cloud
+          inputs:
+            fields:
+              - {id: netbox_api, label: NetBox URL, type: string}
+              - {id: netbox_token, label: API token (nbt_...), type: string, secret: true}
+            required: [netbox_api, netbox_token]
+          injectors:
+            env:
+              NETBOX_API: !unsafe "{{ netbox_api }}"
+              NETBOX_TOKEN: !unsafe "{{ netbox_token }}"
+      register: netbox_ct_api_new
+      when: netbox_ct_q.results[1].json.count == 0
+      changed_when: true
+
+    - name: Credential type ids
+      ansible.builtin.set_fact:
+        netbox_ct_secrets_id: "{{ netbox_ct_secrets_new.json.id if netbox_ct_q.results[0].json.count == 0 else netbox_ct_q.results[0].json.results[0].id }}"
+        netbox_ct_api_id: "{{ netbox_ct_api_new.json.id if netbox_ct_q.results[1].json.count == 0 else netbox_ct_q.results[1].json.results[0].id }}"
+
+    # --- Credentials ----------------------------------------------------------------
+    - name: Credentials exist?
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credentials/?name={{ item }}"
+      loop: [homelab-netbox, homelab-netbox-api]
+      register: netbox_cred_q
+
+    # First run: generate whatever wasn't typed. Later runs: only typed values change anything,
+    # and then every value must be typed (AAP never returns secrets, so they can't be merged).
+    - name: Secret values for homelab-netbox
+      ansible.builtin.set_fact:
+        netbox_new_secrets:
+          netbox_db_password: "{{ netbox_db_pw_in or lookup('ansible.builtin.password', '/dev/null', chars=['ascii_letters', 'digits'], length=32) }}"
+          netbox_valkey_password: "{{ netbox_valkey_pw_in or lookup('ansible.builtin.password', '/dev/null', chars=['ascii_letters', 'digits'], length=32) }}"
+          netbox_secret_key: "{{ netbox_secret_key_in or lookup('ansible.builtin.password', '/dev/null', chars=['ascii_letters', 'digits'], length=64) }}"
+          netbox_api_token_pepper: "{{ netbox_pepper_in or lookup('ansible.builtin.password', '/dev/null', chars=['ascii_letters', 'digits'], length=64) }}"
+          netbox_admin_password: "{{ netbox_admin_pw_in or lookup('ansible.builtin.password', '/dev/null', chars=['ascii_letters', 'digits'], length=24) }}"
+          netbox_api_key: "{{ lookup('ansible.builtin.password', '/dev/null', chars=['ascii_letters', 'digits'], length=12) }}"
+          netbox_api_token: "{{ lookup('ansible.builtin.password', '/dev/null', chars=['ascii_letters', 'digits'], length=40) }}"
+        netbox_write_secrets: >-
+          {{ netbox_cred_q.results[0].json.count == 0
+             or [netbox_db_pw_in, netbox_valkey_pw_in, netbox_secret_key_in, netbox_pepper_in, netbox_admin_pw_in] | select | list | length == 5 }}
+      no_log: true
+
+    - name: Partial update refused
+      ansible.builtin.assert:
+        that: >-
+          netbox_cred_q.results[0].json.count == 0
+          or [netbox_db_pw_in, netbox_valkey_pw_in, netbox_secret_key_in, netbox_pepper_in, netbox_admin_pw_in] | select | list | length in [0, 5]
+        fail_msg: >-
+          homelab-netbox exists: type all five values to replace it (a new API token is generated with them),
+          or none to keep it. To change one value, edit the credential in the AAP UI.
+        quiet: true
+
+    - name: Create or update homelab-netbox
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credentials/{{ (netbox_cred_q.results[0].json.results[0].id ~ '/') if netbox_cred_q.results[0].json.count else '' }}"
+        method: "{{ 'PATCH' if netbox_cred_q.results[0].json.count else 'POST' }}"
+        body:
+          name: homelab-netbox
+          description: NetBox secrets (netbox/playbooks/aap-setup.yml)
+          credential_type: "{{ netbox_ct_secrets_id | int }}"
+          organization: "{{ aap_ids.results[0].json.results[0].organization | int }}"
+          inputs: "{{ netbox_new_secrets }}"
+      when: netbox_write_secrets | bool
+      changed_when: true
+      no_log: true
+
+    - name: Create or update homelab-netbox-api (same token)
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credentials/{{ (netbox_cred_q.results[1].json.results[0].id ~ '/') if netbox_cred_q.results[1].json.count else '' }}"
+        method: "{{ 'PATCH' if netbox_cred_q.results[1].json.count else 'POST' }}"
+        body:
+          name: homelab-netbox-api
+          description: NetBox URL and token for the homelab-netbox inventory source (netbox/playbooks/aap-setup.yml)
+          credential_type: "{{ netbox_ct_api_id | int }}"
+          organization: "{{ aap_ids.results[0].json.results[0].organization | int }}"
+          inputs:
+            netbox_api: "{{ netbox_url }}"
+            netbox_token: "nbt_{{ netbox_new_secrets.netbox_api_key }}.{{ netbox_new_secrets.netbox_api_token }}"
+      when: netbox_write_secrets | bool
+      changed_when: true
+      no_log: true
+
+    - name: Save these now (shown once; AAP won't show them again)
+      ansible.builtin.debug:
+        msg:
+          - "NetBox login: {{ netbox_url }}  user {{ netbox_admin_user }}  password {{ netbox_new_secrets.netbox_admin_password }}"
+          - "Automation API token: nbt_{{ netbox_new_secrets.netbox_api_key }}.{{ netbox_new_secrets.netbox_api_token }}"
+          - "Put both in a protected note. The admin password only applies when NetBox first creates the user."
+      when: netbox_write_secrets | bool
+
+    # --- Job templates --------------------------------------------------------------
+    - name: Execution environment id
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/execution_environments/?name={{ aap_ee | urlencode }}"
+      register: aap_ee_q
+      when: aap_ee | length > 0
+
+    - name: Create or update the job templates
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/aap_job_template.yml"
+      loop:
+        - name: NetBox deploy
+          playbook: netbox/playbooks/deploy.yml
+          description: NetBox at {{ netbox_url }} (web, worker, Valkey; DB on the existing Postgres), LAN-only
+          timeout: 3600
+          survey: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-host.yml.j2') | from_yaml }}"
+        - name: NetBox sync
+          playbook: netbox/playbooks/sync.yml
+          description: Ansible facts, libvirt domains and NIOS networks into NetBox (creates/updates, never deletes)
+          timeout: 3600
+          survey: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-sync.yml.j2') | from_yaml }}"
+        - name: NetBox remove
+          playbook: netbox/playbooks/remove.yml
+          description: Stop and remove NetBox (database and data stay unless asked)
+          timeout: 900
+          survey: >-
+            {{ (lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-host.yml.j2') | from_yaml)
+               + (lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-remove.yml.j2') | from_yaml) }}
+      loop_control:
+        loop_var: aap_jt
+        label: "{{ aap_jt.name }}"
+
+    - name: Sync template id
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/job_templates/?name={{ 'NetBox sync' | urlencode }}"
+      register: netbox_sync_jt
+
+    - name: Daily schedule exists?
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/job_templates/{{ netbox_sync_jt.json.results[0].id }}/schedules/?name={{ 'NetBox sync daily' | urlencode }}"
+      register: netbox_sched_q
+
+    - name: Daily schedule for NetBox sync
+      ansible.builtin.uri:
+        url: >-
+          {{ aap_api }}/{{ ('schedules/' ~ netbox_sched_q.json.results[0].id ~ '/') if netbox_sched_q.json.count
+             else ('job_templates/' ~ netbox_sync_jt.json.results[0].id ~ '/schedules/') }}
+        method: "{{ 'PATCH' if netbox_sched_q.json.count else 'POST' }}"
+        body:
+          name: NetBox sync daily
+          rrule: "{{ netbox_sync_schedule }}"
+          extra_data: {netbox_sync_targets: "{{ netbox_sync_targets }}"}   # the survey's answer (required)
+          enabled: true
+      changed_when: true
+
+    # --- The NetBox-backed inventory, beside "homelab" -------------------------------
+    - name: Inventory exists? {{ aap_netbox_inventory }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/inventories/?name={{ aap_netbox_inventory | urlencode }}"
+      register: netbox_inv_q
+
+    # Same inventory-level variables as "homelab" (site values, connection defaults), so a job
+    # template moved over behaves the same. Host variables come from NetBox config contexts.
+    - name: Create or update inventory {{ aap_netbox_inventory }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/inventories/{{ (netbox_inv_q.json.results[0].id ~ '/') if netbox_inv_q.json.count else '' }}"
+        method: "{{ 'PATCH' if netbox_inv_q.json.count else 'POST' }}"
+        body:
+          name: "{{ aap_netbox_inventory }}"
+          description: Hosts from NetBox (tag {{ netbox_managed_tag }}); variables copied from {{ aap_inventory }}
+          organization: "{{ aap_ids.results[0].json.results[0].organization | int }}"
+          variables: "{{ netbox_inv_merged | to_nice_yaml(indent=2, width=200) }}"
+      register: netbox_inv
+      changed_when: true
+
+    - name: Inventory source exists?
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/inventories/{{ netbox_inv.json.id }}/inventory_sources/?name=NetBox"
+      register: netbox_src_q
+
+    - name: API credential id
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credentials/?name=homelab-netbox-api"
+      register: netbox_api_cred
+
+    - name: Create or update the inventory source "NetBox"
+      ansible.builtin.uri:
+        url: >-
+          {{ aap_api }}/{{ ('inventory_sources/' ~ netbox_src_q.json.results[0].id ~ '/') if netbox_src_q.json.count
+             else ('inventories/' ~ netbox_inv.json.id ~ '/inventory_sources/') }}
+        method: "{{ 'PATCH' if netbox_src_q.json.count else 'POST' }}"
+        body: >-
+          {{ {'name': 'NetBox',
+              'description': 'netbox.netbox.nb_inventory from netbox/inventory/netbox.yml',
+              'source': 'scm',
+              'source_project': aap_ids.results[0].json.results[0].id,
+              'source_path': 'netbox/inventory/netbox.yml',
+              'credential': netbox_api_cred.json.results[0].id,
+              'overwrite': true,
+              'overwrite_vars': true,
+              'update_on_launch': true,
+              'update_cache_timeout': 600}
+             | combine({'execution_environment': aap_ee_q.json.results[0].id}
+                       if aap_ee | length > 0 and aap_ee_q.json.count | default(0) > 0 else {}) }}
+      register: netbox_src
+      changed_when: true
+
+    - name: Update the source now (netbox_aap_update_inventory=true, after NetBox deploy and sync)
+      when: netbox_aap_update_inventory | bool
+      block:
+        - name: Start the inventory update
+          ansible.builtin.uri:
+            url: "{{ aap_api }}/inventory_sources/{{ netbox_src.json.id }}/update/"
+            method: POST
+          register: netbox_inv_update
+          changed_when: true
+
+        - name: Wait for it
+          ansible.builtin.uri:
+            url: "{{ aap_api }}/inventory_updates/{{ netbox_inv_update.json.id }}/"
+          register: netbox_inv_job
+          until: netbox_inv_job.json.status in ['successful', 'failed', 'error', 'canceled']
+          retries: 60
+          delay: 5
+          failed_when: netbox_inv_job.json.status != 'successful'
+
+        - name: Hosts in {{ aap_netbox_inventory }}
+          ansible.builtin.uri:
+            url: "{{ aap_api }}/inventories/{{ netbox_inv.json.id }}/hosts/?page_size=200&order_by=name"
+          register: netbox_inv_hosts
+
+        - name: Compare
+          ansible.builtin.debug:
+            msg: "{{ netbox_inv_hosts.json.results | map(attribute='name') | list }}"
+
+    - name: Next
+      ansible.builtin.debug:
+        msg: >-
+          Launch "NetBox deploy", then "NetBox sync". Then rerun this with -e netbox_aap_update_inventory=true
+          and compare the hosts of "{{ aap_netbox_inventory }}" with "{{ aap_inventory }}" before moving job templates.

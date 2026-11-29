@@ -1,0 +1,109 @@
+---
+- name: Secrets are filled in (AAP credential "NetBox secrets" + homelab-secrets, or group_vars/all/vault.yml)
+  ansible.builtin.assert:
+    that: lookup('vars', item, default='CHANGE_ME') != 'CHANGE_ME'
+    fail_msg: "{{ item }} is missing or CHANGE_ME. See playbooks/group_vars/all/vault.yml.example."
+    quiet: true
+  loop: [netbox_owner, netbox_db_password, netbox_valkey_password, netbox_secret_key,
+         netbox_api_token_pepper, netbox_admin_password, netbox_api_key, netbox_api_token,
+         nios_api_password, npm_identity, npm_secret]
+  no_log: true
+
+- name: Secrets are long enough
+  ansible.builtin.assert:
+    that: lookup('vars', item.0) | length >= item.1
+    fail_msg: "{{ item.0 }} needs {{ item.1 }}+ characters."
+    quiet: true
+  loop:
+    - [netbox_db_password, 20]
+    - [netbox_valkey_password, 20]
+    - [netbox_secret_key, 50]
+    - [netbox_api_token_pepper, 50]
+    - [netbox_admin_password, 16]
+  loop_control: { label: "{{ item.0 }}" }
+  no_log: true
+
+- name: The API key and token have NetBox's v2 shape (12 and 40 letters/digits)
+  ansible.builtin.assert:
+    that:
+      - netbox_api_key is match('^[A-Za-z0-9]{12}$')
+      - netbox_api_token is match('^[A-Za-z0-9]{40}$')
+    fail_msg: "netbox_api_key must be exactly 12 letters/digits and netbox_api_token exactly 40."
+    quiet: true
+  no_log: true
+
+# netbox.<domain> points at NPM, and NPM reaches NetBox on loopback.
+- name: NPM runs on the NetBox host
+  ansible.builtin.assert:
+    that: npm_ip == netbox_ip
+    fail_msg: "npm_ip ({{ npm_ip }}) != netbox_ip ({{ netbox_ip }}): NPM proxies to {{ netbox_bind }}:{{ netbox_port }}."
+    quiet: true
+
+- name: Podman version
+  ansible.builtin.command: podman version --format '{{ "{{" }}.Client.Version{{ "}}" }}'
+  register: netbox_podman_version
+  changed_when: false
+
+- name: Podman is new enough
+  ansible.builtin.assert:
+    that: netbox_podman_version.stdout is version(netbox_min_podman, '>=')
+    fail_msg: "Podman {{ netbox_podman_version.stdout }} < {{ netbox_min_podman }}"
+    quiet: true
+
+- name: Owner of the rootless Quadlets
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ netbox_owner }}"
+
+- name: Remember home, unit dir and the environment rootless Podman/systemd need
+  ansible.builtin.set_fact:
+    netbox_home: "{{ ansible_facts.getent_passwd[netbox_owner][4] }}"
+    netbox_quadlet_dir: "{{ ansible_facts.getent_passwd[netbox_owner][4] }}/.config/containers/systemd"
+    netbox_user_env:
+      XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[netbox_owner][1] }}"
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts.getent_passwd[netbox_owner][1] }}/bus"
+
+- name: Lingering is on (user services run without a login)
+  ansible.builtin.stat:
+    path: /var/lib/systemd/linger/{{ netbox_owner }}
+  register: netbox_linger
+
+- name: Lingering check
+  ansible.builtin.assert:
+    that: netbox_linger.stat.exists
+    fail_msg: "Run: loginctl enable-linger {{ netbox_owner }}"
+    quiet: true
+
+- name: Are NetBox and its Valkey already running?
+  ansible.builtin.systemd_service:
+    name: "{{ item }}.service"
+    scope: user
+  loop: ["{{ netbox_name }}", "{{ netbox_name }}-valkey"]
+  become: true
+  become_user: "{{ netbox_owner }}"
+  environment: "{{ netbox_user_env }}"
+  register: netbox_state
+  failed_when: false
+
+- name: Remember which are running
+  ansible.builtin.set_fact:
+    netbox_running: "{{ netbox_state.results[0].status.ActiveState | default('inactive') == 'active' }}"
+    netbox_valkey_running: "{{ netbox_state.results[1].status.ActiveState | default('inactive') == 'active' }}"
+
+- name: Listening TCP ports
+  ansible.builtin.command: ss -Hltn
+  register: netbox_ss
+  changed_when: false
+
+- name: NetBox's ports are free (only checked for a service that isn't running yet)
+  ansible.builtin.assert:
+    that: (item.port | string) not in netbox_listening
+    fail_msg: "Port {{ item.port }} is already in use on {{ inventory_hostname }}. Change {{ item.var }}."
+    quiet: true
+  vars:
+    netbox_listening: "{{ netbox_ss.stdout_lines | map('split') | map(attribute=3) | map('regex_replace', '^.*:', '') | list }}"
+  loop:
+    - {port: "{{ netbox_port }}", var: netbox_port, running: "{{ netbox_running }}"}
+    - {port: "{{ netbox_valkey_port }}", var: netbox_valkey_port, running: "{{ netbox_valkey_running }}"}
+  loop_control: { label: "{{ item.var }}={{ item.port }}" }
+  when: not item.running | bool

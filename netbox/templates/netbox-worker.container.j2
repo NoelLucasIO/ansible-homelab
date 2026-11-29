@@ -1,0 +1,34 @@
+# {{ ansible_managed }}
+[Unit]
+Description=NetBox background worker (rqworker: scripts, webhooks, system jobs, housekeeping)
+Requires={{ netbox_name }}.service
+After={{ netbox_name }}.service
+
+[Container]
+ContainerName={{ netbox_name }}-worker
+Image={{ netbox_image }}
+Network=host
+LogDriver=journald
+User=999
+Group=0
+NoNewPrivileges=true
+DropCapability=ALL
+EnvironmentFile={{ netbox_config_dir }}/netbox.env
+Volume={{ netbox_data_dir }}/media:/opt/netbox/netbox/media:U
+Volume={{ netbox_data_dir }}/scripts:/opt/netbox/netbox/scripts:U
+Volume={{ netbox_data_dir }}/reports:/opt/netbox/netbox/reports:U
+Secret={{ netbox_name }}-db-password,type=mount,target=db_password,uid=999,gid=0,mode=0400
+Secret={{ netbox_name }}-valkey-password,type=mount,target=redis_password,uid=999,gid=0,mode=0400
+Secret={{ netbox_name }}-valkey-password,type=mount,target=redis_cache_password,uid=999,gid=0,mode=0400
+Secret={{ netbox_name }}-secret-key,type=mount,target=secret_key,uid=999,gid=0,mode=0400
+Secret={{ netbox_name }}-api-token-pepper,type=mount,target=api_token_pepper_1,uid=999,gid=0,mode=0400
+# No docker-entrypoint.sh: the web container owns migrations and the superuser.
+Exec=/opt/netbox/venv/bin/python /opt/netbox/netbox/manage.py rqworker
+
+[Service]
+Restart=always
+RestartSec=15
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

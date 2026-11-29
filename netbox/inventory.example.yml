@@ -1,0 +1,17 @@
+# Copy to inventory.yml (git-ignored) for CLI runs. In AAP, aap-setup.yml puts the netbox_*
+# values into the "homelab" inventory and the survey picks the host.
+all:
+  hosts:
+    fedora:
+      ansible_host: 192.0.2.45
+  vars:
+    netbox_owner: CHANGE_ME                   # owner of the rootless postgres/prometheus/grafana Quadlets
+    netbox_domain: example.com
+    netbox_ip: 192.0.2.45
+    netbox_data_dir: /srv/netbox
+    netbox_prom_config: /srv/prometheus/config
+    netbox_prom_url: http://127.0.0.1:9090
+    netbox_grafana_provisioning: /srv/grafana-provisioning
+    nios_ip: 192.0.2.25
+    npm_api: http://192.0.2.45:81/api
+    npm_ip: 192.0.2.45

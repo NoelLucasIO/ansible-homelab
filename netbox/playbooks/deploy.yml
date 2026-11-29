@@ -1,0 +1,44 @@
+---
+# Deploy (or update) NetBox: web (Granian) + rq worker + its own Valkey as rootless Quadlets on
+# the Podman host, database on the existing Postgres, published by NPM at https://netbox.<domain>
+# (LAN-only), metrics into Prometheus and a Grafana dashboard. Safe to rerun.
+#   ansible-playbook playbooks/deploy.yml -e @../site-vars.yml --ask-vault-pass -K
+#   Only part of it:  --tags db   |   --tags start   |   --tags monitoring   |   --tags dns   |   --tags verify
+- name: Deploy NetBox
+  hosts: "{{ netbox_host | default('fedora') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - netbox_defaults
+  pre_tasks:
+    - name: 0. Preflight
+      ansible.builtin.import_tasks: ../tasks/preflight.yml
+      tags: always
+  tasks:
+    - name: 1. Role, database and ltree on the existing Postgres
+      ansible.builtin.import_tasks: ../tasks/database.yml
+      tags: [db]
+
+    - name: 2. Data directories, images and Podman secrets
+      ansible.builtin.import_tasks: ../tasks/prepare.yml
+      tags: [quadlet, start]
+
+    - name: 3. Quadlets (valkey, web, worker) and the environment file
+      ansible.builtin.import_tasks: ../tasks/quadlets.yml
+      tags: [quadlet, start]
+
+    - name: 4. Start, wait for the login page, make sure the API token exists
+      ansible.builtin.import_tasks: ../tasks/start.yml
+      tags: [start]
+
+    - name: 5. Prometheus scrape and alert rules, Grafana dashboard
+      ansible.builtin.import_tasks: ../tasks/monitoring.yml
+      tags: [monitoring]
+
+    - name: 6. NPM proxy host and NIOS record
+      ansible.builtin.import_tasks: ../tasks/proxy_dns.yml
+      tags: [dns]
+
+    - name: 7. Verify through NPM (login page, API status with the token, worker running)
+      ansible.builtin.import_tasks: ../tasks/verify.yml
+      tags: [verify]

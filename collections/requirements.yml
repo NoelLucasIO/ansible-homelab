@@ -14,6 +14,7 @@ collections:
   - name: community.postgresql   # PostgreSQL
   - name: prometheus.prometheus  # node_exporter and friends across hosts
   - name: grafana.grafana        # datasources, dashboards, folders as code
+  - name: netbox.netbox          # NetBox modules + nb_inventory (brings pynetbox, pytz)
 
   # PKI and security
   - name: community.crypto       # keys, CSRs, cert inspection, expiry checks

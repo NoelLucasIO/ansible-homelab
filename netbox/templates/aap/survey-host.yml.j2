@@ -1,0 +1,8 @@
+- question_name: Host
+  question_description: Inventory host that runs Postgres, NPM, Prometheus and Grafana (NetBox runs beside them)
+  variable: netbox_host
+  type: text
+  required: true
+  default: {{ netbox_aap_host }}
+  min: 1
+  max: 253

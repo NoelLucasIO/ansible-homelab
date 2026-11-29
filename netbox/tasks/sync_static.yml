@@ -1,0 +1,52 @@
+---
+# One entry of netbox_static_devices: {name, role, manufacturer, model, platform?, serial?,
+# interface?, address? (CIDR), managed? (true: tagged for the AAP inventory source)}.
+- name: "Manufacturer and device type: {{ nb_s.name }}"
+  block:
+    - name: "Manufacturer: {{ nb_s.name ~ ' ' ~ nb_s.manufacturer }}"
+      netbox.netbox.netbox_manufacturer:
+        data: {name: "{{ nb_s.manufacturer }}"}
+        state: present
+
+    - name: "Device type: {{ nb_s.name ~ ' ' ~ nb_s.model }}"
+      netbox.netbox.netbox_device_type:
+        data:
+          model: "{{ nb_s.model }}"
+          manufacturer: "{{ nb_s.manufacturer }}"
+          u_height: "{{ nb_s.u_height | default(0) }}"
+        state: present
+
+- name: "Device: {{ nb_s.name }}"
+  netbox.netbox.netbox_device:
+    data: >-
+      {{ {'name': nb_s.name, 'device_type': nb_s.model, 'device_role': nb_s.role, 'site': netbox_site,
+          'status': nb_s.status | default('active'), 'description': nb_s.description | default(''),
+          'tags': [netbox_sync_tag] + ([netbox_managed_tag] if nb_s.managed | default(false) | bool else [])}
+         | combine({'platform': nb_s.platform} if nb_s.platform is defined else {})
+         | combine({'serial': nb_s.serial} if nb_s.serial is defined else {}) }}
+    state: present
+
+- name: "Interface, address and primary IP: {{ nb_s.name }}"
+  when: nb_s.interface is defined and nb_s.address is defined
+  block:
+    - name: "Interface: {{ nb_s.name ~ ' ' ~ nb_s.interface }}"
+      netbox.netbox.netbox_device_interface:
+        data:
+          device: "{{ nb_s.name }}"
+          name: "{{ nb_s.interface }}"
+          type: "{{ nb_s.interface_type | default('other') }}"
+          tags: ["{{ netbox_sync_tag }}"]
+        state: present
+
+    - name: "Address: {{ nb_s.name ~ ' ' ~ nb_s.address }}"
+      netbox.netbox.netbox_ip_address:
+        data: >-
+          {{ {'address': nb_s.address, 'status': 'active', 'tags': [netbox_sync_tag],
+              'assigned_object': {'device': nb_s.name, 'name': nb_s.interface}}
+             | combine({'dns_name': nb_s.dns_name} if nb_s.dns_name is defined else {}) }}
+        state: present
+
+    - name: "Primary IPv4: {{ nb_s.name }}"
+      netbox.netbox.netbox_device:
+        data: {name: "{{ nb_s.name }}", site: "{{ netbox_site }}", primary_ip4: "{{ nb_s.address }}"}
+        state: present

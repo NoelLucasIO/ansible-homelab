@@ -1,0 +1,83 @@
+---
+# Same layout as backup/ and pki/: a scrape file in scrape.d/ and rules in rules.d/ under the
+# Prometheus Quadlet's config mount, checked with promtool, then a reload. Grafana reads the
+# dashboard from its provisioning mount (like tideline/ and cairn/).
+- name: Prometheus scrape config and alert rules
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/observability/{{ item.src }}"
+    dest: "{{ netbox_prom_config }}/{{ item.dest }}"
+    owner: "{{ netbox_owner }}"
+    group: "{{ netbox_owner }}"
+    mode: "0644"
+  loop:
+    - {src: prometheus-scrape.yml.j2, dest: scrape.d/netbox.yml}
+    - {src: prometheus-rules.yml.j2, dest: rules.d/netbox.yml}
+  loop_control: { label: "{{ item.dest }}" }
+  register: netbox_prom_files
+
+- name: Prometheus config and rules are valid
+  ansible.builtin.command:
+    cmd: >-
+      podman exec {{ netbox_prom_container }} sh -c
+      'promtool check config /etc/prometheus/prometheus.yml && promtool check rules /etc/prometheus/rules.d/netbox.yml'
+    chdir: /
+  become: true
+  become_user: "{{ netbox_owner }}"
+  environment: "{{ netbox_user_env }}"
+  changed_when: false
+  when: netbox_prom_files is changed  # noqa: no-handler
+
+- name: Reload Prometheus
+  ansible.builtin.uri:
+    url: "{{ netbox_prom_url }}/-/reload"
+    method: POST
+    status_code: [200]
+  when: netbox_prom_files is changed  # noqa: no-handler
+
+- name: The sync job's metrics file can be written (node_exporter textfile collector)
+  ansible.builtin.stat:
+    path: "{{ netbox_textfile_dir }}"
+  register: netbox_textfile
+
+- name: No textfile collector directory
+  ansible.builtin.debug:
+    msg: >-
+      {{ netbox_textfile_dir }} doesn't exist on {{ inventory_hostname }}: the sync job's metrics
+      (and the NetBoxSyncStale alert) need node_exporter's textfile collector there
+      (opnsense-backup/ sets it up), or set netbox_textfile_dir.
+  when: not netbox_textfile.stat.exists
+
+- name: Grafana dashboard
+  when: netbox_grafana | bool
+  block:
+    - name: Dashboard directory
+      ansible.builtin.file:
+        path: "{{ netbox_grafana_provisioning }}/dashboards/netbox"
+        state: directory
+        owner: "{{ netbox_owner }}"
+        group: "{{ netbox_owner }}"
+        mode: "0755"
+
+    - name: Provider and dashboard
+      ansible.builtin.template:
+        src: "{{ playbook_dir | dirname }}/templates/observability/{{ item.src }}"
+        dest: "{{ netbox_grafana_provisioning }}/dashboards/{{ item.dest }}"
+        owner: "{{ netbox_owner }}"
+        group: "{{ netbox_owner }}"
+        mode: "0644"
+      loop:
+        - {src: grafana-dashboards.yaml.j2, dest: netbox.yaml}
+        - {src: netbox-overview.json.j2, dest: netbox/netbox-overview.json}
+      loop_control: { label: "{{ item.dest }}" }
+      register: netbox_graf
+
+    # A new provider needs a restart; dashboard edits are picked up every 60 s.
+    - name: Restart Grafana to load the new provider
+      ansible.builtin.systemd_service:
+        name: "{{ netbox_grafana_unit }}"
+        scope: user
+        state: restarted
+      become: true
+      become_user: "{{ netbox_owner }}"
+      environment: "{{ netbox_user_env }}"
+      when: netbox_graf.results[0] is changed  # noqa: no-handler

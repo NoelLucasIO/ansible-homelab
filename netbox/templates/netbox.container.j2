@@ -1,0 +1,41 @@
+# {{ ansible_managed }}
+[Unit]
+Description=NetBox web (Granian) at https://{{ netbox_fqdn }}, on {{ netbox_bind }}:{{ netbox_port }}
+Wants={{ netbox_pg_unit }} {{ netbox_name }}-valkey.service
+After={{ netbox_pg_unit }} {{ netbox_name }}-valkey.service
+
+[Container]
+ContainerName={{ netbox_name }}
+Image={{ netbox_image }}
+Network=host
+LogDriver=journald
+User=999
+Group=0
+NoNewPrivileges=true
+DropCapability=ALL
+EnvironmentFile={{ netbox_config_dir }}/netbox.env
+Volume={{ netbox_data_dir }}/media:/opt/netbox/netbox/media:U
+Volume={{ netbox_data_dir }}/scripts:/opt/netbox/netbox/scripts:U
+Volume={{ netbox_data_dir }}/reports:/opt/netbox/netbox/reports:U
+Volume={{ netbox_config_dir }}/launch-netbox.sh:/opt/netbox/launch-netbox.sh:ro
+Secret={{ netbox_name }}-db-password,type=mount,target=db_password,uid=999,gid=0,mode=0400
+Secret={{ netbox_name }}-valkey-password,type=mount,target=redis_password,uid=999,gid=0,mode=0400
+Secret={{ netbox_name }}-valkey-password,type=mount,target=redis_cache_password,uid=999,gid=0,mode=0400
+Secret={{ netbox_name }}-secret-key,type=mount,target=secret_key,uid=999,gid=0,mode=0400
+Secret={{ netbox_name }}-api-token-pepper,type=mount,target=api_token_pepper_1,uid=999,gid=0,mode=0400
+Secret={{ netbox_name }}-admin-password,type=mount,target=superuser_password,uid=999,gid=0,mode=0400
+# The first start creates the schema (several minutes); later starts apply migrations, if any.
+HealthCmd=curl -sf -o /dev/null http://{{ netbox_bind }}:{{ netbox_port }}/login/
+HealthStartPeriod=600s
+HealthInterval=60s
+HealthRetries=3
+HealthOnFailure=kill
+
+[Service]
+Restart=always
+RestartSec=15
+# Migrations on an upgrade can take a while; the image is pulled beforehand by the playbook.
+TimeoutStartSec=900
+
+[Install]
+WantedBy=default.target
