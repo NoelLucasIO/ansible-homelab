@@ -63,9 +63,10 @@
             hcp_cert_sans: >-
               {{ ([hcp_clname, '*.' ~ hcp_clname]
                   + ((hcp_cert_tenants.stdout | from_json).values() | map(attribute='name', default='')
-                     | reject('equalto', '') | map('lower') | sort
+                     | select | map('string') | reject('in', ['None', 'null']) | map('lower') | sort
                      | map('regex_replace', '^(.*)$', '*.\1.' ~ hcp_clname) | list)
-                  + (hcp_cert_extra_sans | regex_findall('[^,\s]+'))) | unique }}
+                  + (hcp_cert_extra_sans | default('', true) | string | regex_findall('[^,\s]+')))
+                 | reject('in', ['None', 'none', 'null']) | unique }}
             hcp_cert_pw: "{{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}"
             hcp_cert_stamp: "{{ lookup('ansible.builtin.pipe', 'date -u +%Y%m%dT%H%M%SZ') }}"
           no_log: true

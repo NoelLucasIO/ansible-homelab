@@ -19,7 +19,8 @@
     vtm_hcp_cert_sans: >-
       {{ ([vtm_hcp_fqdn, '*.' ~ vtm_hcp_fqdn]
           + (vtm_hcp_served.stdout | default('') | regex_findall('DNS:([^,\s]+)'))
-          + (vtm_hcp_cert_extra_sans | regex_findall('[^,\s]+'))) | unique }}
+          + (vtm_hcp_cert_extra_sans | default('', true) | string | regex_findall('[^,\s]+')))
+         | reject('in', ['None', 'none', 'null']) | unique }}
 
 - name: Certificate in the catalog now
   ansible.builtin.uri:

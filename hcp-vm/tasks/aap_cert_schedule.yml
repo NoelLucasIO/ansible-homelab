@@ -44,7 +44,7 @@
         hcp_pki_host: "{{ hcp_pki_host }}"
         hcp_pki_issued_dir: "{{ hcp_pki_issued_dir }}"
         hcp_cert_days: "{{ hcp_cert_days | int }}"
-        hcp_cert_extra_sans: "{{ aap_cs.extra_sans | default(hcp_cert_extra_sans) }}"
+        hcp_cert_extra_sans: "{{ aap_cs.extra_sans | default(hcp_cert_extra_sans, true) | default('', true) }}"
         hcp_cert_force: "false"
     status_code: [200, 201]
   changed_when: true
