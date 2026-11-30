@@ -1076,8 +1076,7 @@
        "Time": true,
        "__name__": true,
        "job": true,
-       "cluster": true,
-       "perPoolNodeNodeAddressType": true
+       "cluster": true
       },
       "renameByName": {
        "perPoolNodePoolName": "Pool",
@@ -1266,8 +1265,7 @@
        "Time": true,
        "__name__": true,
        "job": true,
-       "cluster": true,
-       "trafficIPInet46AddressType": true
+       "cluster": true
       },
       "renameByName": {
        "trafficIPInet46Address": "Traffic IP",

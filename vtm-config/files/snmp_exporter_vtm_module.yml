@@ -4,6 +4,7 @@
 # Enumerations: poolState 1 active, 2 disabled, 3 draining, 4 unused, 5 unknown;
 #   perPoolNodeState 1 alive, 2 dead, 3 unknown, 4 draining, 5 drainingtodelete;
 #   trafficIPInet46State 1 raised, 2 lowered; virtualserverProtocol 1 http, 2 https, ... (see the MIB).
+# InetAddress indexes: snmp_exporter reads the InetAddressType sub-identifier itself, so it is not a separate index here.
 modules:
   vtm:
     get:
@@ -106,8 +107,6 @@ modules:
         type: gauge
         help: "Whether this traffic IP address is currently being hosted by this traffic manager: 1 raised, 2 lowered."
         indexes:
-          - labelname: trafficIPInet46AddressType
-            type: gauge
           - labelname: trafficIPInet46Address
             type: InetAddress
       - name: version
@@ -481,8 +480,6 @@ modules:
         indexes:
           - labelname: perPoolNodePoolName
             type: DisplayString
-          - labelname: perPoolNodeNodeAddressType
-            type: gauge
           - labelname: perPoolNodeNodeAddress
             type: InetAddress
           - labelname: perPoolNodeNodePort
@@ -494,8 +491,6 @@ modules:
         indexes:
           - labelname: perPoolNodePoolName
             type: DisplayString
-          - labelname: perPoolNodeNodeAddressType
-            type: gauge
           - labelname: perPoolNodeNodeAddress
             type: InetAddress
           - labelname: perPoolNodeNodePort
@@ -507,8 +502,6 @@ modules:
         indexes:
           - labelname: perPoolNodePoolName
             type: DisplayString
-          - labelname: perPoolNodeNodeAddressType
-            type: gauge
           - labelname: perPoolNodeNodeAddress
             type: InetAddress
           - labelname: perPoolNodeNodePort
@@ -520,8 +513,6 @@ modules:
         indexes:
           - labelname: perPoolNodePoolName
             type: DisplayString
-          - labelname: perPoolNodeNodeAddressType
-            type: gauge
           - labelname: perPoolNodeNodeAddress
             type: InetAddress
           - labelname: perPoolNodeNodePort
@@ -533,8 +524,6 @@ modules:
         indexes:
           - labelname: perPoolNodePoolName
             type: DisplayString
-          - labelname: perPoolNodeNodeAddressType
-            type: gauge
           - labelname: perPoolNodeNodeAddress
             type: InetAddress
           - labelname: perPoolNodeNodePort
@@ -546,8 +535,6 @@ modules:
         indexes:
           - labelname: perPoolNodePoolName
             type: DisplayString
-          - labelname: perPoolNodeNodeAddressType
-            type: gauge
           - labelname: perPoolNodeNodeAddress
             type: InetAddress
           - labelname: perPoolNodeNodePort
@@ -559,8 +546,6 @@ modules:
         indexes:
           - labelname: perPoolNodePoolName
             type: DisplayString
-          - labelname: perPoolNodeNodeAddressType
-            type: gauge
           - labelname: perPoolNodeNodeAddress
             type: InetAddress
           - labelname: perPoolNodeNodePort
@@ -572,8 +557,6 @@ modules:
         indexes:
           - labelname: perPoolNodePoolName
             type: DisplayString
-          - labelname: perPoolNodeNodeAddressType
-            type: gauge
           - labelname: perPoolNodeNodeAddress
             type: InetAddress
           - labelname: perPoolNodeNodePort
@@ -585,8 +568,6 @@ modules:
         indexes:
           - labelname: perPoolNodePoolName
             type: DisplayString
-          - labelname: perPoolNodeNodeAddressType
-            type: gauge
           - labelname: perPoolNodeNodeAddress
             type: InetAddress
           - labelname: perPoolNodeNodePort
@@ -598,8 +579,6 @@ modules:
         indexes:
           - labelname: perPoolNodePoolName
             type: DisplayString
-          - labelname: perPoolNodeNodeAddressType
-            type: gauge
           - labelname: perPoolNodeNodeAddress
             type: InetAddress
           - labelname: perPoolNodeNodePort
@@ -611,8 +590,6 @@ modules:
         indexes:
           - labelname: perPoolNodePoolName
             type: DisplayString
-          - labelname: perPoolNodeNodeAddressType
-            type: gauge
           - labelname: perPoolNodeNodeAddress
             type: InetAddress
           - labelname: perPoolNodeNodePort
@@ -624,8 +601,6 @@ modules:
         indexes:
           - labelname: perPoolNodePoolName
             type: DisplayString
-          - labelname: perPoolNodeNodeAddressType
-            type: gauge
           - labelname: perPoolNodeNodeAddress
             type: InetAddress
           - labelname: perPoolNodeNodePort
@@ -637,8 +612,6 @@ modules:
         indexes:
           - labelname: perPoolNodePoolName
             type: DisplayString
-          - labelname: perPoolNodeNodeAddressType
-            type: gauge
           - labelname: perPoolNodeNodeAddress
             type: InetAddress
           - labelname: perPoolNodeNodePort
