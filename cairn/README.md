@@ -9,8 +9,18 @@ PostgreSQL schema, running as a rootless Podman Quadlet beside the existing Post
 by Nginx Proxy Manager at `https://cairn.<domain>/mcp` (LAN-only access list plus a bearer
 token), with a Grafana dashboard on the same data.
 
-Knowledge (how-tos, reference, write-ups) is **not** kept here; it belongs in the notes system.
-Cairn rows link to it.
+Knowledge (how-tos, runbooks, reference, write-ups) is **not** kept here: it lives in
+[Trilium](https://github.com/TriliumNext/Trilium) (self-hosted, with its own MCP server, so the
+same Claude session reads and writes both). The split:
+
+| | Cairn | Trilium |
+|---|---|---|
+| Holds | State of work: tasks, status, blockers, decisions, handoffs | Knowledge: how-tos, runbooks, reference, write-ups |
+| Shape | Rows that change constantly, queried and graphed | Prose you read and edit |
+| Rule | Never copies knowledge: a decision's `link` points at the Trilium note | Doesn't track task status |
+
+The server's MCP instructions tell Claude the same, so knowledge that comes up in a session goes
+to Trilium and the Cairn row links to it.
 
 ```
 Claude ──MCP (HTTPS, bearer)──▶ NPM ──▶ cairn (127.0.0.1:8585) ──▶ PostgreSQL  ◀── Grafana
@@ -31,6 +41,10 @@ Claude ──MCP (HTTPS, bearer)──▶ NPM ──▶ cairn (127.0.0.1:8585) �
 
 The server's MCP instructions tell Claude the protocol (open once, record as it goes, close
 with a handoff), so no skill or project file is needed.
+
+Writes take the session number `cairn_open` returns as `session`. It isn't called `session_id`
+because something on the Claude Desktop path strips tool arguments with that name (seen in
+production; direct calls to the server were not affected).
 
 Nothing is ever deleted through the server: its database role has no `DELETE`. Tasks end as
 `done` or `dropped`, decisions are superseded. Every status change is recorded by a trigger
