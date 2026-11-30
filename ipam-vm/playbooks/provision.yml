@@ -120,6 +120,8 @@
 
 - name: Apply the Windows baseline to the new VM
   hosts: new_vm_windows
+  # Admin over SSH already; sudo can't run on Windows. Overrides AAP's privilege escalation.
+  become: false
   gather_facts: true
   vars:
     baseline_windows_full_update: "{{ vm_update_on_provision }}"

@@ -22,6 +22,7 @@
 
 - name: Promote the domain controller
   hosts: new_vm_windows
+  become: false   # Windows: admin over SSH; overrides AAP's privilege escalation (sudo)
   gather_facts: false
   roles:
     - iam_defaults
@@ -40,6 +41,7 @@
 
 - name: One-time export password for the LDAPS bundle
   hosts: localhost
+  become: false
   connection: local
   gather_facts: false
   tasks:
