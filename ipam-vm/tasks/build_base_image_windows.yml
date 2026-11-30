@@ -39,10 +39,12 @@
         mode: "0644"
         timeout: 120
 
+    # dnf CLI, not the package module: fedora's pinned Python (3.14; ansible-core 2.20 can't run
+    # modules on Fedora 45's 3.15) has no libdnf5 bindings.
     - name: Ensure xorriso is present
-      ansible.builtin.package:
-        name: xorriso
-        state: present
+      ansible.builtin.command:
+        argv: [dnf, -y, install, xorriso]
+        creates: /usr/bin/xorriso
 
     # Next to the disks, not in the 0700 staging dir: qemu (not root) opens attached disks.
     - name: Answer-file ISO (Setup finds autounattend.xml at a CD root)

@@ -34,10 +34,12 @@
         mode: "0644"
       loop: [user-data, meta-data, network-config]
 
+    # dnf CLI, not the package module: fedora's pinned Python (3.14; ansible-core 2.20 can't run
+    # modules on Fedora 45's 3.15) has no libdnf5 bindings.
     - name: Ensure xorriso is present
-      ansible.builtin.package:
-        name: xorriso
-        state: present
+      ansible.builtin.command:
+        argv: [dnf, -y, install, xorriso]
+        creates: /usr/bin/xorriso
 
     - name: Build the NoCloud seed ISO (volume label must be cidata)
       ansible.builtin.command:

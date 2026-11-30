@@ -76,10 +76,12 @@
         - {src: autoinstall-meta-data.j2, dest: meta-data}
       when: vm_os_entry.installer == 'autoinstall'
 
+    # dnf CLI, not the package module: fedora's pinned Python (3.14; ansible-core 2.20 can't run
+    # modules on Fedora 45's 3.15) has no libdnf5 bindings.
     - name: Ensure xorriso is present
-      ansible.builtin.package:
-        name: xorriso
-        state: present
+      ansible.builtin.command:
+        argv: [dnf, -y, install, xorriso]
+        creates: /usr/bin/xorriso
       when: vm_os_entry.installer == 'autoinstall'
 
     - name: Autoinstall seed ISO (label cidata)
