@@ -38,6 +38,13 @@ New-Item -ItemType Directory -Force -Path (Split-Path $ak) | Out-Null
 '@ | Set-Content -Path $ak -Encoding ascii
 icacls.exe $ak /inheritance:r /grant 'Administrators:F' /grant 'SYSTEM:F' | Out-Null
 
+# Port 22 open on every profile (golden images built before this fix have the rule disabled).
+if (-not (Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue)) {
+    New-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -DisplayName 'OpenSSH Server (sshd)' `
+        -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 | Out-Null
+}
+Set-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -Enabled True -Profile Any -Action Allow
+
 Set-Service sshd -StartupType Automatic
 Restart-Service sshd
 Stop-Transcript

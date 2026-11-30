@@ -28,10 +28,12 @@ Set-Service sshd -StartupType Automatic
 New-Item -Path HKLM:\SOFTWARE\OpenSSH -Force | Out-Null
 New-ItemProperty -Path HKLM:\SOFTWARE\OpenSSH -Name DefaultShell -PropertyType String -Force `
     -Value "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" | Out-Null
+# Server 2025 ships this rule already present but disabled, so create it if missing AND enable it.
 if (-not (Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue)) {
     New-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -DisplayName 'OpenSSH Server (sshd)' `
         -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 | Out-Null
 }
+Set-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -Enabled True -Profile Any -Action Allow
 
 # cloudbase-init, as LocalSystem, with this project's config
 Install-Msi "$Seed\CloudbaseInitSetup.msi" 'RUN_SERVICE_AS_LOCAL_SYSTEM=1 LOGGINGSERIALPORTNAME=COM1'
