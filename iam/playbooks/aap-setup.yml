@@ -43,6 +43,14 @@
       return_content: true
       status_code: [200, 201, 202, 204]
   tasks:
+    - name: Real domain given (site-vars.yml), not the public placeholder
+      ansible.builtin.assert:
+        that: iam_domain != 'example.com'
+        fail_msg: >-
+          iam_domain is example.com, so the surveys would default to {{ iam_aap_kc_host }}.
+          Add -e @../site-vars.yml.
+        quiet: true
+
     - name: AAP connection settings given
       ansible.builtin.assert:
         that:
