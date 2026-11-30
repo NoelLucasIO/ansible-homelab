@@ -1,6 +1,6 @@
 # hcp-vm
 
-Deploys a single-node HCP (Hitachi Content Platform) VM on KVM from the HCP ISO, unattended,
+Deploys a [single-node HCP (Hitachi Content Platform)](https://docs.hitachivantara.com/r/en-us/mk-99arc026/latest/hcp-overview/introduction-to-hitachi-content-platform) VM on KVM from the HCP ISO, unattended,
 from an AAP job template whose survey carries every installer answer and the VM sizing, then
 does the post-install setup: first login, system-wide namespace defaults, physical-node services a
 VM can't run, HCP's Prometheus, syslog to Splunk and Loki, an initial tenant, and node_exporter.
