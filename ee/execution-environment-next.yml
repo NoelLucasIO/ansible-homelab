@@ -43,6 +43,11 @@ additional_build_steps:
   prepend_base:
     # Fedora's parallel Python has no pip until ensurepip runs
     - RUN /usr/bin/dnf5 install -y python3.14 && /usr/bin/python3.14 -m ensurepip --default-pip && /usr/bin/dnf5 clean all
+  append_final:
+    # Job templates set ansible_python_interpreter=/usr/bin/python3 for Fedora 45 hosts; that
+    # also applies to localhost plays, which run in this container, so /usr/bin/python3 must be
+    # the Python that has ansible-core and the libraries (3.14), not Fedora's 3.15.
+    - RUN ln -sf python3.14 /usr/bin/python3   # final stage is still root here; builder switches to 1000 after
 
 options:
   package_manager_path: /usr/bin/dnf5
