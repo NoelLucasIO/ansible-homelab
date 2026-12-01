@@ -108,7 +108,9 @@ Users' passwords and passkeys are never touched. Register passkeys in the accoun
 **One-time bootstrap (by hand):** the playbook logs in as a master-realm service-account
 client, and creating the first one needs an existing admin. In the admin console, master realm:
 Clients → Create client → Client ID `ansible` → Client authentication **on**, only **Service
-accounts roles** ticked → Save → Service accounts roles → Assign role → realm role **admin**. Put
+accounts roles** ticked → Save → Service accounts roles → Assign role → realm role **admin** →
+Client scopes → Add client scope → **`kc-admin-api`** as **Default** (since 26.8.2 the admin API
+rejects tokens without it: 401 even with the admin role). Put
 its secret in the AAP credential **IAM Keycloak automation** (`kc_automation_client_secret`; CLI:
 the vault) and rerun `aap-setup.yml` to attach it.
 
