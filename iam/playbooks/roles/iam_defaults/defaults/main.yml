@@ -47,6 +47,9 @@ kc_http_port: 8480                        # NPM -> http://127.0.0.1:8480
 kc_mgmt_port: 9480                        # /health, /metrics (Prometheus on the same host)
 kc_bind: 127.0.0.1
 
+# Trust the lab root CA (pki_root_ca_pem, the same inventory value pki_trust uses) for LDAPS
+kc_trust_lab_root: "{{ pki_root_ca_pem | default('') | length > 0 }}"
+
 kc_bootstrap_admin: tmp-admin             # temporary master-realm admin; replace after first login
 kc_jvm_heap: "-Xms512m -Xmx1g"
 
@@ -93,6 +96,19 @@ kc_browser_flow_executions:
           - {providerId: auth-otp-form, requirement: ALTERNATIVE}
           - {providerId: webauthn-authenticator, requirement: ALTERNATIVE}
           - {providerId: auth-recovery-authn-code-form, requirement: DISABLED}
+
+# --- Phase 3a: realm lab federates AD over LDAPS (keycloak-config.yml) ----------------
+# Read-only: AD stays the source of truth; Keycloak imports users and checks passwords
+# against the DC. Strict hostname check on LDAPS, so connect by the name in the cert.
+kc_ldap_name: ad
+kc_ldap_url: "ldaps://{{ ad_dc_fqdn }}:636"
+kc_ldap_bind_dn: "{{ ad_kc_bind_user }}@{{ ad_domain }}"   # UPN bind; password ad_kc_bind_password
+kc_ldap_users_dn: "OU={{ ad_ou }},{{ ad_base_dn }}"
+kc_ldap_user_filter: "(!(sAMAccountName=svc-*))"   # service accounts aren't lab users
+kc_ldap_groups_dn: "OU={{ ad_ou }},{{ ad_base_dn }}"
+kc_ldap_group_filter: "(|{% for g in ad_groups %}(cn={{ g }}){% endfor %})"
+kc_ldap_changed_sync_period: 900          # seconds; changed users every 15 min
+kc_ldap_full_sync_period: 86400           # full sync daily
 
 # --- Reverse proxy and DNS (same variables as pki/ipam-vm/vigil) ---------------------
 nios_ip: 192.0.2.25

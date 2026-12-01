@@ -1,0 +1,174 @@
+---
+# Realm {{ kc_lab_realm }} federates Active Directory over LDAPS, read-only. AD stays the source
+# of truth: Keycloak imports users from OU {{ ad_ou }} and checks their passwords against the
+# DC; the group mapper brings in only the lab groups.
+- name: AD bind password given (AAP credential "IAM AD secrets", or the vault)
+  ansible.builtin.assert:
+    that: ad_kc_bind_password | default('CHANGE_ME') != 'CHANGE_ME'
+    fail_msg: ad_kc_bind_password is missing; attach "IAM AD secrets" to this job template.
+    quiet: true
+
+- name: LDAP federation to AD in realm {{ kc_lab_realm }}
+  middleware_automation.keycloak.keycloak_user_federation:
+    realm: "{{ kc_lab_realm }}"
+    name: "{{ kc_ldap_name }}"
+    provider_id: ldap
+    provider_type: org.keycloak.storage.UserStorageProvider
+    state: present
+    # Keep the mappers Keycloak creates for an AD provider (username, names, email, account
+    # controls); this task only adds the group mapper.
+    remove_unspecified_mappers: false
+    # Keycloak never returns the stored bind password, so comparing it would report a change on
+    # every run. A new password is sent along with the next real change (or: change the
+    # federation by hand, or delete it and rerun).
+    bind_credential_update_mode: only_indirect
+    config:
+      enabled: true
+      priority: 0
+      vendor: ad
+      editMode: READ_ONLY
+      importEnabled: true
+      syncRegistrations: false
+      connectionUrl: "{{ kc_ldap_url }}"
+      useTruststoreSpi: always
+      connectionTimeout: "10000"
+      readTimeout: "30000"
+      startTls: false
+      authType: simple
+      bindDn: "{{ kc_ldap_bind_dn }}"
+      bindCredential: "{{ ad_kc_bind_password }}"
+      usersDn: "{{ kc_ldap_users_dn }}"
+      searchScope: 2                      # subtree
+      customUserSearchFilter: "{{ kc_ldap_user_filter }}"
+      userObjectClasses: person, organizationalPerson, user
+      usernameLDAPAttribute: sAMAccountName
+      rdnLDAPAttribute: cn
+      uuidLDAPAttribute: objectGUID
+      krbPrincipalAttribute: userPrincipalName
+      pagination: true
+      connectionPooling: true
+      trustEmail: false
+      validatePasswordPolicy: false
+      allowKerberosAuthentication: false
+      useKerberosForPasswordAuthentication: false
+      batchSizeForSync: 1000
+      changedSyncPeriod: "{{ kc_ldap_changed_sync_period }}"
+      fullSyncPeriod: "{{ kc_ldap_full_sync_period }}"
+      cachePolicy: DEFAULT
+    mappers:
+      - name: lab groups
+        providerId: group-ldap-mapper
+        providerType: org.keycloak.storage.ldap.mappers.LDAPStorageMapper
+        config:
+          groups.dn: "{{ kc_ldap_groups_dn }}"
+          groups.ldap.filter: "{{ kc_ldap_group_filter }}"
+          group.name.ldap.attribute: cn
+          group.object.classes: group
+          membership.ldap.attribute: member
+          membership.attribute.type: DN
+          membership.user.ldap.attribute: sAMAccountName
+          memberof.ldap.attribute: memberOf
+          user.roles.retrieve.strategy: LOAD_GROUPS_BY_MEMBER_ATTRIBUTE
+          mode: READ_ONLY
+          preserve.group.inheritance: "false"
+          ignore.missing.groups: "false"
+          drop.non.existing.groups.during.sync: "false"
+          groups.path: /
+  no_log: true                            # the config holds the bind password
+  register: kc_ldap
+
+# The admin API calls below (bind test, sync) aren't in the collection: same client, own token.
+- name: Admin API token
+  ansible.builtin.uri:
+    url: "{{ kc_url }}/realms/master/protocol/openid-connect/token"
+    method: POST
+    body_format: form-urlencoded
+    body:
+      grant_type: client_credentials
+      client_id: "{{ kc_automation_client_id }}"
+      client_secret: "{{ kc_automation_client_secret }}"
+    validate_certs: "{{ kc_validate_certs }}"
+  register: kc_tok
+  no_log: true
+
+- name: Federation id
+  ansible.builtin.uri:
+    url: >-
+      {{ kc_url }}/admin/realms/{{ kc_lab_realm }}/components?type=org.keycloak.storage.UserStorageProvider&name={{
+      kc_ldap_name | urlencode }}
+    headers: {Authorization: "Bearer {{ kc_tok.json.access_token }}"}
+    validate_certs: "{{ kc_validate_certs }}"
+  register: kc_ldap_comp
+  failed_when: kc_ldap_comp.json | length != 1
+
+- name: Remember it
+  ansible.builtin.set_fact:
+    kc_ldap_id: "{{ kc_ldap_comp.json[0].id }}"
+
+- name: Group mapper id
+  ansible.builtin.uri:
+    url: >-
+      {{ kc_url }}/admin/realms/{{ kc_lab_realm }}/components?parent={{ kc_ldap_id
+      }}&type=org.keycloak.storage.ldap.mappers.LDAPStorageMapper&name={{ 'lab groups' | urlencode }}
+    headers: {Authorization: "Bearer {{ kc_tok.json.access_token }}"}
+    validate_certs: "{{ kc_validate_certs }}"
+  register: kc_ldap_mapper
+  failed_when: kc_ldap_mapper.json | length != 1
+
+# Bind over LDAPS as the service account: proves DNS, the lab root in Keycloak's truststore,
+# the DC's certificate name, and the password, before any sync.
+- name: LDAPS bind as {{ kc_ldap_bind_dn }}
+  ansible.builtin.uri:
+    url: "{{ kc_url }}/admin/realms/{{ kc_lab_realm }}/testLDAPConnection"
+    method: POST
+    headers: {Authorization: "Bearer {{ kc_tok.json.access_token }}"}
+    body_format: json
+    body:
+      action: testAuthentication
+      componentId: "{{ kc_ldap_id }}"
+      connectionUrl: "{{ kc_ldap_url }}"
+      authType: simple
+      bindDn: "{{ kc_ldap_bind_dn }}"
+      bindCredential: "{{ ad_kc_bind_password }}"
+      useTruststoreSpi: always
+      connectionTimeout: "10000"
+      startTls: "false"
+    status_code: [204]
+    validate_certs: "{{ kc_validate_certs }}"
+  no_log: true
+  register: kc_ldap_test
+  failed_when: false
+
+- name: LDAPS bind succeeded
+  ansible.builtin.assert:
+    that: kc_ldap_test.status == 204
+    fail_msg: >-
+      Keycloak couldn't bind to {{ kc_ldap_url }} as {{ kc_ldap_bind_dn }} (HTTP {{ kc_ldap_test.status }}:
+      {{ kc_ldap_test.json.error_description | default(kc_ldap_test.json.errorMessage | default(kc_ldap_test.content | default(''))) }}).
+      Check: Keycloak resolves {{ ad_dc_fqdn }}; it trusts the lab root (rerun Keycloak deploy);
+      the svc account's password.
+    quiet: true
+
+- name: Sync users, then the lab groups and memberships
+  ansible.builtin.uri:
+    url: "{{ kc_url }}/admin/realms/{{ kc_lab_realm }}/{{ item }}"
+    method: POST
+    headers: {Authorization: "Bearer {{ kc_tok.json.access_token }}"}
+    validate_certs: "{{ kc_validate_certs }}"
+  loop:
+    - "user-storage/{{ kc_ldap_id }}/sync?action=triggerFullSync"
+    - "user-storage/{{ kc_ldap_id }}/mappers/{{ kc_ldap_mapper.json[0].id }}/sync?direction=fedToKeycloak"
+  loop_control:
+    label: "{{ item.split('/')[2].split('?')[0] if 'mappers' in item else 'users' }}"
+  register: kc_sync
+  changed_when: (kc_sync.json.added | default(0)) + (kc_sync.json.updated | default(0)) + (kc_sync.json.removed | default(0)) > 0
+
+- name: Sync without failures
+  ansible.builtin.assert:
+    that: kc_sync.results | map(attribute='json.failed') | map('default', 0) | sum == 0
+    fail_msg: "{{ kc_sync.results | map(attribute='json.status') | list }}"
+    quiet: true
+
+- name: Federation result
+  ansible.builtin.debug:
+    msg: "{{ kc_sync.results | map(attribute='json.status') | list }}"

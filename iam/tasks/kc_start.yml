@@ -6,7 +6,8 @@
     scope: user
     state: >-
       {{ 'restarted' if (kc_state.status.ActiveState | default('') == 'active'
-                         and (kc_unit is changed or kc_image_pull is changed or kc_secrets is changed))
+                         and (kc_unit is changed or kc_image_pull is changed or kc_secrets is changed
+                              or kc_truststore is changed))
          else 'started' }}
   become: true
   become_user: "{{ kc_owner }}"

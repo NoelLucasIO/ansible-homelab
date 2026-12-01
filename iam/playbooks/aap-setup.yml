@@ -182,9 +182,9 @@
           extra_credentials: ["{{ iam_aap_iam_credential }}", "{{ iam_aap_ad_credential }}", "{{ iam_aap_windows_credential }}"]
         - name: Keycloak config
           playbook: iam/playbooks/keycloak-config.yml
-          description: Keycloak as code at https://{{ kc_fqdn }}, realm {{ kc_lab_realm }}, passkey browser flow, events
+          description: Keycloak as code at https://{{ kc_fqdn }}, realm {{ kc_lab_realm }} federating AD, passkey browser flow, events
           timeout: 600
-          extra_credentials: ["{{ iam_aap_kc_credential }}"]
+          extra_credentials: ["{{ iam_aap_kc_credential }}", "{{ iam_aap_ad_credential }}"]
       loop_control:
         loop_var: aap_jt
         label: "{{ aap_jt.name }}"

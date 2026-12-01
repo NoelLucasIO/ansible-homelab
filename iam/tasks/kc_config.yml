@@ -43,3 +43,24 @@
   environment: "{{ kc_user_env }}"
   register: kc_secrets
   no_log: true
+
+# Extra trusted CAs: Keycloak loads every PEM in conf/truststores at start (with Java's
+# defaults). The lab root lets it verify LDAPS to the AD DC (strict hostname check there).
+- name: Truststore directory
+  ansible.builtin.file:
+    path: "{{ kc_conf_dir }}/truststores"
+    state: directory
+    owner: "{{ kc_owner }}"
+    group: "{{ kc_owner }}"
+    mode: "0755"
+  when: kc_trust_lab_root | bool
+
+- name: Lab root CA in the truststore
+  ansible.builtin.copy:
+    content: "{{ pki_root_ca_pem | trim }}\n"
+    dest: "{{ kc_conf_dir }}/truststores/lab-root-ca.pem"
+    owner: "{{ kc_owner }}"
+    group: "{{ kc_owner }}"
+    mode: "0644"
+  register: kc_truststore
+  when: kc_trust_lab_root | bool

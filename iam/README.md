@@ -23,7 +23,8 @@ brokering, not federation: the two patterns clients actually use.
 | 1 | Keycloak | `playbooks/keycloak.yml` |
 | 2 | AD DC (Windows Server 2025 VM from ipam-vm, `microsoft.ad`), `ad.<domain>` forwarded to it by NIOS | `playbooks/ad-dc.yml` |
 | — | Keycloak as code: realm `lab`, the passkey browser flow, brute-force protection, events | `playbooks/keycloak-config.yml` |
-| 3 | Keycloak → AD (LDAPS federation, group mappers, SPNEGO) and → Entra ID (OIDC broker) | next |
+| 3a | Realm `lab` → AD: LDAPS federation (read-only, OU `Lab`), lab groups | `playbooks/keycloak-config.yml` (`tasks/kc_ldap.yml`) |
+| 3b | Keycloak → Entra ID (OIDC broker); SPNEGO | next |
 | 4 | Apps (OIDC/SAML clients); Linux hosts join AD (realmd/SSSD) | next |
 | 5 | Observability: events to Loki/Splunk, metrics to Prometheus, Grafana | next |
 | — | Maybe later: IdM with an AD trust, Authentik as a broker, SCIM | — |
@@ -101,6 +102,16 @@ community.general):
   login flow.
 - **Both realms**: brute-force protection (temporary lockouts only), login and admin events
   kept 30 days.
+
+**AD federation (phase 3a):** realm `lab` reads users from OU `Lab` over
+`ldaps://dc01.ad.<domain>` as `svc-keycloak` (UPN bind), read-only: AD stays the source of truth
+and checks the passwords. `svc-*` accounts are filtered out; the group mapper brings in only
+`ad_groups` (`lab-admins`, `lab-users`). Changed users sync every 15 minutes, everything daily;
+each run tests the LDAPS bind and syncs. Keycloak trusts the lab root because the Keycloak deploy
+puts `pki_root_ca_pem` in its `conf/truststores` (rerun **Keycloak deploy** once after adding it).
+LDAPS always checks the hostname, so the URL uses the DC's name from its certificate. A changed
+bind password goes out with the next real change to the federation (Keycloak never returns the
+stored one, so it can't be compared).
 
 Users' passwords and passkeys are never touched. Register passkeys in the account console
 (`/realms/<realm>/account` → Signing in).

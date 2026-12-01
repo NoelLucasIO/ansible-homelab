@@ -4,6 +4,7 @@
 #     (phase 3) and the Entra broker attach here, not to master
 #   * the passkey browser flow (kc_browser_flow) in master and lab, bound as the browser flow
 #   * brute-force protection and login/admin events in both realms
+#   * realm lab federates AD over LDAPS, read-only (tasks/kc_ldap.yml; needs ad_kc_bind_password)
 # Users' own credentials (passwords, passkeys) are never touched: they belong to the user.
 #
 # Runs on the controller against https://sso.<domain> as the master-realm service-account
@@ -76,6 +77,10 @@
         state: present
       loop: ["{{ kc_lab_realm }}", master]
 
+    - name: AD federation (phase 3a)
+      ansible.builtin.import_tasks: ../tasks/kc_ldap.yml
+      tags: [ldap]
+
     # Realm data outlives the image: a master realm first created by the Red Hat build keeps
     # "Red Hat build of Keycloak" as its display name after a switch to upstream.
     - name: Master realm display name
@@ -97,6 +102,6 @@
     - name: Done
       ansible.builtin.debug:
         msg: >-
-          Realm {{ kc_lab_realm }} is at {{ kc_url }}/realms/{{ kc_lab_realm }}/account (no users yet;
-          phase 3 federates AD). Both realms use {{ kc_browser_flow }}, brute-force protection and
-          30-day events.
+          Realm {{ kc_lab_realm }} is at {{ kc_url }}/realms/{{ kc_lab_realm }}/account; its users come
+          from AD (OU {{ ad_ou }}, read-only, {{ ad_groups | join(', ') }}). Both realms use
+          {{ kc_browser_flow }}, brute-force protection and 30-day events.

@@ -42,6 +42,7 @@
 - name: Remember home, unit dir and the environment rootless Podman/systemd need
   ansible.builtin.set_fact:
     kc_quadlet_dir: "{{ ansible_facts.getent_passwd[kc_owner][4] }}/.config/containers/systemd"
+    kc_conf_dir: "{{ ansible_facts.getent_passwd[kc_owner][4] }}/.config/{{ kc_name }}"
     kc_user_env:
       XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[kc_owner][1] }}"
       DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts.getent_passwd[kc_owner][1] }}/bus"
