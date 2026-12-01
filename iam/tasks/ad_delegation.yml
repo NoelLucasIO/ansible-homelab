@@ -63,7 +63,8 @@
           or not ad_zf.json[0].forwarders_only
 
     # A new or changed forward zone is pending until DNS restarts on the member (needs the API
-    # group's restart permission, like creating the zone).
+    # group's restart permission, like creating the zone). The restart also empties the cache, so
+    # nothing NIOS learned through the old path (via Unbound) survives.
     - name: Grid object
       ansible.builtin.uri:
         url: "{{ nios_wapi }}/grid"
@@ -85,18 +86,3 @@
       ansible.builtin.pause:
         seconds: 20
       when: ad_grid is not skipped
-
-    # Answers NIOS got through the old path (via Unbound) may still be cached.
-    - name: NIOS member DNS object
-      ansible.builtin.uri:
-        url: "{{ nios_wapi }}/member:dns?host_name={{ nios_member_name }}"
-      register: ad_mdns
-      when: ad_zd.json | length > 0 or ad_zf_new is changed or ad_zf_upd is changed
-
-    - name: Clear the NIOS cache for {{ ad_domain }}
-      ansible.builtin.uri:
-        url: "{{ nios_wapi }}/{{ ad_mdns.json[0]._ref }}?_function=clear_dns_cache"
-        method: POST
-        body: {domain: "{{ ad_domain }}", clear_full_tree: true, view: default}
-      changed_when: true
-      when: ad_mdns is not skipped

@@ -76,7 +76,8 @@ ansible-playbook playbooks/ad-dc.yml -e @../site-vars.yml --ask-vault-pass -K -e
 5. **DNS:** a NIOS forward zone sends `ad.<domain>` to the DC (forward-only). Not a delegation:
    NIOS has Grid forwarders (gw's Unbound), and BIND forwards names under a delegated zone instead
    of following it, so lookups would loop through Unbound and its cache. Replaces an older
-   delegation if one exists, then clears the domain from the NIOS cache.
+   delegation if one exists, then restarts DNS on NIOS if changes are pending (which also empties
+   its cache). The NIOS API group needs Read/Write on the member (Grid Permissions → All Members).
 6. **Verify:** SRV `_ldap._tcp.ad.<domain>` on the DC and through NIOS, and an LDAPS handshake that
    chains to the lab root.
 
