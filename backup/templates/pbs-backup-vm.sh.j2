@@ -14,6 +14,29 @@ DOMAINS=({% for d in pbs_vm_backup_domains %}"{{ d }}" {% endfor %})
 opts=({{ '--compress' if pbs_vm_backup_compress | bool else '' }} {{ '--raw' if pbs_vm_backup_raw_disks | bool else '' }})
 overall=0
 
+# clear_checkpoints <domain>: forget every libvirt checkpoint (metadata only) and remove the
+# virtnbdbackup.* dirty bitmaps qemu still holds. After an unclean host shutdown libvirt can lose
+# the checkpoint metadata while the qcow2 keeps its persistent bitmaps; the new chain's first
+# checkpoint (virtnbdbackup.0) then collides with "Bitmap already exists".
+clear_checkpoints() {
+  local cp node bm
+  for cp in $(virsh -c qemu:///system checkpoint-list "$1" --name 2>/dev/null); do
+    virsh -c qemu:///system checkpoint-delete "$1" "$cp" --metadata >/dev/null || true
+  done
+  virsh -c qemu:///system qemu-monitor-command "$1" \
+      '{"execute":"query-named-block-nodes","arguments":{"flat":true}}' 2>/dev/null \
+    | python3 -c 'import json, sys
+for n in json.load(sys.stdin)["return"]:
+    for b in n.get("dirty-bitmaps", []):
+        if b["name"].startswith("virtnbdbackup."): print(n["node-name"], b["name"])' \
+    | while read -r node bm; do
+        log "$1: removing stale bitmap $bm on $node"
+        virsh -c qemu:///system qemu-monitor-command "$1" \
+          "{\"execute\":\"block-dirty-bitmap-remove\",\"arguments\":{\"node\":\"$node\",\"name\":\"$bm\"}}" >/dev/null \
+          || log "WARN: $1: could not remove $bm on $node"
+      done
+}
+
 upload() {  # upload <domain> <dir>
   "$PBC" backup "chain.pxar:$2" --ns kvm --backup-type vm --backup-id "$1" \
     --change-detection-mode {{ pbs_change_detection }} "${KEYARGS[@]}"
@@ -27,10 +50,11 @@ for dom in "${DOMAINS[@]}"; do
     dir="$ROOT/$dom/$(date +%Y-%m)"
     log "== $dom (running): virtnbdbackup auto -> $dir"
     if ! virtnbdbackup -U qemu:///system -d "$dom" -l auto -o "$dir" "${opts[@]}"; then
-      # A broken chain (failed run, lost checkpoint) blocks every later incremental: set it aside
-      # and start a fresh full chain right away.
+      # A broken chain (failed run, lost checkpoint) blocks every later incremental: set it aside,
+      # clear the domain's checkpoints and bitmaps, and start a fresh full chain right away.
       log "WARN: $dom: chain failed; moving it aside and retrying with a full"
       [ -d "$dir" ] && mv "$dir" "$dir.failed-$(date +%Y%m%dT%H%M%S)"
+      clear_checkpoints "$dom"
       virtnbdbackup -U qemu:///system -d "$dom" -l auto -o "$dir" "${opts[@]}" || rc=4
     fi
   else
