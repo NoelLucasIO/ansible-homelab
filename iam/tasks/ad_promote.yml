@@ -62,3 +62,35 @@
       } else {
           $Ansible.Changed = $false
       }
+
+# ipam-vm points every VM's resolver at NIOS. A DC must resolve through itself, or Netlogon
+# can't find its own zone to register the SRV records clients use to find it.
+- name: The DC resolves through itself and registers its SRV records
+  ansible.windows.win_powershell:
+    parameters:
+      Ip: "{{ ansible_host }}"
+      Domain: "{{ ad_domain }}"
+    script: |
+      param([string]$Ip, [string]$Domain)
+      $Ansible.Changed = $false
+      $idx = (Get-NetIPAddress -AddressFamily IPv4 -IPAddress $Ip).InterfaceIndex
+      $want = @($Ip, '127.0.0.1')
+      $have = @((Get-DnsClientServerAddress -InterfaceIndex $idx -AddressFamily IPv4).ServerAddresses)
+      if (Compare-Object $have $want -SyncWindow 0) {
+          Set-DnsClientServerAddress -InterfaceIndex $idx -ServerAddresses $want
+          Set-DnsClient -InterfaceIndex $idx -RegisterThisConnectionsAddress $true
+          $Ansible.Changed = $true
+      }
+      $srv = "_ldap._tcp.dc._msdcs.$Domain"
+      if (-not (Resolve-DnsName -Type SRV $srv -Server 127.0.0.1 -DnsOnly -ErrorAction SilentlyContinue)) {
+          ipconfig /registerdns | Out-Null
+          Restart-Service Netlogon
+          $Ansible.Changed = $true
+          foreach ($i in 1..30) {
+              Start-Sleep -Seconds 5
+              if (Resolve-DnsName -Type SRV $srv -Server 127.0.0.1 -DnsOnly -ErrorAction SilentlyContinue) { break }
+          }
+          if (-not (Resolve-DnsName -Type SRV $srv -Server 127.0.0.1 -DnsOnly -ErrorAction SilentlyContinue)) {
+              throw "Netlogon did not register $srv within 150 s"
+          }
+      }
