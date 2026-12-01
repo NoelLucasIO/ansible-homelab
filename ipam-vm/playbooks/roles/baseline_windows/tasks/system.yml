@@ -39,6 +39,12 @@
     reboot_timeout: 3600
   when: baseline_windows_full_update | bool and not baseline_windows_upd.stat.exists
 
+- name: Folder for the marker
+  ansible.windows.win_file:
+    path: "{{ baseline_windows_full_update_marker | ansible.builtin.win_dirname }}"
+    state: directory
+  when: baseline_windows_full_update | bool and not baseline_windows_upd.stat.exists
+
 - name: Record the full update
   ansible.windows.win_copy:
     dest: "{{ baseline_windows_full_update_marker }}"
