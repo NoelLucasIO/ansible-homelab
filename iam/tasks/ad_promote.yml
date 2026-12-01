@@ -19,6 +19,25 @@
   loop: [ad_admin_password, ad_kc_bind_password]
   no_log: true
 
+- name: Already a domain controller?
+  ansible.windows.win_powershell:
+    script: |
+      $Ansible.Changed = $false
+      (Get-CimInstance Win32_ComputerSystem).DomainRole   # 4/5 = backup/primary DC
+  register: ad_role
+  changed_when: false
+
+# The local Administrator becomes the domain Administrator, and Install-ADDSForest refuses a
+# blank one (Sysprep leaves it blank). Set it to ad_admin_password, before promotion only.
+- name: Local Administrator password (becomes the domain Administrator's)
+  ansible.windows.win_user:
+    name: Administrator
+    password: "{{ ad_admin_password }}"
+    update_password: always
+    password_never_expires: true
+  no_log: true
+  when: ad_role.output[0] | int < 4
+
 # First DC of a new forest. Local accounts (the automation user included) become domain
 # accounts, so SSH with the same key keeps working after the reboot.
 - name: Promote to the first domain controller of {{ ad_domain }}
