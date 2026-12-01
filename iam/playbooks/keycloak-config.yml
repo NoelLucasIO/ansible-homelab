@@ -1,0 +1,105 @@
+---
+# Keycloak configuration as code, through the admin API (middleware_automation.keycloak).
+#   * realm "lab" (kc_lab_realm): the realm the lab's users and apps live in; AD federation
+#     (phase 3) and the Entra broker attach here, not to master
+#   * the passkey browser flow (kc_browser_flow) in master and lab, bound as the browser flow
+#   * brute-force protection and login/admin events in both realms
+# Users' own credentials (passwords, passkeys) are never touched: they belong to the user.
+#
+# Runs on the controller against https://sso.<domain> as the master-realm service-account
+# client kc_automation_client_id (secret kc_automation_client_secret). Create that client
+# once by hand (README, "Keycloak as code"). Idempotent.
+#
+#   ansible-playbook playbooks/keycloak-config.yml -e @../site-vars.yml --ask-vault-pass
+- name: Keycloak configuration
+  hosts: localhost
+  connection: local
+  become: false   # API calls from the controller; overrides AAP's privilege escalation
+  gather_facts: false
+  roles:
+    - iam_defaults
+  module_defaults:
+    group/middleware_automation.keycloak.keycloak:
+      auth_keycloak_url: "{{ kc_url }}"
+      auth_realm: master
+      auth_client_id: "{{ kc_automation_client_id }}"
+      auth_client_secret: "{{ kc_automation_client_secret }}"
+      validate_certs: "{{ kc_validate_certs }}"
+  vars:
+    # Settings both realms share. Lockouts are temporary only, so a mistyped password can't
+    # lock nl-admin out for good.
+    kc_realm_common:
+      ssl_required: external
+      brute_force_protected: true
+      permanent_lockout: false
+      failure_factor: 10
+      max_failure_wait_seconds: 900
+      events_enabled: true
+      events_expiration: "{{ kc_events_expiration }}"
+      admin_events_enabled: true
+      admin_events_details_enabled: true
+  tasks:
+    - name: Automation client secret given (AAP credential "IAM Keycloak automation", or the vault)
+      ansible.builtin.assert:
+        that: kc_automation_client_secret | default('CHANGE_ME') != 'CHANGE_ME'
+        fail_msg: >-
+          kc_automation_client_secret is missing. Create the "{{ kc_automation_client_id }}" client in
+          the master realm (README, "Keycloak as code") and put its secret in the AAP credential.
+        quiet: true
+
+    - name: Realm {{ kc_lab_realm }}
+      middleware_automation.keycloak.keycloak_realm: "{{ kc_realm_common | combine(kc_lab_settings) }}"
+      vars:
+        kc_lab_settings:
+          id: "{{ kc_lab_realm }}"
+          realm: "{{ kc_lab_realm }}"
+          display_name: "{{ kc_lab_display_name }}"
+          enabled: true
+          login_with_email_allowed: true
+          duplicate_emails_allowed: false
+          registration_allowed: false
+          reset_password_allowed: false       # no SMTP yet
+          remember_me: false
+          web_authn_policy_rp_entity_name: "{{ kc_lab_display_name }} SSO"
+          state: present
+
+    - name: Passkey browser flow in each realm
+      middleware_automation.keycloak.keycloak_authentication_v2:
+        realm: "{{ item }}"
+        alias: "{{ kc_browser_flow }}"
+        description: Browser based authentication, passkey or OTP as the second factor
+        providerId: basic-flow
+        authenticationExecutions: "{{ kc_browser_flow_executions }}"
+        state: present
+      loop: ["{{ kc_lab_realm }}", master]
+
+    - name: Bind the flow and apply the shared settings
+      middleware_automation.keycloak.keycloak_realm: >-
+        {{ kc_realm_common | combine({'id': item, 'realm': item, 'browser_flow': kc_browser_flow,
+                                      'state': 'present'}) }}
+      loop: ["{{ kc_lab_realm }}", master]
+
+    # Realm data outlives the image: a master realm first created by the Red Hat build keeps
+    # "Red Hat build of Keycloak" as its display name after a switch to upstream.
+    - name: Master realm display name
+      middleware_automation.keycloak.keycloak_realm:
+        id: master
+        realm: master
+        display_name: "{{ kc_master_display_name }}"
+        display_name_html: '<div class="kc-logo-text"><span>{{ kc_master_display_name }}</span></div>'
+        state: present
+
+    - name: OIDC discovery answers for realm {{ kc_lab_realm }}
+      ansible.builtin.uri:
+        url: "{{ kc_url }}/realms/{{ kc_lab_realm }}/.well-known/openid-configuration"
+        validate_certs: "{{ kc_validate_certs }}"
+        return_content: true
+      register: kc_disc
+      failed_when: kc_disc.json.issuer | default('') != kc_url ~ '/realms/' ~ kc_lab_realm
+
+    - name: Done
+      ansible.builtin.debug:
+        msg: >-
+          Realm {{ kc_lab_realm }} is at {{ kc_url }}/realms/{{ kc_lab_realm }}/account (no users yet;
+          phase 3 federates AD). Both realms use {{ kc_browser_flow }}, brute-force protection and
+          30-day events.

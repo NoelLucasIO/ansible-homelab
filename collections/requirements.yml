@@ -25,3 +25,4 @@ collections:
   - name: hitachivantara.vspone_object
   - name: amazon.aws             # S3 modules with endpoint_url → HCP/CloudScale/S-Series
   - name: microsoft.ad
+  - name: middleware_automation.keycloak   # Keycloak admin API (iam keycloak-config); the keycloak_* modules left community.general

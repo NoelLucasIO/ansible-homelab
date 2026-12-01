@@ -18,6 +18,7 @@ entra_client_secret: CHANGE_ME             # Keycloak's app registration secret
 
 # Keycloak
 kc_admin_password: CHANGE_ME               # temporary bootstrap admin (kc_bootstrap_admin)
+kc_automation_client_secret: CHANGE_ME     # master-realm client "ansible" (keycloak-config.yml)
 kc_db_password: CHANGE_ME                  # keycloak role on the existing Postgres
 kc_registry_user: CHANGE_ME                # registry.redhat.io (e.g. a registry service account "1234567|name")
 kc_registry_password: CHANGE_ME

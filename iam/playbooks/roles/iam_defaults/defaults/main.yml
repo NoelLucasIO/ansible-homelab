@@ -28,7 +28,7 @@ ad_record_comment: "iam: managed by Ansible"
 entra_tenant_id: CHANGE_ME
 entra_client_id: CHANGE_ME                # app registration for Keycloak (secret in the vault)
 
-# --- Keycloak (Red Hat build of Keycloak) on the Podman host -------------------------
+# --- Keycloak on the Podman host -------------------------
 kc_host: fedora                           # inventory name of the Podman host
 kc_owner: "{{ pki_owner | default('CHANGE_ME') }}"   # owner of the rootless postgres Quadlet (lingering on); same as pki's
 kc_name: keycloak                         # container / unit / podman secret prefix
@@ -56,6 +56,43 @@ kc_pg_host: 127.0.0.1
 kc_pg_port: 5432
 kc_db: keycloak
 kc_db_user: keycloak
+
+# --- Keycloak configuration as code (keycloak-config.yml) ----------------------------
+# The playbook talks to Keycloak's admin API as a master-realm service-account client
+# (client credentials, realm role "admin"), created once by hand; its secret is
+# kc_automation_client_secret (AAP credential "IAM Keycloak automation").
+kc_url: "https://{{ kc_fqdn }}"
+kc_validate_certs: true
+kc_automation_client_id: ansible
+kc_lab_realm: lab
+kc_lab_display_name: Lab
+kc_master_display_name: Keycloak          # shown in the admin console and the master login page
+kc_events_expiration: 2592000             # login and admin events kept 30 days (Loki/Splunk later)
+
+# Browser login: cookie, or username + password, then a second factor (OTP or passkey)
+# when the user has one. A passkey sign-in already counts as both. Bound as each managed
+# realm's browser flow; applied with keycloak_authentication_v2 (safe swap, bindings kept).
+kc_browser_flow: browser-webauthn
+kc_browser_flow_executions:
+  - {providerId: auth-cookie, requirement: ALTERNATIVE}
+  - {providerId: auth-spnego, requirement: DISABLED}
+  - {providerId: identity-provider-redirector, requirement: ALTERNATIVE}
+  - subFlow: "{{ kc_browser_flow }} forms"
+    requirement: ALTERNATIVE
+    authenticationExecutions:
+      - {providerId: auth-username-password-form, requirement: REQUIRED}
+      - subFlow: "{{ kc_browser_flow }} Browser - Conditional 2FA"
+        requirement: CONDITIONAL
+        authenticationExecutions:
+          - {providerId: conditional-user-configured, requirement: REQUIRED}
+          - providerId: conditional-credential
+            requirement: REQUIRED
+            authenticationConfig:
+              alias: "{{ kc_browser_flow }} browser-conditional-credential"
+              config: {credentials: webauthn-passwordless}
+          - {providerId: auth-otp-form, requirement: ALTERNATIVE}
+          - {providerId: webauthn-authenticator, requirement: ALTERNATIVE}
+          - {providerId: auth-recovery-authn-code-form, requirement: DISABLED}
 
 # --- Reverse proxy and DNS (same variables as pki/ipam-vm/vigil) ---------------------
 nios_ip: 192.0.2.25

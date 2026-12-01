@@ -17,7 +17,7 @@
           'inventory': aap_ids.results[1].json.results[0].id,
           'playbook': aap_jt.playbook,
           'become_enabled': true,
-          'survey_enabled': true,
+          'survey_enabled': aap_jt.survey | default([]) | length > 0,
           'ask_variables_on_launch': false,
           'timeout': aap_jt.timeout | default(0) | int}
          | combine({'execution_environment': aap_ee_q.json.results[0].id}
@@ -34,6 +34,7 @@
       description: ""
       spec: "{{ aap_jt.survey }}"
   changed_when: true
+  when: aap_jt.survey | default([]) | length > 0
 
 - name: Attach credentials to {{ aap_jt.name }}
   ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/aap_attach_credential.yml"

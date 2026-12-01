@@ -4,6 +4,7 @@
 #   * job templates "Keycloak deploy" and "AD DC deploy", with surveys, the machine credential,
 #     homelab-secrets (NIOS and NPM logins), "IAM secrets" and, for the DC, "IAM AD secrets"
 #     and homelab-windows (ipam-vm's Windows VM secrets)
+#   * credential type "IAM Keycloak automation" and job template "Keycloak config"
 #
 #   ansible-playbook playbooks/aap-setup.yml -e @../hcp-vm/aap.local.yml -e @../site-vars.yml
 #   (aap.local.yml, git-ignored: aap_url and aap_token, or aap_user + aap_password)
@@ -30,8 +31,16 @@
     iam_ad_injectors:                                # !unsafe: AAP fills these in, not this play
       ad_admin_password: !unsafe "{{ ad_admin_password }}"
       ad_kc_bind_password: !unsafe "{{ ad_kc_bind_password }}"
+    iam_aap_kc_credential: IAM Keycloak automation   # kc_automation_client_secret
+    iam_kc_fields:
+      - {id: kc_automation_client_secret, label: Keycloak client secret (master realm client "ansible"), type: string, secret: true}
+    iam_kc_injectors:
+      kc_automation_client_secret: !unsafe "{{ kc_automation_client_secret }}"
     aap_ee: ""                                       # execution environment name; blank = default
-    aap_optional_credentials: ["{{ iam_aap_windows_credential }}", "{{ iam_aap_ad_credential }}"]
+    aap_optional_credentials:
+      - "{{ iam_aap_windows_credential }}"
+      - "{{ iam_aap_ad_credential }}"
+      - "{{ iam_aap_kc_credential }}"
   module_defaults:
     ansible.builtin.uri:
       headers: "{{ {'Authorization': 'Bearer ' ~ aap_token} if aap_token | default('') | length > 0 else omit }}"
@@ -122,6 +131,34 @@
           upper/lower/digit), then rerun this playbook to attach it to "AD DC deploy".
       when: iam_ct.json.count == 0
 
+    - name: Look up the Keycloak automation credential type
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credential_types/?name={{ iam_aap_kc_credential | urlencode }}"
+      register: iam_kc_ct
+
+    - name: Create the credential type "{{ iam_aap_kc_credential }}"
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credential_types/"
+        method: POST
+        body:
+          name: "{{ iam_aap_kc_credential }}"
+          kind: cloud
+          description: Keycloak admin API client for the iam project (keycloak-config.yml)
+          inputs:
+            fields: "{{ iam_kc_fields }}"
+            required: [kc_automation_client_secret]
+          injectors:
+            extra_vars: "{{ iam_kc_injectors }}"
+      changed_when: true
+      when: iam_kc_ct.json.count == 0
+
+    - name: Reminder (Keycloak automation credential)
+      ansible.builtin.debug:
+        msg: >-
+          Create a credential named "{{ iam_aap_kc_credential }}" of that type with the secret of the
+          master-realm client "{{ kc_automation_client_id }}", then rerun this playbook to attach it.
+      when: iam_kc_ct.json.count == 0
+
     - name: Execution environment id
       ansible.builtin.uri:
         url: "{{ aap_api }}/execution_environments/?name={{ aap_ee | urlencode }}"
@@ -139,10 +176,15 @@
           extra_credentials: ["{{ iam_aap_iam_credential }}"]
         - name: AD DC deploy
           playbook: iam/playbooks/ad-dc.yml
-          description: Build dc01 with ipam-vm (ws2025), promote it to the DC of {{ ad_domain }}, LDAPS from the lab CA, NIOS delegation
+          description: Build dc01 with ipam-vm (ws2025), promote it to the DC of {{ ad_domain }}, LDAPS from the lab CA, NIOS forward zone
           timeout: 10800                                 # first run builds the Windows golden image
           survey: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-keycloak.yml.j2') | from_yaml }}"
           extra_credentials: ["{{ iam_aap_iam_credential }}", "{{ iam_aap_ad_credential }}", "{{ iam_aap_windows_credential }}"]
+        - name: Keycloak config
+          playbook: iam/playbooks/keycloak-config.yml
+          description: Keycloak as code at https://{{ kc_fqdn }}, realm {{ kc_lab_realm }}, passkey browser flow, events
+          timeout: 600
+          extra_credentials: ["{{ iam_aap_kc_credential }}"]
       loop_control:
         loop_var: aap_jt
         label: "{{ aap_jt.name }}"

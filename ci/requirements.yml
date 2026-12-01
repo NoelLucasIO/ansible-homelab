@@ -9,3 +9,4 @@ collections:
   - name: ansible.windows
   - name: netbox.netbox
   - name: microsoft.ad
+  - name: middleware_automation.keycloak

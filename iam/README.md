@@ -22,6 +22,7 @@ brokering, not federation: the two patterns clients actually use.
 |---|---|---|
 | 1 | Keycloak | `playbooks/keycloak.yml` |
 | 2 | AD DC (Windows Server 2025 VM from ipam-vm, `microsoft.ad`), `ad.<domain>` forwarded to it by NIOS | `playbooks/ad-dc.yml` |
+| — | Keycloak as code: realm `lab`, the passkey browser flow, brute-force protection, events | `playbooks/keycloak-config.yml` |
 | 3 | Keycloak → AD (LDAPS federation, group mappers, SPNEGO) and → Entra ID (OIDC broker) | next |
 | 4 | Apps (OIDC/SAML clients); Linux hosts join AD (realmd/SSSD) | next |
 | 5 | Observability: events to Loki/Splunk, metrics to Prometheus, Grafana | next |
@@ -84,16 +85,49 @@ ansible-playbook playbooks/ad-dc.yml -e @../site-vars.yml --ask-vault-pass -K -e
 Secrets: AAP credential **IAM AD secrets** (`ad_admin_password`, `ad_kc_bind_password`; 20+ characters
 with upper, lower and a digit), plus ipam-vm's **homelab-windows** (`baseline_windows_admin_password`).
 
+## Keycloak as code
+
+`playbooks/keycloak-config.yml` (AAP **Keycloak config**) configures Keycloak through its admin
+API with the `middleware_automation.keycloak` collection (the `keycloak_*` modules left
+community.general):
+
+- **Realm `lab`**: where the lab's users and apps live. AD federation and the Entra broker attach
+  here in phase 3; master stays for administration only. No self-registration or password reset
+  (no SMTP yet).
+- **Browser flow `browser-webauthn`** in master and `lab`, bound as the browser flow: cookie, or
+  username + password and then a second factor (OTP or passkey) once the user has one. Signing in
+  with a passkey counts as both. Applied with `keycloak_authentication_v2`, which rebuilds a
+  changed flow under a temporary name and moves the bindings, so a realm is never left without a
+  login flow.
+- **Both realms**: brute-force protection (temporary lockouts only), login and admin events
+  kept 30 days.
+
+Users' passwords and passkeys are never touched. Register passkeys in the account console
+(`/realms/<realm>/account` → Signing in).
+
+**One-time bootstrap (by hand):** the playbook logs in as a master-realm service-account
+client, and creating the first one needs an existing admin. In the admin console, master realm:
+Clients → Create client → Client ID `ansible` → Client authentication **on**, only **Service
+accounts roles** ticked → Save → Service accounts roles → Assign role → realm role **admin**. Put
+its secret in the AAP credential **IAM Keycloak automation** (`kc_automation_client_secret`; CLI:
+the vault) and rerun `aap-setup.yml` to attach it.
+
+```bash
+ansible-playbook playbooks/keycloak-config.yml -e @../site-vars.yml --ask-vault-pass
+```
+
 ## AAP
 
 ```bash
 ansible-playbook playbooks/aap-setup.yml -e @../hcp-vm/aap.local.yml -e @../site-vars.yml
 ```
 
-Syncs the project, creates the credential type **IAM AD secrets**, and creates or updates the job
-templates **Keycloak deploy** and **AD DC deploy** (survey: the Podman/KVM host) with `homelab-ssh`,
+Syncs the project, creates the credential types **IAM AD secrets** and **IAM Keycloak automation**,
+and creates or updates the job templates **Keycloak deploy** and **AD DC deploy** (survey: the
+Podman/KVM host) and **Keycloak config** (no survey; runs on the controller) with `homelab-ssh`,
 `homelab-secrets` (NIOS and NPM logins) and `IAM secrets`; the DC template also gets `IAM AD secrets`
-and `homelab-windows` once those credentials exist (rerun to attach). `kc_owner` and `kc_ip` default to the inventory's `pki_owner` and `npm_ip`.
+and `homelab-windows`, Keycloak config gets `IAM Keycloak automation`, once those credentials exist
+(rerun to attach). `kc_owner` and `kc_ip` default to the inventory's `pki_owner` and `npm_ip`.
 
 ## Secrets
 
