@@ -62,6 +62,30 @@
         - (ad_zf.json[0].forward_to | map(attribute='address') | list) != [ad_dc_ip]
           or not ad_zf.json[0].forwarders_only
 
+    # A new or changed forward zone is pending until DNS restarts on the member (needs the API
+    # group's restart permission, like creating the zone).
+    - name: Grid object
+      ansible.builtin.uri:
+        url: "{{ nios_wapi }}/grid"
+      register: ad_grid
+      when: ad_zd.json | length > 0 or ad_zf_new is changed or ad_zf_upd is changed
+
+    - name: Restart DNS on NIOS if changes are pending
+      ansible.builtin.uri:
+        url: "{{ nios_wapi }}/{{ ad_grid.json[0]._ref }}?_function=restartservices"
+        method: POST
+        body:
+          member_order: SIMULTANEOUSLY
+          restart_option: RESTART_IF_NEEDED
+          service_option: DNS
+      changed_when: true
+      when: ad_grid is not skipped
+
+    - name: Give named a moment to load the zone
+      ansible.builtin.pause:
+        seconds: 20
+      when: ad_grid is not skipped
+
     # Answers NIOS got through the old path (via Unbound) may still be cached.
     - name: NIOS member DNS object
       ansible.builtin.uri:
