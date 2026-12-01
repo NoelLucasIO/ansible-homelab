@@ -60,6 +60,7 @@ kc_db_user: keycloak
 # --- Reverse proxy and DNS (same variables as pki/ipam-vm/vigil) ---------------------
 nios_ip: 192.0.2.25
 nios_wapi: "https://{{ nios_ip }}/wapi/v2.12"
+nios_member_name: "infoblox.{{ iam_domain }}"   # Grid member that serves the AD forward zone
 nios_api_user: aap-ipam                   # password: nios_api_password (secret)
 npm_api: http://192.0.2.45:81/api
 npm_ip: 192.0.2.45

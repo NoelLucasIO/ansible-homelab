@@ -7,7 +7,7 @@
   retries: 20
   delay: 15
 
-- name: Discovery through NIOS (follows the delegation)
+- name: Discovery through NIOS (forward zone to the DC)
   ansible.builtin.command: "dig @{{ nios_ip }} +short SRV _ldap._tcp.{{ ad_domain }}"
   register: ad_srv_nios
   changed_when: false

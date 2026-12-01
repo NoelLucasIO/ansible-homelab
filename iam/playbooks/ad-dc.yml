@@ -4,7 +4,7 @@
 #   2. promote it to the first DC of a new forest (ad.<domain>), DNS forwarding to NIOS
 #   3. OU, groups and Keycloak's bind account
 #   4. LDAPS certificate from the lab CA (pki/ issue-pfx), lab root trusted
-#   5. NIOS delegates ad.<domain> to the DC; verify SRV discovery and LDAPS from the Podman host
+#   5. NIOS forward zone ad.<domain> -> the DC; verify SRV discovery and LDAPS from the Podman host
 # Safe to rerun: an existing VM is reused, promotion and objects are idempotent, and a new
 # LDAPS certificate is only issued when the current one is missing or within 30 days of expiry.
 #   ansible-playbook playbooks/ad-dc.yml -e @../site-vars.yml --ask-vault-pass -K -e kc_host=fedora
@@ -66,7 +66,7 @@
     pki_pfx_days: "{{ ad_ldaps_days | default(365) }}"
     pki_pfx_password: "{{ hostvars['localhost'].ad_pfx_password }}"
 
-- name: Install the LDAPS certificate, delegate the zone, verify
+- name: Install the LDAPS certificate, forward the zone, verify
   hosts: "{{ kc_host | default('fedora') }}"
   become: true
   gather_facts: false
@@ -81,7 +81,7 @@
       ansible.builtin.import_tasks: ../tasks/ad_ldaps_install.yml
       tags: [ldaps]
 
-    - name: 5. NIOS delegation of the AD zone
+    - name: 5. NIOS forward zone for the AD domain
       ansible.builtin.import_tasks: ../tasks/ad_delegation.yml
       tags: [dns]
 

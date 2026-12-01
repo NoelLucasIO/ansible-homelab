@@ -21,7 +21,7 @@ brokering, not federation: the two patterns clients actually use.
 | Phase | What | Where |
 |---|---|---|
 | 1 | Keycloak | `playbooks/keycloak.yml` |
-| 2 | AD DC (Windows Server 2025 VM from ipam-vm, `microsoft.ad`), `ad.<domain>` delegated from NIOS | `playbooks/ad-dc.yml` |
+| 2 | AD DC (Windows Server 2025 VM from ipam-vm, `microsoft.ad`), `ad.<domain>` forwarded to it by NIOS | `playbooks/ad-dc.yml` |
 | 3 | Keycloak → AD (LDAPS federation, group mappers, SPNEGO) and → Entra ID (OIDC broker) | next |
 | 4 | Apps (OIDC/SAML clients); Linux hosts join AD (realmd/SSSD) | next |
 | 5 | Observability: events to Loki/Splunk, metrics to Prometheus, Grafana | next |
@@ -73,8 +73,10 @@ ansible-playbook playbooks/ad-dc.yml -e @../site-vars.yml --ask-vault-pass -K -e
    issues `dc01.ad.<domain>` (SANs: `ad.<domain>`, the ipam-vm name, the IP), which is imported into
    `LocalMachine\My` and picked up with `renewServerCertificate`. Reruns issue a new one only when
    fewer than 30 days are left.
-5. **DNS:** NIOS delegates `ad.<domain>` to the DC (NIOS and Technitium are recursive, so gw's
-   Unbound forward of `<domain>` keeps working).
+5. **DNS:** a NIOS forward zone sends `ad.<domain>` to the DC (forward-only). Not a delegation:
+   NIOS has Grid forwarders (gw's Unbound), and BIND forwards names under a delegated zone instead
+   of following it, so lookups would loop through Unbound and its cache. Replaces an older
+   delegation if one exists, then clears the domain from the NIOS cache.
 6. **Verify:** SRV `_ldap._tcp.ad.<domain>` on the DC and through NIOS, and an LDAPS handshake that
    chains to the lab root.
 

@@ -1,7 +1,9 @@
 ---
-# NIOS stays authoritative for {{ iam_domain }} and delegates the AD zone to the DC. NIOS,
-# Technitium (its secondary) and gw's Unbound all resolve through the delegation.
-- name: NIOS delegation
+# NIOS stays authoritative for {{ iam_domain }} and sends the AD zone to the DC with a forward
+# zone (Infoblox's usual pattern for AD). Not a delegation: NIOS has Grid forwarders (gw's
+# Unbound), and with forwarders set BIND forwards names under a delegated zone instead of
+# following the delegation, so lookups looped through Unbound and its cache.
+- name: NIOS forward zone for the AD domain
   module_defaults:
     ansible.builtin.uri:
       user: "{{ nios_api_user }}"
@@ -13,31 +15,64 @@
       status_code: [200, 201]
       timeout: 60
   block:
-    - name: Existing delegation for {{ ad_domain }}
+    - name: Earlier delegation (replaced by the forward zone) of {{ ad_domain }}
       ansible.builtin.uri:
-        url: "{{ nios_wapi }}/zone_delegated?fqdn={{ ad_domain }}&_return_fields=fqdn,delegate_to"
+        url: "{{ nios_wapi }}/zone_delegated?fqdn={{ ad_domain }}&view=default"
       register: ad_zd
 
-    - name: Delegate the AD zone to {{ ad_dc_fqdn }}
-      ansible.builtin.uri:
-        url: "{{ nios_wapi }}/zone_delegated"
-        method: POST
-        status_code: [201]
-        body:
-          fqdn: "{{ ad_domain }}"
-          view: default
-          delegate_to: [{name: "{{ ad_dc_fqdn }}", address: "{{ ad_dc_ip }}"}]
-          comment: "{{ ad_record_comment }}"
-      changed_when: true
-      when: ad_zd.json | length == 0
-
-    - name: Point an existing delegation at this DC
+    - name: Remove the delegation
       ansible.builtin.uri:
         url: "{{ nios_wapi }}/{{ ad_zd.json[0]._ref }}"
-        method: PUT
-        body:
-          delegate_to: [{name: "{{ ad_dc_fqdn }}", address: "{{ ad_dc_ip }}"}]
+        method: DELETE
       changed_when: true
+      when: ad_zd.json | length > 0
+
+    - name: Existing forward zone for {{ ad_domain }}
+      ansible.builtin.uri:
+        url: "{{ nios_wapi }}/zone_forward?fqdn={{ ad_domain }}&view=default&_return_fields=fqdn,forward_to,forwarders_only,forwarding_servers"
+      register: ad_zf
+
+    - name: Forward zone body
+      ansible.builtin.set_fact:
+        ad_zf_body:
+          forward_to: [{name: "{{ ad_dc_fqdn }}", address: "{{ ad_dc_ip }}"}]
+          forwarders_only: true
+          forwarding_servers: [{name: "{{ nios_member_name }}"}]
+          comment: "{{ ad_record_comment }}"
+
+    - name: Forward zone to the DC for {{ ad_domain }}
+      ansible.builtin.uri:
+        url: "{{ nios_wapi }}/zone_forward"
+        method: POST
+        status_code: [201]
+        body: "{{ ad_zf_body | combine({'fqdn': ad_domain, 'view': 'default'}) }}"
+      changed_when: true
+      register: ad_zf_new
+      when: ad_zf.json | length == 0
+
+    - name: Point an existing forward zone at this DC
+      ansible.builtin.uri:
+        url: "{{ nios_wapi }}/{{ ad_zf.json[0]._ref }}"
+        method: PUT
+        body: "{{ ad_zf_body }}"
+      changed_when: true
+      register: ad_zf_upd
       when:
-        - ad_zd.json | length > 0
-        - (ad_zd.json[0].delegate_to | map(attribute='address') | list) != [ad_dc_ip]
+        - ad_zf.json | length > 0
+        - (ad_zf.json[0].forward_to | map(attribute='address') | list) != [ad_dc_ip]
+          or not ad_zf.json[0].forwarders_only
+
+    # Answers NIOS got through the old path (via Unbound) may still be cached.
+    - name: NIOS member DNS object
+      ansible.builtin.uri:
+        url: "{{ nios_wapi }}/member:dns?host_name={{ nios_member_name }}"
+      register: ad_mdns
+      when: ad_zd.json | length > 0 or ad_zf_new is changed or ad_zf_upd is changed
+
+    - name: Clear the NIOS cache for {{ ad_domain }}
+      ansible.builtin.uri:
+        url: "{{ nios_wapi }}/{{ ad_mdns.json[0]._ref }}?_function=clear_dns_cache"
+        method: POST
+        body: {domain: "{{ ad_domain }}", clear_full_tree: true, view: default}
+      changed_when: true
+      when: ad_mdns is not skipped
