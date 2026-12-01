@@ -25,19 +25,6 @@
       auth_client_id: "{{ kc_automation_client_id }}"
       auth_client_secret: "{{ kc_automation_client_secret }}"
       validate_certs: "{{ kc_validate_certs }}"
-  vars:
-    # Settings both realms share. Lockouts are temporary only, so a mistyped password can't
-    # lock nl-admin out for good.
-    kc_realm_common:
-      ssl_required: external
-      brute_force_protected: true
-      permanent_lockout: false
-      failure_factor: 10
-      max_failure_wait_seconds: 900
-      events_enabled: true
-      events_expiration: "{{ kc_events_expiration }}"
-      admin_events_enabled: true
-      admin_events_details_enabled: true
   tasks:
     - name: Automation client secret given (AAP credential "IAM Keycloak automation", or the vault)
       ansible.builtin.assert:
@@ -48,20 +35,18 @@
         quiet: true
 
     - name: Realm {{ kc_lab_realm }}
-      middleware_automation.keycloak.keycloak_realm: "{{ kc_realm_common | combine(kc_lab_settings) }}"
-      vars:
-        kc_lab_settings:
-          id: "{{ kc_lab_realm }}"
-          realm: "{{ kc_lab_realm }}"
-          display_name: "{{ kc_lab_display_name }}"
-          enabled: true
-          login_with_email_allowed: true
-          duplicate_emails_allowed: false
-          registration_allowed: false
-          reset_password_allowed: false       # no SMTP yet
-          remember_me: false
-          web_authn_policy_rp_entity_name: "{{ kc_lab_display_name }} SSO"
-          state: present
+      middleware_automation.keycloak.keycloak_realm:
+        id: "{{ kc_lab_realm }}"
+        realm: "{{ kc_lab_realm }}"
+        display_name: "{{ kc_lab_display_name }}"
+        enabled: true
+        login_with_email_allowed: true
+        duplicate_emails_allowed: false
+        registration_allowed: false
+        reset_password_allowed: false   # no SMTP yet
+        remember_me: false
+        web_authn_policy_rp_entity_name: "{{ kc_lab_display_name }} SSO"
+        state: present
 
     - name: Passkey browser flow in each realm
       middleware_automation.keycloak.keycloak_authentication_v2:
@@ -73,10 +58,22 @@
         state: present
       loop: ["{{ kc_lab_realm }}", master]
 
+    # Settings both realms share (the lab realm gets them right after it is created).
     - name: Bind the flow and apply the shared settings
-      middleware_automation.keycloak.keycloak_realm: >-
-        {{ kc_realm_common | combine({'id': item, 'realm': item, 'browser_flow': kc_browser_flow,
-                                      'state': 'present'}) }}
+      middleware_automation.keycloak.keycloak_realm:
+        id: "{{ item }}"
+        realm: "{{ item }}"
+        browser_flow: "{{ kc_browser_flow }}"
+        ssl_required: external
+        brute_force_protected: true
+        permanent_lockout: false        # temporary lockouts only: a mistyped password can't lock nl-admin out for good
+        failure_factor: 10
+        max_failure_wait_seconds: 900
+        events_enabled: true
+        events_expiration: "{{ kc_events_expiration }}"
+        admin_events_enabled: true
+        admin_events_details_enabled: true
+        state: present
       loop: ["{{ kc_lab_realm }}", master]
 
     # Realm data outlives the image: a master realm first created by the Red Hat build keeps
