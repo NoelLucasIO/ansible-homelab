@@ -75,6 +75,15 @@
     - name: Client binary
       ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/client_install.yml"
 
+    # Skip the package manager when the tools are already there: routine runs stay fast, and a
+    # host whose Python can't load the package-manager bindings (e.g. Fedora 45's python3.15
+    # with an older ansible-core) still converges once the tools are installed.
+    - name: Tools already installed
+      ansible.builtin.shell: |
+        for c in virtnbdbackup zstd qrencode; do command -v "$c" >/dev/null && echo "$c"; done; true
+      register: pbs_have_tools
+      changed_when: false
+
     - name: Install virtnbdbackup
       ansible.builtin.dnf:
         name: [virtnbdbackup, zstd]
@@ -83,7 +92,9 @@
       until: pbs_vnb_pkg is succeeded
       retries: 10
       delay: 30
-      when: pbs_vm_backup_enabled | bool
+      when:
+        - pbs_vm_backup_enabled | bool
+        - not (['virtnbdbackup', 'zstd'] is subset(pbs_have_tools.stdout_lines))
 
     - name: Install qrencode (the client's paperkey needs it)
       ansible.builtin.package:
@@ -93,6 +104,7 @@
       until: pbs_qr_pkg is succeeded
       retries: 10
       delay: 30
+      when: "'qrencode' not in pbs_have_tools.stdout_lines"
 
     - name: Install zstd for database dumps
       ansible.builtin.package:
@@ -102,7 +114,9 @@
       until: pbs_zstd_pkg is succeeded
       retries: 10
       delay: 30
-      when: (pbs_pg_dumps + pbs_sqlite_dumps) | length > 0
+      when:
+        - (pbs_pg_dumps + pbs_sqlite_dumps) | length > 0
+        - "'zstd' not in pbs_have_tools.stdout_lines"
 
     # --- Encryption key: decided once, on the first host, then the same file everywhere ---
     - name: Encryption key

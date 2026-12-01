@@ -16,7 +16,7 @@
 
     - name: Found it
       ansible.builtin.assert:
-        that: pbs_ne_argv is search('node_exporter')
+        that: pbs_ne_argv is search('node[_-]exporter')   # package builds use node_exporter, hand installs often node-exporter
         fail_msg: "Couldn't read ExecStart of {{ pbs_node_exporter_unit }}: {{ pbs_ne_exec.stdout }}"
         quiet: true
 
