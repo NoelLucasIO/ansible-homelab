@@ -161,7 +161,9 @@
   loop_control:
     label: "{{ item.split('/')[2].split('?')[0] if 'mappers' in item else 'users' }}"
   register: kc_sync
-  changed_when: (kc_sync.json.added | default(0)) + (kc_sync.json.updated | default(0)) + (kc_sync.json.removed | default(0)) > 0
+  # A full sync counts every existing user and group as "updated" on every run, so only additions
+  # and removals count as changes.
+  changed_when: (kc_sync.json.added | default(0)) + (kc_sync.json.removed | default(0)) > 0
 
 - name: Sync without failures
   ansible.builtin.assert:
