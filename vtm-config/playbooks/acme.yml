@@ -1,0 +1,92 @@
+---
+# vTM's built-in ACME client (Catalogs > SSL > Server Certs > LetsEncrypt) pointed at the lab CA
+# (pki/: step-ca) instead of Let's Encrypt, on every traffic manager in the cluster.
+#   ansible-playbook playbooks/acme.yml -e vtm_target=vtm01.example.com \
+#     -e vtm_acme_url=https://ca.example.com:9443/acme/acme/directory
+# Over SSH as root (vtm_ssh_user) on each traffic manager:
+# 1. The lab root (from vTM's CA catalog, see ca.yml) in the OS trust store: uacme's libcurl
+#    trusts only that.
+# 2. uacme and uacme_hook replaced by small wrappers; Ivanti's files are kept as *.real.
+#    uacme adds -a <vtm_acme_url>, which the UI and letsencrypt-renew never pass.
+#    uacme_hook runs Ivanti's hook, then copies a tls-alpn-01 challenge certificate to the other
+#    members: only the one holding the traffic IP answers, and it may not be the one running uacme.
+# 3. Each member gets a peer key; the others accept it only from its address(es) and only for
+#    uacme_alpn_receive ("put"/"del" of a challenge certificate).
+# An appliance upgrade restores Ivanti's files and drops the trust entry: AAP reruns this weekly.
+# The UI still allows one name per certificate, no wildcards, and dns-01 only via Cloudflare;
+# tls-alpn-01 renews unattended, http-01 does not.
+- name: ACME client of vTM pointed at the lab CA
+  hosts: localhost
+  gather_facts: false
+  roles:
+    - vtm_config_defaults
+  module_defaults:
+    ansible.builtin.uri:
+      user: "{{ vtm_api_user }}"
+      password: "{{ vtm_api_password }}"
+      force_basic_auth: true
+      validate_certs: "{{ vtm_validate_certs | bool }}"
+      body_format: raw
+      return_content: true
+      timeout: 60
+  tasks:
+    - name: Check inputs
+      ansible.builtin.assert:
+        that:
+          - vtm_acme_url is match('^https://[^/]+/.+')
+          - vtm_ssh_user == 'root'
+        fail_msg: >-
+          Need vtm_acme_url (the lab CA's ACME directory, https://...) and vtm_ssh_user root
+          (the wrappers live in Ivanti's bin directory and the peer keys in root's account).
+        quiet: true
+
+    - name: Connect
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/connect.yml"
+
+    - name: Members
+      ansible.builtin.set_fact:
+        vtm_acme_tms: "{{ vtm_tms.json.children | map(attribute='name') | sort }}"
+
+    - name: Their IPv4 addresses (peer keys are accepted only from these)
+      ansible.builtin.set_fact:
+        vtm_acme_ips: >-
+          {{ vtm_acme_ips | default({}) | combine({item: (lookup('ansible.builtin.pipe',
+             'getent ahostsv4 ' ~ (item | quote) ~ ' || true') | regex_findall('(?m)^(\S+)') | unique)}) }}
+      loop: "{{ vtm_acme_tms }}"
+
+    - name: Every member resolves
+      ansible.builtin.assert:
+        that: vtm_acme_ips[item] | length > 0
+        fail_msg: "{{ item }} has no IPv4 address in DNS on the controller."
+        quiet: true
+      loop: "{{ vtm_acme_tms }}"
+
+    - name: Trust, wrappers and peer key on each member
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/acme_tm.yml"
+      loop: "{{ vtm_acme_tms }}"
+      loop_control:
+        loop_var: vtm_tm
+
+    - name: Each member accepts the others' keys
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/acme_peer.yml"
+      loop: "{{ vtm_acme_tms }}"
+      loop_control:
+        loop_var: vtm_tm
+      vars:
+        vtm_acme_phase: keys
+
+    - name: Each member reaches the others
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/acme_peer.yml"
+      loop: "{{ vtm_acme_tms }}"
+      loop_control:
+        loop_var: vtm_tm
+      vars:
+        vtm_acme_phase: probe
+
+    - name: Result
+      ansible.builtin.debug:
+        msg:
+          - "uacme on {{ vtm_acme_tms | join(', ') }} uses {{ vtm_acme_url }}."
+          - >-
+            In the UI (Catalogs > SSL > Server Certs > LetsEncrypt), create the UACME account once
+            if it isn't registered there yet, then issue single-name certificates with TLS-ALPN-01.

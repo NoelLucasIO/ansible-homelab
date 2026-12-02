@@ -74,7 +74,7 @@ Every directory has its own README with the details: surveys, variables and the 
 | [`ipam-vm/`](ipam-vm/README.md) | KVM VMs with addresses from Infoblox NIOS, cloud-init, DNS and a baseline role; includes decommissioning |
 | [`hcp-vm/`](hcp-vm/README.md) | Unattended single-node HCP (VSP One Object classic) from the ISO, plus post-install, tenants, namespaces and a CA cert |
 | [`vtm-vm/`](vtm-vm/README.md) | Unattended Ivanti vTM appliance from the vendor KVM image, admin UI behind NPM |
-| [`vtm-config/`](vtm-config/README.md) | vTM over REST: logging, backups, lab CA certs, HCP behind a VIP, SNMPv3 monitoring |
+| [`vtm-config/`](vtm-config/README.md) | vTM over REST: logging, backups, lab CA certs, HCP behind a VIP, SNMPv3 monitoring, built-in ACME client on the lab CA |
 | [`backup/`](backup/README.md) | Proxmox Backup Server 4.2: nightly encrypted file and image backups, weekly restore test, offsite to B2 |
 
 ### 🔐 Identity & security

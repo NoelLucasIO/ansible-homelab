@@ -1,0 +1,88 @@
+---
+# One traffic manager (vtm_tm), over SSH as root: the lab root in the OS trust store, uacme and
+# its hook replaced by the vtm-config wrappers (Ivanti's originals kept as *.real), and the key
+# this traffic manager uses to hand tls-alpn-01 challenges to its cluster peers.
+- name: On {{ vtm_tm }}
+  delegate_to: "{{ vtm_tm }}"
+  become: false
+  vars:
+    ansible_user: "{{ vtm_ssh_user }}"
+    vtm_acme_bin: "{{ vtm_zeushome }}/zxtm/bin"
+    vtm_acme_root_src: "{{ vtm_zeushome }}/zxtm/conf/ssl/cas/{{ vtm_ca_name }}-Root-CA.pem"
+  block:
+    - name: Lab root in the CA catalog (ca.yml puts it there)
+      ansible.builtin.stat:
+        path: "{{ vtm_acme_root_src }}"
+      register: vtm_acme_root
+
+    - name: Catalog has it?
+      ansible.builtin.assert:
+        that: vtm_acme_root.stat.exists
+        fail_msg: "{{ vtm_acme_root_src }} is missing on {{ vtm_tm }}: run the vTM CA job (ca.yml) first."
+        quiet: true
+
+    # uacme fetches with libcurl, which trusts only the OS store (not vTM's catalogs, and it
+    # ignores SSL_CERT_FILE / CURL_CA_BUNDLE).
+    - name: Lab root in the OS trust store
+      ansible.builtin.copy:
+        src: "{{ vtm_acme_root_src }}"
+        dest: "/usr/local/share/ca-certificates/{{ vtm_acme_trust_name }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0644"
+      register: vtm_acme_trust
+
+    - name: Rebuild the OS bundle
+      ansible.builtin.command:
+        cmd: update-ca-certificates
+      when: vtm_acme_trust is changed  # noqa: no-handler
+      changed_when: true
+
+    # Ivanti's binary and hook become *.real once; after an appliance upgrade puts the vendor
+    # files back (no marker), they are moved aside again and the wrappers reinstalled.
+    - name: Keep Ivanti's uacme and hook as *.real
+      ansible.builtin.shell:
+        cmd: >-
+          if grep -q 'Lab change (vtm-config' {{ (vtm_acme_bin ~ '/' ~ item) | quote }}; then echo kept;
+          else mv -f {{ (vtm_acme_bin ~ '/' ~ item) | quote }} {{ (vtm_acme_bin ~ '/' ~ item ~ '.real') | quote }} && echo moved; fi
+      loop: [uacme, uacme_hook]
+      register: vtm_acme_mv
+      changed_when: "'moved' in vtm_acme_mv.stdout"
+
+    - name: The uacme wrapper (ACME directory {{ vtm_acme_url }})
+      ansible.builtin.template:
+        src: "{{ playbook_dir | dirname }}/templates/uacme.sh.j2"
+        dest: "{{ vtm_acme_bin }}/uacme"
+        owner: root
+        group: sys
+        mode: "0755"
+
+    - name: The hook wrapper and the peer receiver
+      ansible.builtin.copy:
+        src: "{{ playbook_dir | dirname }}/files/acme/{{ item }}"
+        dest: "{{ vtm_acme_bin }}/{{ item }}"
+        owner: root
+        group: sys
+        mode: "0755"
+      loop: [uacme_hook, uacme_alpn_receive]
+
+    - name: Peer key
+      ansible.builtin.command:
+        cmd: ssh-keygen -q -t ed25519 -N "" -C "uacme-peer@{{ vtm_tm }}" -f /root/.ssh/uacme_peer
+        creates: /root/.ssh/uacme_peer
+
+    - name: Read the peer public key
+      ansible.builtin.slurp:
+        src: /root/.ssh/uacme_peer.pub
+      register: vtm_acme_pub
+
+    # curl, not uri: this checks the OS store uacme's libcurl uses, without the play's REST login.
+    - name: The ACME directory answers with the OS trust store
+      ansible.builtin.command:  # noqa: command-instead-of-module
+        cmd: curl -sSf -m 15 -o /dev/null {{ vtm_acme_url | quote }}
+      changed_when: false
+
+- name: Remember the key
+  ansible.builtin.set_fact:
+    vtm_acme_pubs: "{{ vtm_acme_pubs | default({}) | combine({vtm_tm: (vtm_acme_pub.content | b64decode | trim)}) }}"

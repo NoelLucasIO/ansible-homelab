@@ -1,0 +1,16 @@
+- question_name: Appliance
+  question_description: Any traffic manager of the cluster; all of them are configured
+  variable: vtm_target
+  type: text
+  required: true
+  default: {{ vtm_target | to_json }}
+  min: 3
+  max: 253
+- question_name: ACME directory of the lab CA
+  question_description: step-ca's ACME provisioner, e.g. https://ca.example.com:9443/acme/acme/directory
+  variable: vtm_acme_url
+  type: text
+  required: true
+  default: {{ vtm_acme_url | to_json }}
+  min: 12
+  max: 512

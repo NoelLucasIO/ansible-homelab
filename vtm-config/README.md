@@ -144,6 +144,38 @@ written from the MIB shipped on the appliance and checked object by object with 
 22.9r7; objects the MIB marks obsolete (the IPv4-only traffic IP table, `virtualserverTotalConn`)
 are left out, their `Inet46` replacements used.
 
+## acme.yml
+
+Points vTM's built-in ACME client (**Catalogs > SSL > Server Certs > LetsEncrypt**) at the lab CA
+(step-ca's ACME provisioner, `vtm_acme_url`) instead of Let's Encrypt, on every traffic manager.
+The UI and the renewal job (`letsencrypt-renew`) run Ivanti's bundled `uacme` (1.7.6) without
+`-a`, so there is no setting for this; acme.yml changes it over SSH as root:
+
+1. **Trust:** the lab root from vTM's CA catalog (put there by ca.yml) goes into the OS store
+   (`/usr/local/share/ca-certificates`). uacme's libcurl trusts only that store, not vTM's
+   catalogs, and ignores `SSL_CERT_FILE`/`CURL_CA_BUNDLE`.
+2. **Wrappers:** `zxtm/bin/uacme` and `uacme_hook` become small scripts; Ivanti's files stay as
+   `uacme.real` and `uacme_hook.real`. `uacme` adds `-a <vtm_acme_url>`. `uacme_hook` runs
+   Ivanti's hook, then copies a **tls-alpn-01** challenge certificate to the other members: only
+   the traffic manager holding the traffic IP answers the challenge, and it may not be the one
+   running uacme (vTM does not replicate those files, or files written into `conf/` directly).
+3. **Peer keys:** each member gets `/root/.ssh/uacme_peer`; the others accept it only from its
+   address(es) and only for `zxtm/bin/uacme_alpn_receive` (`put`/`del` of one challenge).
+
+An appliance upgrade restores Ivanti's files and drops the trust entry, so AAP reruns this
+weekly (Sunday 04:17); a run that finds everything in place changes nothing. Then, once, create
+the UACME account in the UI (or with the wrapper: `zxtm/bin/uacme -y -c zxtm/conf/uacme.d new`)
+so the account key is registered with step-ca.
+
+What the UI can issue: **one name per certificate, no wildcards**, and dns-01 only through
+Cloudflare. Use **TLS-ALPN-01** (vTM answers on 443 of a virtual server on the name's traffic IP;
+renews unattended within 30 days of expiry) or HTTP-01 (needs a port-80 virtual server and the
+challenge rule; never renewed unattended). Multi-name and wildcard certificates stay with
+hcp.yml / certificate.yml, which issue from step-ca directly.
+
+Tested 2026-12-02 on vtm01 + vtm02: a single-name certificate for the HCP cluster issued from the UI
+on vtm02, and from vtm01 while vtm02 held the VIP (the hook's copy to the peer answered it).
+
 ## What the appliance does, as found on 22.9r7
 
 - **Syslog** is an *action* attached to an *event type*, sent over UDP only, as RFC 5424:

@@ -1,0 +1,24 @@
+#!/bin/sh
+# Lab change (vtm-config acme.yml): forced command for the cluster peer's uacme_peer key.
+# "put IDENT" (tar of IDENT.cert.pem + IDENT.key.pem on stdin) or "del IDENT".
+ALPN=/opt/zeus/zxtm/internal/acme-tls-alpn
+set -- $SSH_ORIGINAL_COMMAND
+[ $# -eq 2 ] || { echo "usage: put|del IDENT" 1>&2; exit 1; }
+case "$2" in ""|*/*|*..*|-*) echo "unsafe identifier" 1>&2; exit 1 ;; esac
+printf '%s' "$2" | grep -Eq '^[A-Za-z0-9._-]+$' || { echo "unsafe identifier" 1>&2; exit 1; }
+case "$1" in
+    put)
+        mkdir -p "$ALPN" && chmod 755 "$ALPN" || exit 1
+        T=$(mktemp -d) || exit 1
+        if tar -C "$T" -xf - "$2.cert.pem" "$2.key.pem"; then
+            chmod 644 "$T/$2.cert.pem" "$T/$2.key.pem"
+            mv -f "$T/$2.cert.pem" "$T/$2.key.pem" "$ALPN/"; rc=$?
+        else
+            rc=1
+        fi
+        rm -rf "$T"; exit $rc ;;
+    del)
+        rm -f "$ALPN/$2.cert.pem" "$ALPN/$2.key.pem" ;;
+    *)
+        echo "usage: put|del IDENT" 1>&2; exit 1 ;;
+esac

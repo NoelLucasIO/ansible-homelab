@@ -91,6 +91,14 @@ vtm_admin_tls_restart: true
 vtm_ca_catalogs: [cas, admin_cas]
 vtm_ca_name: Lab                    # catalog entries: <name>-Root-CA.pem, <name>-Intermediate-CA.pem, <name>-Intermediate-CA.crl
 
+# --- vTM's ACME client pointed at the lab CA (acme.yml) -------------------------------------------
+# The UI's Let's Encrypt page and letsencrypt-renew call uacme without -a; acme.yml wraps uacme so
+# they use this directory instead, trusts the lab root in the appliance OS, and lets cluster
+# members hand tls-alpn-01 challenges to each other. Needs the lab root in the CA catalog (ca.yml).
+vtm_acme_url: ""                    # e.g. https://ca.example.com:9443/acme/acme/directory (required)
+vtm_acme_trust_name: "{{ vtm_ca_name | lower }}-root-ca.crt"   # file in /usr/local/share/ca-certificates
+vtm_zeushome: /opt/zeus
+
 # --- HCP behind vTM (hcp.yml) ----------------------------------------------------------------
 vtm_hcp_cluster: hcp01              # HCP system name; FQDN = <cluster>.<vtm_hcp_domain>
 vtm_hcp_domain: example.com

@@ -1,0 +1,36 @@
+---
+# One traffic manager (vtm_tm). Phase "keys": accept the other members' peer keys, each limited
+# to the receiver script and to that member's own address(es). Phase "probe" (after every member
+# has done "keys"): reach each peer's receiver; first contact records the peer's host key.
+- name: Peers of {{ vtm_tm }}
+  ansible.builtin.set_fact:
+    vtm_acme_peers: "{{ vtm_acme_pubs.keys() | reject('equalto', vtm_tm) | list }}"
+
+- name: On {{ vtm_tm }}
+  delegate_to: "{{ vtm_tm }}"
+  become: false
+  vars:
+    ansible_user: "{{ vtm_ssh_user }}"
+    vtm_acme_restrict: no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding
+  block:
+    - name: Accept each peer's key for the receiver only
+      when: vtm_acme_phase == 'keys'
+      ansible.builtin.lineinfile:
+        path: /root/.ssh/authorized_keys
+        regexp: ' uacme-peer@{{ item | regex_escape }}$'
+        line: >-
+          from="{{ vtm_acme_ips[item] | join(',') }}",command="{{ vtm_zeushome }}/zxtm/bin/uacme_alpn_receive",{{ vtm_acme_restrict }}
+          {{ vtm_acme_pubs[item] }}
+        owner: root
+        group: root
+        mode: "0600"
+      loop: "{{ vtm_acme_peers }}"
+
+    - name: Reach each peer's receiver
+      when: vtm_acme_phase == 'probe'
+      ansible.builtin.command:
+        cmd: >-
+          ssh -i /root/.ssh/uacme_peer -o BatchMode=yes -o ConnectTimeout=10
+          -o StrictHostKeyChecking=accept-new root@{{ item }} del probe.invalid
+      loop: "{{ vtm_acme_peers }}"
+      changed_when: false

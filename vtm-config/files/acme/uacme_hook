@@ -1,0 +1,24 @@
+#!/bin/sh
+# Lab change (vtm-config acme.yml): run Ivanti's hook (uacme_hook.real), then, for tls-alpn-01, copy the
+# challenge certificate to the other cluster members. Only the traffic manager holding the
+# traffic IP answers the challenge, and it may not be the one running uacme.
+# Arguments (from uacme): method type ident token auth
+D=$(cd "$(dirname "$0")" && pwd)
+"$D/uacme_hook.real" "$@"
+rc=$?
+[ "$rc" -eq 0 ] && [ "$2" = "tls-alpn-01" ] || exit "$rc"
+
+ZH=$(cd "$D/../.." && pwd)
+ALPN="$ZH/zxtm/internal/acme-tls-alpn"
+ME=$(hostname)
+for PEER in $(ls "$ZH/zxtm/conf/zxtms"); do
+    [ "$PEER" = "$ME" ] && continue
+    SSH="ssh -i /root/.ssh/uacme_peer -o BatchMode=yes -o ConnectTimeout=5 root@$PEER"
+    case "$1" in
+        begin)
+            tar -C "$ALPN" -cf - "$3.cert.pem" "$3.key.pem" | $SSH "put $3" ;;
+        done|failed)
+            $SSH "del $3" ;;
+    esac || echo "uacme_hook: could not sync the tls-alpn-01 challenge to $PEER" 1>&2
+done
+exit "$rc"

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Lab change (vtm-config acme.yml; {{ ansible_managed }}): vTM's UI and letsencrypt-renew call
+# uacme without -a, so it would use Let's Encrypt. Send it to the lab CA instead.
+# The original binary is uacme.real.
+ACME_URL={{ vtm_acme_url | quote }}
+exec "$(dirname "$0")/uacme.real" -a "$ACME_URL" "$@"

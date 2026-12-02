@@ -2,9 +2,10 @@
 # Syncs the project, then creates/updates in AAP (controller API, built-in modules only):
 #   * credential type "vTM API" (API user password, admin password, Splunk HEC token)
 #   * job templates "vTM platform", "vTM backup", "vTM certificate", "vTM CA", "vTM HCP" and
-#     "vTM HCP DNS", "vTM monitoring", with surveys
+#     "vTM HCP DNS", "vTM monitoring", "vTM ACME", with surveys
 #   * schedules: "vTM backup" daily; with vtm_pki_host set, "vTM certificate" weekly and "vTM CA"
-#     every 4 hours (step-ca's CRL lasts a day); "vTM HCP" weekly (certificate renewal, drift)
+#     every 4 hours (step-ca's CRL lasts a day); "vTM HCP" weekly (certificate renewal, drift);
+#     with vtm_acme_url set, "vTM ACME" weekly (re-applies it after an appliance upgrade)
 # Idempotent: rerun after changing site values to refresh survey defaults.
 #
 #   ansible-playbook vtm-config/playbooks/aap-setup.yml -e @site-vars.yml \
@@ -35,6 +36,7 @@
     aap_cert_rrule: "DTSTART;TZID=America/New_York:20260101T033700 RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=SU"
     aap_ca_rrule: "DTSTART;TZID=America/New_York:20260101T001300 RRULE:FREQ=HOURLY;INTERVAL=4"
     aap_hcp_rrule: "DTSTART;TZID=America/New_York:20260101T035700 RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=SU"
+    aap_acme_rrule: "DTSTART;TZID=America/New_York:20260101T041700 RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=SU"
   module_defaults:
     ansible.builtin.uri:
       user: "{{ aap_user }}"
@@ -195,6 +197,10 @@
           description: vTM SNMPv3 agent, snmp_exporter module, Prometheus scrape and alerts, Grafana dashboard
           survey: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-monitoring.yml.j2') | from_yaml }}"
           credentials: ["{{ aap_secrets_credential }}", "{{ aap_snmp_credential }}"]
+        - name: vTM ACME
+          playbook: vtm-config/playbooks/acme.yml
+          description: vTM's built-in ACME client (UI Let's Encrypt page) pointed at the lab CA, on every cluster member
+          survey: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-acme.yml.j2') | from_yaml }}"
       loop_control:
         loop_var: aap_jt
         label: "{{ aap_jt.name }}"
@@ -253,3 +259,14 @@
           vtm_hcp_nodes: "{{ vtm_hcp_nodes if vtm_hcp_nodes is string else vtm_hcp_nodes | join(' ') }}"
           vtm_pki_issued_dir: "{{ vtm_pki_issued_dir }}"
           vtm_hcp_vip_network: "{{ vtm_hcp_vip_network }}"
+
+    - name: Weekly ACME re-apply schedule (survives appliance upgrades)
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/aap_schedule.yml"
+      when: vtm_acme_url | length > 0
+      vars:
+        aap_sched_template: vTM ACME
+        aap_sched_name: "vTM ACME re-apply ({{ vtm_target }})"
+        aap_sched_rrule: "{{ aap_acme_rrule }}"
+        aap_sched_extra:
+          vtm_target: "{{ vtm_target }}"
+          vtm_acme_url: "{{ vtm_acme_url }}"
