@@ -11,6 +11,10 @@ npm_secret: CHANGE_ME
 # hcp-mcp
 hcp_mcp_data_password: CHANGE_ME           # HCP tenant user's password
 hcp_mcp_admin_password: CHANGE_ME          # HCP system user's password
+# Optional: per-cluster passwords where a cluster's account differs from the two above,
+# one <cluster>/<profile>=<password> per line (everything after the first '=' is the password)
+# hcp_mcp_cluster_password_lines: |
+#   hcp02/admin=CHANGE_ME
 hcp_mcp_data_token: CHANGE_ME              # bearer token for hcp-mcp.<domain>, 32+ characters
 hcp_mcp_admin_token: CHANGE_ME             # bearer token for hcp-mcp-admin.<domain>, 32+, different
 # Optional: initial admin password for tenants created through create_tenant (forced change at first login)

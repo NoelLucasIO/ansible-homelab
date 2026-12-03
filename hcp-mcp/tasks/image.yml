@@ -63,15 +63,27 @@
       value: "{{ hcp_mcp_data_token }}"
     - name: "{{ hcp_mcp_name }}-admin-token"
       value: "{{ hcp_mcp_admin_token }}"
-    - name: "{{ hcp_mcp_name }}-data-env"
-      value: "{{ lookup('ansible.builtin.template', playbook_dir | dirname ~ '/templates/hcp.env.j2', template_vars={'p': 'data'}) }}"
-    - name: "{{ hcp_mcp_name }}-admin-env"
-      value: "{{ lookup('ansible.builtin.template', playbook_dir | dirname ~ '/templates/hcp.env.j2', template_vars={'p': 'admin'}) }}"
   loop_control: { label: "{{ item.name }}" }
   become: true
   become_user: "{{ hcp_mcp_owner }}"
   environment: "{{ hcp_mcp_user_env }}"
   register: hcp_mcp_secrets
+  no_log: true
+
+# One HCP credential file per profile per cluster: <name>-<profile>-<cluster>-env.
+- name: Podman secrets, HCP credential files
+  containers.podman.podman_secret:
+    name: "{{ hcp_mcp_name }}-{{ item.0 }}-{{ item.1.name }}-env"
+    data: "{{ lookup('ansible.builtin.template', playbook_dir | dirname ~ '/templates/hcp.env.j2',
+              template_vars={'p': item.0, 'c': item.1}) }}"
+    state: present
+  loop: "{{ hcp_mcp_profiles | map(attribute='name') | product(hcp_mcp_clusters) | list }}"
+  loop_control: { label: "{{ hcp_mcp_name }}-{{ item.0 }}-{{ item.1.name }}-env" }
+  when: item.0 in item.1.get('profiles', [item.0])
+  become: true
+  become_user: "{{ hcp_mcp_owner }}"
+  environment: "{{ hcp_mcp_user_env }}"
+  register: hcp_mcp_env_secrets
   no_log: true
 
 # Optional: lets create_tenant work (admin_password_ref=HCP_MCP_TENANT_PW_DEFAULT). New tenant

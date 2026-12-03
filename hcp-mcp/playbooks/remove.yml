@@ -67,7 +67,9 @@
       containers.podman.podman_secret:
         name: "{{ hcp_mcp_name }}-{{ item.0 }}-{{ item.1 }}"
         state: absent
-      loop: "{{ hcp_mcp_profiles | map(attribute='name') | product(['token', 'env']) | list }}"
+      loop: "{{ hcp_mcp_profiles | map(attribute='name')
+                | product(['token', 'env'] + (hcp_mcp_clusters | map(attribute='name') | map('regex_replace', '$', '-env') | list))
+                | list }}"
       become: true
       become_user: "{{ hcp_mcp_owner }}"
       environment: "{{ hcp_mcp_user_env }}"

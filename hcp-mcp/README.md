@@ -42,7 +42,9 @@ Prometheus and Grafana Quadlets (as in `vigil/` and `cairn/`).
    hcp_mcp_domain: example.com
    hcp_mcp_ip: 192.0.2.45                    # = npm_ip
    hcp_mcp_src_version: hcp-mcp-v0.1.0       # Utilities tag or full commit SHA
-   hcp_mcp_hcp_domain: hcp.example.com
+   hcp_mcp_clusters:                         # the first is the tools' default
+     - {name: hcp01, domain: hcp01.example.com}
+     - {name: hcp02, domain: hcp02.example.com}
    hcp_mcp_data_user: <tenant user>
    hcp_mcp_data_tenant: <tenant>
    hcp_mcp_data_write_allowlist: [dev]
@@ -51,6 +53,20 @@ Prometheus and Grafana Quadlets (as in `vigil/` and `cairn/`).
 
    `hcp_mcp_data_hash` / `hcp_mcp_admin_hash` (default `sha256`) must match each account's
    password hash scheme; a mismatch is a failed login.
+
+   **More than one cluster.** Each server gets one credential file per cluster, and tools take
+   `cluster="hcp02"` to reach a cluster other than the first. A cluster entry can override the
+   profile-wide values for that cluster: `data_user`, `data_tenant`, `data_write_allowlist`,
+   `data_hash`, `admin_user`, `admin_hash`, `verify_tls`. The data server holds one tenant per
+   entry: for a second tenant on the same cluster, add another entry with the same domain,
+   `data_tenant: <tenant>` and `profiles: [data]`. A tenant user replicated with its tenant
+   usually has the same password on both clusters, but system users don't replicate. Where a
+   cluster's password differs, give it as one `<cluster>/<profile>=<password>` line in
+   `hcp_mcp_cluster_password_lines`: in AAP, the credential `homelab-hcp-mcp-clusters` (created
+   empty by `aap-setup.yml`, filled in the AAP UI); on the CLI, the vault. Everything after the
+   first `=` is the password, so it needs no quoting. Before anything is built, the deploy checks that every cluster's admin
+   endpoint and tenant host presents a certificate the servers will accept. That check sends no
+   credentials, so it can't count as a failed login.
 
 2. Secrets: both HCP passwords, and two different bearer tokens
    (`python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`).

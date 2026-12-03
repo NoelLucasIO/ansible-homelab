@@ -46,23 +46,76 @@
 
 # hcp.env writes passwords unquoted: leading/trailing whitespace or a whitespace+'#' would be cut,
 # and a cut password is a failed login on the first call.
-- name: HCP passwords survive the credential file
+- name: Clusters are listed, with unique names usable in environment variable names
   ansible.builtin.assert:
     that:
-      - lookup('vars', item) == lookup('vars', item) | trim
-      - lookup('vars', item) is not search('\s#')
-      - lookup('vars', item) is not search('[\r\n]')
-    fail_msg: "{{ item }} has leading/trailing whitespace, a newline, or whitespace before '#'; change the HCP password."
+      - hcp_mcp_clusters | length > 0
+      - hcp_mcp_clusters | map(attribute='name') | unique | length == hcp_mcp_clusters | length
+      - hcp_mcp_clusters | rejectattr('name', 'match', '^[a-z][a-z0-9]{0,15}$') | list | length == 0
+      - hcp_mcp_clusters | selectattr('domain', 'undefined') | list | length == 0
+    fail_msg: "Each hcp_mcp_clusters entry needs a unique name (lowercase letters and digits, e.g. hcp02) and a domain."
     quiet: true
-  loop: [hcp_mcp_data_password, hcp_mcp_admin_password]
+
+- name: A cluster's profiles, when given, name real profiles
+  ansible.builtin.assert:
+    that: item.profiles | difference(hcp_mcp_profiles | map(attribute='name')) | length == 0
+    fail_msg: "Cluster {{ item.name }}: profiles {{ item.profiles }} must be from {{ hcp_mcp_profiles | map(attribute='name') }}."
+    quiet: true
+  loop: "{{ hcp_mcp_clusters | selectattr('profiles', 'defined') | list }}"
+  loop_control: { label: "{{ item.name }}" }
+
+# Only the keys are checked and shown here, never the passwords.
+- name: Per-cluster password lines are "<cluster>/<profile>=<password>", one per key
+  ansible.builtin.assert:
+    that:
+      - hcp_mcp_cluster_pw_lines | reject('match', '^\\s*[a-z][a-z0-9]{0,15}/(data|admin)\\s*=.') | list | length == 0
+      - hcp_mcp_cluster_pw_map | length == hcp_mcp_cluster_pw_lines | length
+    fail_msg: >-
+      hcp_mcp_cluster_password_lines: each line must be <cluster>/<profile>=<password>, with each
+      cluster/profile given once. Keys found: {{ hcp_mcp_cluster_pw_map.keys() | list | join(', ') }}
+    quiet: true
+
+- name: Each per-cluster password is for a configured cluster and one of its profiles
+  vars:
+    hcp_mcp_k_cluster: "{{ item.split('/')[0] }}"
+    hcp_mcp_k_profile: "{{ item.split('/')[1] }}"
+  ansible.builtin.assert:
+    that:
+      - hcp_mcp_k_cluster in hcp_mcp_clusters | map(attribute='name')
+      - hcp_mcp_k_profile in (hcp_mcp_clusters | selectattr('name', 'equalto', hcp_mcp_k_cluster) | first
+                              | default({})).get('profiles', hcp_mcp_profiles | map(attribute='name') | list)
+    fail_msg: "Password line {{ item }}: no such cluster, or that cluster isn't given to the {{ hcp_mcp_k_profile }} server."
+    quiet: true
+  loop: "{{ hcp_mcp_cluster_pw_map.keys() | list }}"
+
+- name: HCP passwords survive the credential file (each profile on each cluster)
+  vars:
+    hcp_mcp_pw: >-
+      {{ hcp_mcp_cluster_pw_map.get(item.1.name ~ '/' ~ item.0)
+         or lookup('vars', 'hcp_mcp_' ~ item.0 ~ '_password') }}
+  ansible.builtin.assert:
+    that:
+      - hcp_mcp_pw | length > 0
+      - hcp_mcp_pw == hcp_mcp_pw | trim
+      - hcp_mcp_pw is not search('\s#')
+      - hcp_mcp_pw is not search('[\r\n]')
+    fail_msg: >-
+      The {{ item.0 }} password for cluster {{ item.1.name }} is empty or has leading/trailing whitespace,
+      a newline, or whitespace before '#'; change the HCP password.
+    quiet: true
+  loop: "{{ hcp_mcp_profiles | map(attribute='name') | product(hcp_mcp_clusters) | list }}"
+  loop_control: { label: "{{ item.0 }}/{{ item.1.name }}" }
+  when: item.0 in item.1.get('profiles', [item.0])
   no_log: true
 
 - name: Hash schemes are sha256 or md5
   ansible.builtin.assert:
-    that:
-      - hcp_mcp_data_hash in ['sha256', 'md5']
-      - hcp_mcp_admin_hash in ['sha256', 'md5']
+    that: (item.1.get(item.0 ~ '_hash') or lookup('vars', 'hcp_mcp_' ~ item.0 ~ '_hash')) in ['sha256', 'md5']
+    fail_msg: "The {{ item.0 }} hash for cluster {{ item.1.name }} must be sha256 or md5."
     quiet: true
+  loop: "{{ hcp_mcp_profiles | map(attribute='name') | product(hcp_mcp_clusters) | list }}"
+  loop_control: { label: "{{ item.0 }}/{{ item.1.name }}" }
+  when: item.0 in item.1.get('profiles', [item.0])
 
 # hcp-mcp*.<domain> point at NPM, and NPM reaches the servers on loopback.
 - name: NPM runs on the hcp-mcp host
@@ -82,6 +135,37 @@
     that: hcp_mcp_ca_bundle | length == 0 or hcp_mcp_ca_stat.stat.exists
     fail_msg: "hcp_mcp_ca_bundle {{ hcp_mcp_ca_bundle }} doesn't exist on {{ inventory_hostname }}."
     quiet: true
+
+# A TLS handshake with each endpoint the servers use, trusting what the containers will trust.
+# No credentials are sent, so this can't count as a failed login.
+- name: HCP endpoints present a certificate the servers will accept
+  vars:
+    hcp_mcp_tls_url: >-
+      {{ ('https://admin.' ~ item.1.domain ~ ':9090/mapi/') if item.0 == 'admin'
+         else ('https://' ~ (item.1.get('data_tenant') or hcp_mcp_data_tenant) ~ '.' ~ item.1.domain ~ '/') }}
+  ansible.builtin.uri:
+    url: "{{ hcp_mcp_tls_url | trim }}"
+    method: GET
+    validate_certs: "{{ item.1.get('verify_tls', hcp_mcp_verify_tls) | bool }}"
+    ca_path: "{{ hcp_mcp_ca_bundle if hcp_mcp_ca_bundle | length > 0 else omit }}"
+    timeout: 10
+    status_code: [200]               # anything else is fine too: only status -1 (no TLS) fails below
+  loop: "{{ hcp_mcp_profiles | map(attribute='name') | product(hcp_mcp_clusters) | list }}"
+  loop_control: { label: "{{ item.0 }}/{{ item.1.name }}: {{ hcp_mcp_tls_url | trim }}" }
+  when: item.0 in item.1.get('profiles', [item.0])
+  register: hcp_mcp_tls
+  failed_when: false
+
+- name: TLS check passed
+  ansible.builtin.assert:
+    that: item.status | default(-1) > 0
+    fail_msg: >-
+      {{ item.url | default(item.item.1.domain) }} ({{ item.item.0 }} profile, cluster {{ item.item.1.name }}):
+      {{ item.msg | default('no answer') }}. Check that a SAN on the certificate covers this host name and
+      that it chains to {{ hcp_mcp_ca_bundle }}.
+    quiet: true
+  loop: "{{ hcp_mcp_tls.results | rejectattr('skipped', 'defined') | list }}"
+  loop_control: { label: "{{ item.item.0 }}/{{ item.item.1.name }}" }
 
 - name: Podman version
   ansible.builtin.command: podman version --format '{{ "{{" }}.Client.Version{{ "}}" }}'

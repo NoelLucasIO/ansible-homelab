@@ -11,7 +11,9 @@ all:
     hcp_mcp_domain: example.com
     hcp_mcp_ip: 192.0.2.45
     hcp_mcp_src_version: CHANGE_ME           # Utilities tag or full commit SHA
-    hcp_mcp_hcp_domain: hcp.example.com
+    hcp_mcp_clusters:                        # the first is the tools' default
+      - {name: hcp01, domain: hcp01.example.com}
+      - {name: hcp02, domain: hcp02.example.com}
     hcp_mcp_data_user: CHANGE_ME
     hcp_mcp_data_tenant: CHANGE_ME
     hcp_mcp_data_write_allowlist: [dev]

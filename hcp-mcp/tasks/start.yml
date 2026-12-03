@@ -8,6 +8,7 @@
     state: >-
       {{ 'restarted' if (item.1.status.ActiveState | default('') == 'active'
                          and (item.2 is changed or hcp_mcp_image_build is changed or hcp_mcp_secrets is changed
+                              or hcp_mcp_env_secrets is changed
                               or hcp_mcp_tenant_pw_secret is changed))
          else 'started' }}
   loop: "{{ hcp_mcp_profiles | zip(hcp_mcp_state.results, hcp_mcp_units.results) | list }}"
@@ -26,3 +27,15 @@
   until: hcp_mcp_health.status == 200 and hcp_mcp_health.json.profile == item.name
   retries: 30
   delay: 4
+
+# Before multi-cluster support each profile had one <name>-<profile>-env secret. The units no
+# longer reference it once restarted above.
+- name: Retire the single-cluster credential secrets
+  containers.podman.podman_secret:
+    name: "{{ hcp_mcp_name }}-{{ item.name }}-env"
+    state: absent
+  loop: "{{ hcp_mcp_profiles }}"
+  loop_control: { label: "{{ hcp_mcp_name }}-{{ item.name }}-env" }
+  become: true
+  become_user: "{{ hcp_mcp_owner }}"
+  environment: "{{ hcp_mcp_user_env }}"

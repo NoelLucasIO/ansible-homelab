@@ -15,8 +15,16 @@ Environment=HCP_MCP_PROFILE={{ p.name }}
 Environment=HCP_MCP_BIND={{ hcp_mcp_bind }}
 Environment=HCP_MCP_PORT={{ p.port }}
 Environment=HCP_MCP_ALLOWED_HOSTS={{ p.fqdn }}
-Environment=HCP_MCP_CLUSTERS=lab
-Environment=HCP_MCP_LAB_ENV=/run/secrets/hcp.env
+# One credential file per cluster; the first cluster is the tools' default. An entry with
+# profiles: [...] is given only to those servers.
+{% set hcp_mcp_mine = [] %}
+{% for c in hcp_mcp_clusters if p.name in c.get('profiles', [p.name]) %}
+{%   set _ = hcp_mcp_mine.append(c) %}
+{% endfor %}
+Environment=HCP_MCP_CLUSTERS={{ hcp_mcp_mine | map(attribute='name') | join(',') }}
+{% for c in hcp_mcp_mine %}
+Environment=HCP_MCP_{{ c.name | upper }}_ENV=/run/secrets/hcp-{{ c.name }}.env
+{% endfor %}
 # The auth latch survives restarts here, so a restart can't spend another failed login.
 Environment=HCP_MCP_STATE_DIR=/var/lib/hcp-mcp
 Volume={{ hcp_mcp_name }}-{{ p.name }}-state:/var/lib/hcp-mcp:U
@@ -24,7 +32,9 @@ Volume={{ hcp_mcp_name }}-{{ p.name }}-state:/var/lib/hcp-mcp:U
 Volume={{ hcp_mcp_ca_bundle }}:/etc/hcp-mcp/ca.pem:ro
 {% endif %}
 Secret={{ hcp_mcp_name }}-{{ p.name }}-token,type=env,target=HCP_MCP_TOKEN
-Secret={{ hcp_mcp_name }}-{{ p.name }}-env,type=mount,target=hcp.env,mode=0400,uid=1001
+{% for c in hcp_mcp_mine %}
+Secret={{ hcp_mcp_name }}-{{ p.name }}-{{ c.name }}-env,type=mount,target=hcp-{{ c.name }}.env,mode=0400,uid=1001
+{% endfor %}
 {% if p.name == 'admin' and hcp_mcp_tenant_admin_password | default('') | length > 0 %}
 # Initial password for tenants created with create_tenant(admin_password_ref=HCP_MCP_TENANT_PW_DEFAULT)
 Secret={{ hcp_mcp_name }}-admin-tenant-pw,type=env,target=HCP_MCP_TENANT_PW_DEFAULT

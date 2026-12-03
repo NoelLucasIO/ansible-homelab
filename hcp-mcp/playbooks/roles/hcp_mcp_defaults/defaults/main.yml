@@ -23,7 +23,24 @@ hcp_mcp_profiles:
     port: 8712
     expect_tool: capacity_report
 
-# --- The HCP cluster ("lab"; one cluster per deployment for now) -----------------------
+# --- The HCP clusters -------------------------------------------------------------------
+# Each server profile gets one credential file per cluster; the first cluster is the tools'
+# default and the others are reached with cluster="<name>". name: lowercase letters and digits.
+# Optional per-cluster keys override the profile-wide values below: data_user, data_tenant,
+# data_write_allowlist, data_hash, admin_user, admin_hash, verify_tls, and profiles: [data] to give
+# the entry to one server only (e.g. a second tenant on the same cluster). A password comes from
+# hcp_mcp_cluster_password_lines when it has a line for that cluster and profile, else from
+# hcp_mcp_<profile>_password.
+hcp_mcp_clusters:
+  - name: lab
+    domain: "{{ hcp_mcp_hcp_domain }}"
+# Secret: one "<cluster>/<profile>=<password>" per line, e.g. "hcp02/admin=...". Everything after
+# the first '=' is the password, so it needs no quoting. In AAP: credential homelab-hcp-mcp-clusters.
+hcp_mcp_cluster_password_lines: ""
+hcp_mcp_cluster_pw_lines: "{{ (hcp_mcp_cluster_password_lines | string).splitlines() | reject('match', '^\\s*$') | list }}"
+hcp_mcp_cluster_pw_map: >-
+  {{ dict(hcp_mcp_cluster_pw_lines | map('regex_replace', '=.*$', '') | map('trim')
+          | zip(hcp_mcp_cluster_pw_lines | map('regex_replace', '^[^=]*=', ''))) }}
 hcp_mcp_hcp_domain: hcp.example.com        # HCP cluster domain: <tenant>.<this>, admin.<this>:9090
 hcp_mcp_data_user: CHANGE_ME               # tenant-level user (password: hcp_mcp_data_password)
 hcp_mcp_data_tenant: CHANGE_ME

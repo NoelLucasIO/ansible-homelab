@@ -35,12 +35,13 @@
     aap_project: ansible-homelab
     aap_inventory: homelab
     aap_machine_credential: homelab-ssh
-    hcp_mcp_aap_credentials: [homelab-secrets, homelab-hcp-mcp]
-    aap_optional_credentials: [homelab-hcp-mcp]
+    hcp_mcp_aap_credentials: [homelab-secrets, homelab-hcp-mcp, homelab-hcp-mcp-clusters]
+    aap_optional_credentials: [homelab-hcp-mcp, homelab-hcp-mcp-clusters]
     hcp_mcp_secrets_type: HCP MCP secrets
+    hcp_mcp_cluster_pw_type: HCP MCP cluster passwords
     hcp_mcp_aap_host: "{{ hcp_mcp_host }}"
     aap_ee: ""
-    hcp_mcp_site_keys: [hcp_mcp_owner, hcp_mcp_ip, hcp_mcp_domain, hcp_mcp_host, hcp_mcp_hcp_domain,
+    hcp_mcp_site_keys: [hcp_mcp_owner, hcp_mcp_ip, hcp_mcp_domain, hcp_mcp_host, hcp_mcp_hcp_domain, hcp_mcp_clusters,
                         hcp_mcp_data_user, hcp_mcp_data_tenant, hcp_mcp_data_write_allowlist, hcp_mcp_admin_user,
                         hcp_mcp_data_hash, hcp_mcp_admin_hash, hcp_mcp_verify_tls,
                         hcp_mcp_prom_config, hcp_mcp_grafana_provisioning, hcp_mcp_grafana_folder]
@@ -177,6 +178,55 @@
       when: hcp_mcp_data_pw_in | length > 0
       changed_when: true
       no_log: true
+
+    # Per-cluster passwords live in their own optional credential: AAP refuses to change the fields
+    # of a credential type that credentials already use. It is created empty and never overwritten
+    # here; fill it in the AAP UI (Credentials > homelab-hcp-mcp-clusters), one line per account:
+    # <cluster>/<profile>=<password>.
+    - name: Credential type exists? {{ hcp_mcp_cluster_pw_type }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credential_types/?name={{ hcp_mcp_cluster_pw_type | urlencode }}"
+      register: hcp_mcp_cpt_q
+
+    - name: Create credential type {{ hcp_mcp_cluster_pw_type }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credential_types/"
+        method: POST
+        body:
+          name: "{{ hcp_mcp_cluster_pw_type }}"
+          description: hcp-mcp passwords for clusters whose accounts differ from the profile-wide ones
+          kind: cloud
+          inputs:
+            fields:
+              - id: hcp_mcp_cluster_password_lines
+                label: "Per-cluster passwords, one <cluster>/<profile>=<password> per line"
+                type: string
+                multiline: true
+                secret: true
+          injectors:
+            extra_vars:
+              hcp_mcp_cluster_password_lines: !unsafe "{{ hcp_mcp_cluster_password_lines }}"
+      register: hcp_mcp_cpt_new
+      when: hcp_mcp_cpt_q.json.count == 0
+      changed_when: true
+
+    - name: Credential exists? homelab-hcp-mcp-clusters
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credentials/?name=homelab-hcp-mcp-clusters"
+      register: hcp_mcp_ccred_q
+
+    - name: Create homelab-hcp-mcp-clusters (empty; fill it in the AAP UI)
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credentials/"
+        method: POST
+        body:
+          name: homelab-hcp-mcp-clusters
+          description: "hcp-mcp per-cluster passwords: one <cluster>/<profile>=<password> per line"
+          credential_type: "{{ (hcp_mcp_cpt_new.json.id if hcp_mcp_cpt_q.json.count == 0 else hcp_mcp_cpt_q.json.results[0].id) | int }}"
+          organization: "{{ aap_ids.results[0].json.results[0].organization | int }}"
+          inputs: {}
+      when: hcp_mcp_ccred_q.json.count == 0
+      changed_when: true
 
     # --- Job templates --------------------------------------------------------------
     - name: Execution environment id
