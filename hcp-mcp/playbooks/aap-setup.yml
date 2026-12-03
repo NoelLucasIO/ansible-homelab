@@ -42,7 +42,8 @@
     aap_ee: ""
     hcp_mcp_site_keys: [hcp_mcp_owner, hcp_mcp_ip, hcp_mcp_domain, hcp_mcp_host, hcp_mcp_hcp_domain,
                         hcp_mcp_data_user, hcp_mcp_data_tenant, hcp_mcp_data_write_allowlist, hcp_mcp_admin_user,
-                        hcp_mcp_grafana_folder]
+                        hcp_mcp_data_hash, hcp_mcp_admin_hash, hcp_mcp_verify_tls,
+                        hcp_mcp_prom_config, hcp_mcp_grafana_provisioning, hcp_mcp_grafana_folder]
     hcp_mcp_site: >-
       {{ dict(hcp_mcp_site_keys | zip(query('ansible.builtin.vars', *hcp_mcp_site_keys))) }}
   module_defaults:
