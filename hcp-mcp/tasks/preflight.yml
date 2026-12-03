@@ -15,11 +15,23 @@
     quiet: true
   loop: [hcp_mcp_owner, hcp_mcp_src_version, hcp_mcp_data_user, hcp_mcp_data_tenant, hcp_mcp_admin_user]
 
-# A branch would make "the same deploy" build different code from one run to the next.
+# A branch would make "the same deploy" build different code from one run to the next, and a
+# pattern can't tell a tag from a branch: a full SHA is accepted as is, anything else must exist
+# as a tag in the repository.
+# The git module has no ls-remote mode.
+- name: Is hcp_mcp_src_version a tag in the repository?  # noqa: command-instead-of-module
+  ansible.builtin.command:
+    argv: [git, ls-remote, --tags, "{{ hcp_mcp_src_repo }}", "refs/tags/{{ hcp_mcp_src_version }}"]
+  register: hcp_mcp_tag
+  changed_when: false
+  when: hcp_mcp_src_version is not match('^[0-9a-f]{40}$')
+
 - name: Source is pinned to a tag or full commit
   ansible.builtin.assert:
-    that: hcp_mcp_src_version is match('^([0-9a-f]{40}|v?[0-9][0-9A-Za-z.\-]*)$')
-    fail_msg: "hcp_mcp_src_version must be a tag (e.g. hcp-mcp-v0.1.0) or a full 40-character commit SHA."
+    that: hcp_mcp_src_version is match('^[0-9a-f]{40}$') or hcp_mcp_tag.stdout | trim | length > 0
+    fail_msg: >-
+      hcp_mcp_src_version '{{ hcp_mcp_src_version }}' is neither a full 40-character commit SHA nor a tag
+      in {{ hcp_mcp_src_repo }} (branches aren't allowed).
     quiet: true
 
 - name: Tokens are long enough and differ per profile
