@@ -27,11 +27,12 @@
       "fieldConfig": { "defaults": { "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 1 } ] } } },
       "options": { "colorMode": "background", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } } },
 
-    { "type": "stat", "title": "Oldest last success", "gridPos": { "x": 6, "y": 0, "w": 4, "h": 4 },
+    { "type": "stat", "title": "Most overdue (of allowed age)", "gridPos": { "x": 6, "y": 0, "w": 4, "h": 4 },
+      "description": "Highest age of a job's last success as a share of its limit: {% endraw %}{{ pbs_stale_hours }}{% raw %} h for nightly backups, {% endraw %}{{ pbs_restore_stale_days }}{% raw %} days for the weekly restore test. 100 % = its stale alert fires.",
       "datasource": { "type": "prometheus", "uid": "${prom}" },
-      "targets": [ { "expr": "max(time() - pbs_backup_last_success_timestamp_seconds)", "refId": "A" } ],
-      "fieldConfig": { "defaults": { "unit": "s",
-        "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "orange", "value": 93600 }, { "color": "red", "value": 108000 } ] } } },
+      "targets": [ { "expr": "max(max by (instance, kind, target) ((time() - pbs_backup_last_success_timestamp_seconds{kind!=\"restore\"}) / {% endraw %}{{ (pbs_stale_hours | int) * 3600 }}{% raw %}) or max by (instance, kind, target) ((time() - pbs_backup_last_success_timestamp_seconds{kind=\"restore\"}) / {% endraw %}{{ (pbs_restore_stale_days | int) * 86400 }}{% raw %}))", "refId": "A" } ],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "decimals": 0,
+        "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "orange", "value": 0.85 }, { "color": "red", "value": 1 } ] } } },
       "options": { "colorMode": "value", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } } },
 
     { "type": "bargauge", "title": "Datastore used", "gridPos": { "x": 10, "y": 0, "w": 8, "h": 4 },
@@ -50,6 +51,7 @@
       "datasource": { "type": "prometheus", "uid": "${prom}" },
       "targets": [
         { "expr": "max by (instance, kind, target) (time() - pbs_backup_last_success_timestamp_seconds)", "format": "table", "instant": true, "refId": "AGE" },
+        { "expr": "max by (instance, kind, target) ((time() - pbs_backup_last_success_timestamp_seconds{kind!=\"restore\"}) / {% endraw %}{{ (pbs_stale_hours | int) * 3600 }}{% raw %}) or max by (instance, kind, target) ((time() - pbs_backup_last_success_timestamp_seconds{kind=\"restore\"}) / {% endraw %}{{ (pbs_restore_stale_days | int) * 86400 }}{% raw %})", "format": "table", "instant": true, "refId": "DUE" },
         { "expr": "max by (instance, kind, target) (pbs_backup_last_exit_code)", "format": "table", "instant": true, "refId": "EXIT" },
         { "expr": "max by (instance, kind, target) (pbs_backup_duration_seconds)", "format": "table", "instant": true, "refId": "DUR" }
       ],
@@ -57,13 +59,14 @@
         { "id": "merge" },
         { "id": "organize", "options": {
           "excludeByName": { "Time": true, "__name__": true, "job": true },
-          "renameByName": { "Value #AGE": "Since last success", "Value #EXIT": "Last exit", "Value #DUR": "Last duration", "kind": "Kind", "target": "Target", "instance": "Host" } } }
+          "renameByName": { "Value #AGE": "Since last success", "Value #DUE": "Of allowed age", "Value #EXIT": "Last exit", "Value #DUR": "Last duration", "kind": "Kind", "target": "Target", "instance": "Host" } } }
       ],
       "fieldConfig": { "defaults": {},
         "overrides": [
-          { "matcher": { "id": "byName", "options": "Since last success" }, "properties": [ { "id": "unit", "value": "s" },
+          { "matcher": { "id": "byName", "options": "Since last success" }, "properties": [ { "id": "unit", "value": "s" } ] },
+          { "matcher": { "id": "byName", "options": "Of allowed age" }, "properties": [ { "id": "unit", "value": "percentunit" }, { "id": "decimals", "value": 0 },
             { "id": "custom.cellOptions", "value": { "type": "color-background" } },
-            { "id": "thresholds", "value": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "orange", "value": 93600 }, { "color": "red", "value": 108000 } ] } } ] },
+            { "id": "thresholds", "value": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "orange", "value": 0.85 }, { "color": "red", "value": 1 } ] } } ] },
           { "matcher": { "id": "byName", "options": "Last exit" }, "properties": [
             { "id": "custom.cellOptions", "value": { "type": "color-text" } },
             { "id": "thresholds", "value": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 1 } ] } } ] },
