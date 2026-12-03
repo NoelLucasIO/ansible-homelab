@@ -9,20 +9,34 @@
     group: "{{ hcp_mcp_owner }}"
     mode: "0750"
 
-- name: Check out Utilities at {{ hcp_mcp_src_version }}
-  ansible.builtin.git:
-    repo: "{{ hcp_mcp_src_repo }}"
-    dest: "{{ hcp_mcp_build_dir }}"
-    version: "{{ hcp_mcp_src_version }}"
-    depth: 1
-    force: true
+# Plain git rather than the git module: on a re-run against an existing shallow checkout of a
+# tag, the module fails ('NoneType' object has no attribute 'startswith'). Fetching the one ref
+# works the same for a tag or a full SHA, on first run and re-runs.
+- name: Check out Utilities at {{ hcp_mcp_src_version }}  # noqa: command-instead-of-module
+  ansible.builtin.shell: |
+    set -euo pipefail
+    d={{ hcp_mcp_build_dir | quote }}
+    [ -d "$d/.git" ] || git init -q "$d"
+    before=$(git -C "$d" rev-parse -q --verify HEAD || echo none)
+    git -C "$d" fetch -q --depth 1 --force {{ hcp_mcp_src_repo | quote }} {{ hcp_mcp_src_ref | quote }}
+    git -C "$d" checkout -q --force --detach FETCH_HEAD
+    git -C "$d" clean -q -f -d -x
+    echo "$before $(git -C "$d" rev-parse HEAD)"
+  args:
+    executable: /bin/bash
+    chdir: /
+  vars:
+    hcp_mcp_src_ref: >-
+      {{ hcp_mcp_src_version if hcp_mcp_src_version is match('^[0-9a-f]{40}$')
+         else 'refs/tags/' ~ hcp_mcp_src_version }}
   become: true
   become_user: "{{ hcp_mcp_owner }}"
   register: hcp_mcp_src
+  changed_when: hcp_mcp_src.stdout.split()[0] != hcp_mcp_src.stdout.split()[1]
 
 - name: Image name
   ansible.builtin.set_fact:
-    hcp_mcp_image: "{{ hcp_mcp_image_repo }}:{{ hcp_mcp_src.after[:12] }}"
+    hcp_mcp_image: "{{ hcp_mcp_image_repo }}:{{ hcp_mcp_src.stdout.split()[1][:12] }}"
 
 - name: Build the image (rootless), {{ hcp_mcp_image }}
   containers.podman.podman_image:
