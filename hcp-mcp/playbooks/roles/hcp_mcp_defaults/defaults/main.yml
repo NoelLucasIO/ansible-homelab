@@ -44,7 +44,8 @@ hcp_mcp_bind: 127.0.0.1
 hcp_mcp_min_podman: "5.0"
 
 # --- Image, built on the host from the pinned source (no registry) ---------------------
-hcp_mcp_base_image: registry.access.redhat.com/ubi10/python-312-minimal:latest
+# Same digest pin as Utilities/hcp-mcp/Containerfile; bump both together.
+hcp_mcp_base_image: registry.access.redhat.com/ubi10/python-312-minimal@sha256:8029c17e3c39ab2ee2a4ac22538ea3f3dd361343ea279a8f39bb0637944955c1
 hcp_mcp_image_repo: localhost/hcp-mcp
 hcp_mcp_build_dir: "{{ hcp_mcp_home | default('/home/' ~ hcp_mcp_owner) }}/.local/share/hcp-mcp/src"
 
