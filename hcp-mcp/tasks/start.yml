@@ -1,0 +1,28 @@
+---
+# Quadlet units are generated, so they can't be "enabled": [Install] WantedBy= does that.
+# /health makes no HCP call, so starting never spends a login attempt.
+- name: Start each server, or restart it when its unit, the image or the secrets changed
+  ansible.builtin.systemd_service:
+    name: "{{ hcp_mcp_name }}-{{ item.0.name }}.service"
+    scope: user
+    state: >-
+      {{ 'restarted' if (item.1.status.ActiveState | default('') == 'active'
+                         and (item.2 is changed or hcp_mcp_image_build is changed or hcp_mcp_secrets is changed
+                              or hcp_mcp_tenant_pw_secret is changed))
+         else 'started' }}
+  loop: "{{ hcp_mcp_profiles | zip(hcp_mcp_state.results, hcp_mcp_units.results) | list }}"
+  loop_control: { label: "{{ item.0.name }}" }
+  become: true
+  become_user: "{{ hcp_mcp_owner }}"
+  environment: "{{ hcp_mcp_user_env }}"
+
+- name: Wait for /health
+  ansible.builtin.uri:
+    url: "http://{{ hcp_mcp_bind }}:{{ item.port }}/health"
+    return_content: true
+  loop: "{{ hcp_mcp_profiles }}"
+  loop_control: { label: "{{ item.name }}" }
+  register: hcp_mcp_health
+  until: hcp_mcp_health.status == 200 and hcp_mcp_health.json.profile == item.name
+  retries: 30
+  delay: 4

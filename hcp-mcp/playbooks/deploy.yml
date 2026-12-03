@@ -1,0 +1,42 @@
+---
+# Deploy (or update) hcp-mcp: two MCP servers for Hitachi Content Platform, one per profile
+# (data: tenant account; admin: system account), as rootless Quadlets on the Podman host,
+# published by NPM at https://hcp-mcp.<domain>/mcp and https://hcp-mcp-admin.<domain>/mcp
+# (LAN-only, bearer token). The server code comes from NoelLucasIO/Utilities at a pinned ref.
+#   ansible-playbook playbooks/deploy.yml -e @../site-vars.yml --ask-vault-pass -K
+#   Only part of it:  --tags image,start   |   --tags dns   |   --tags verify
+- name: Deploy hcp-mcp
+  hosts: "{{ hcp_mcp_host | default('fedora.example.com') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - hcp_mcp_defaults
+  pre_tasks:
+    - name: 0. Preflight
+      ansible.builtin.import_tasks: ../tasks/preflight.yml
+      tags: always
+  tasks:
+    - name: 1. Source (pinned), image (built on the host) and Podman secrets
+      ansible.builtin.import_tasks: ../tasks/image.yml
+      tags: [image, start]
+
+    - name: 2. Quadlets
+      ansible.builtin.import_tasks: ../tasks/quadlet.yml
+      tags: [quadlet, start]
+
+    - name: 3. Start and wait for /health
+      ansible.builtin.import_tasks: ../tasks/start.yml
+      tags: [start]
+
+    - name: 4. Prometheus scrape and Grafana dashboard
+      ansible.builtin.import_tasks: ../tasks/observability.yml
+      when: hcp_mcp_prometheus | bool
+      tags: [observability]
+
+    - name: 5. NPM proxy hosts and NIOS records
+      ansible.builtin.import_tasks: ../tasks/proxy_dns.yml
+      tags: [dns]
+
+    - name: 6. Verify through NPM (MCP initialize and tools/list with each token)
+      ansible.builtin.import_tasks: ../tasks/verify.yml
+      tags: [verify]

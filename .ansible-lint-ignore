@@ -18,3 +18,4 @@ cairn/playbooks/roles/cairn_defaults/defaults/main.yml var-naming[no-role-prefix
 iam/playbooks/roles/iam_defaults/defaults/main.yml var-naming[no-role-prefix]
 # ad-dc.yml reuses the pki project's defaults role (pki_data) by path; it isn't on the roles path.
 iam/playbooks/ad-dc.yml role-name[path]
+hcp-mcp/playbooks/roles/hcp_mcp_defaults/defaults/main.yml var-naming[no-role-prefix]

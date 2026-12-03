@@ -1,0 +1,39 @@
+# {{ ansible_managed }}
+[Unit]
+Description=hcp-mcp {{ p.name }} profile: MCP server for HCP at https://{{ p.fqdn }}/mcp
+
+[Container]
+ContainerName={{ hcp_mcp_name }}-{{ p.name }}
+Image={{ hcp_mcp_image }}
+Network=host
+LogDriver=journald
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=ALL
+Environment=TZ={{ hcp_mcp_tz }}
+Environment=HCP_MCP_PROFILE={{ p.name }}
+Environment=HCP_MCP_BIND={{ hcp_mcp_bind }}
+Environment=HCP_MCP_PORT={{ p.port }}
+Environment=HCP_MCP_ALLOWED_HOSTS={{ p.fqdn }}
+Environment=HCP_MCP_CLUSTERS=lab
+Environment=HCP_MCP_LAB_ENV=/run/secrets/hcp.env
+# The auth latch survives restarts here, so a restart can't spend another failed login.
+Environment=HCP_MCP_STATE_DIR=/var/lib/hcp-mcp
+Volume={{ hcp_mcp_name }}-{{ p.name }}-state:/var/lib/hcp-mcp:U
+Secret={{ hcp_mcp_name }}-{{ p.name }}-token,type=env,target=HCP_MCP_TOKEN
+Secret={{ hcp_mcp_name }}-{{ p.name }}-env,type=mount,target=hcp.env,mode=0400,uid=1001
+{% if p.name == 'admin' and hcp_mcp_tenant_admin_password | default('') | length > 0 %}
+# Initial password for tenants created with create_tenant(admin_password_ref=HCP_MCP_TENANT_PW_DEFAULT)
+Secret={{ hcp_mcp_name }}-admin-tenant-pw,type=env,target=HCP_MCP_TENANT_PW_DEFAULT
+{% endif %}
+HealthCmd=python3 -c "import urllib.request; urllib.request.urlopen('http://{{ hcp_mcp_bind }}:{{ p.port }}/health', timeout=4)"
+HealthInterval=60s
+HealthOnFailure=kill
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=120
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,24 @@
+---
+# https://hcp-mcp[-admin].<domain> -> http://127.0.0.1:<port>: wildcard certificate, LAN-only
+# access list, no buffering (MCP may stream). Bearer tokens are checked by the servers.
+- name: NPM login and existing proxy hosts
+  ansible.builtin.include_tasks: npm_login.yml
+
+- name: Certificates and access lists
+  ansible.builtin.uri:
+    url: "{{ npm_api }}/nginx/{{ item }}"
+    headers: "{{ npm_headers }}"
+    return_content: true
+  loop: [certificates, access-lists]
+  register: npm_lookup
+
+- name: Pick the wildcard certificate (newest) and the LAN-only list
+  ansible.builtin.set_fact:
+    npm_cert_id: "{{ (npm_lookup.results[0].json | selectattr('domain_names', 'contains', npm_cert_domain)
+                      | sort(attribute='expires_on') | last).id }}"
+    npm_acl_id: "{{ (npm_lookup.results[1].json | selectattr('name', 'equalto', npm_access_list_name) | first).id }}"
+
+- name: Proxy host and DNS record per profile
+  ansible.builtin.include_tasks: proxy_dns_one.yml
+  loop: "{{ hcp_mcp_profiles }}"
+  loop_control: { loop_var: p, label: "{{ p.fqdn }}" }

@@ -1,0 +1,106 @@
+---
+# Stop and remove hcp-mcp: units, images, source checkout, Podman secrets, Prometheus scrape and
+# Grafana dashboard. The NPM proxy hosts and NIOS records stay (delete them by hand if wanted).
+#   ansible-playbook playbooks/remove.yml -e @../site-vars.yml --ask-vault-pass -K
+- name: Remove hcp-mcp
+  hosts: "{{ hcp_mcp_host | default('fedora.example.com') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - hcp_mcp_defaults
+  tasks:
+    - name: Owner of the rootless Quadlets
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ hcp_mcp_owner }}"
+
+    - name: Paths and environment
+      ansible.builtin.set_fact:
+        hcp_mcp_home: "{{ ansible_facts.getent_passwd[hcp_mcp_owner][4] }}"
+        hcp_mcp_quadlet_dir: "{{ ansible_facts.getent_passwd[hcp_mcp_owner][4] }}/.config/containers/systemd"
+        hcp_mcp_user_env:
+          XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[hcp_mcp_owner][1] }}"
+          DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts.getent_passwd[hcp_mcp_owner][1] }}/bus"
+
+    - name: Stop the servers
+      ansible.builtin.systemd_service:
+        name: "{{ hcp_mcp_name }}-{{ item.name }}.service"
+        scope: user
+        state: stopped
+      loop: "{{ hcp_mcp_profiles }}"
+      loop_control: { label: "{{ item.name }}" }
+      become: true
+      become_user: "{{ hcp_mcp_owner }}"
+      environment: "{{ hcp_mcp_user_env }}"
+      failed_when: false
+
+    - name: Remove units, source checkout, scrape config, tokens and dashboard
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: "{{ (hcp_mcp_profiles | map(attribute='name')
+                 | map('regex_replace', '^(.*)$', hcp_mcp_quadlet_dir ~ '/' ~ hcp_mcp_name ~ '-\\1.container') | list)
+               + (hcp_mcp_profiles | map(attribute='name')
+                 | map('regex_replace', '^(.*)$', hcp_mcp_prom_config ~ '/secrets/' ~ hcp_mcp_name ~ '-\\1.token') | list)
+               + [hcp_mcp_home ~ '/.local/share/hcp-mcp',
+                  hcp_mcp_prom_config ~ '/scrape.d/' ~ hcp_mcp_name ~ '.yml',
+                  hcp_mcp_grafana_provisioning ~ '/dashboards/' ~ hcp_mcp_name ~ '.yaml',
+                  hcp_mcp_grafana_provisioning ~ '/dashboards/' ~ hcp_mcp_name] }}"
+      register: hcp_mcp_removed
+
+    - name: Reload the user's systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+        scope: user
+      become: true
+      become_user: "{{ hcp_mcp_owner }}"
+      environment: "{{ hcp_mcp_user_env }}"
+
+    - name: Reload Prometheus (scrape job gone)
+      ansible.builtin.uri:
+        url: "{{ hcp_mcp_prom_url }}/-/reload"
+        method: POST
+        status_code: [200]
+      when: hcp_mcp_removed is changed and hcp_mcp_prometheus | bool  # noqa: no-handler
+
+    - name: Podman secrets
+      containers.podman.podman_secret:
+        name: "{{ hcp_mcp_name }}-{{ item.0 }}-{{ item.1 }}"
+        state: absent
+      loop: "{{ hcp_mcp_profiles | map(attribute='name') | product(['token', 'env']) | list }}"
+      become: true
+      become_user: "{{ hcp_mcp_owner }}"
+      environment: "{{ hcp_mcp_user_env }}"
+
+    - name: Optional tenant admin password secret
+      containers.podman.podman_secret:
+        name: "{{ hcp_mcp_name }}-admin-tenant-pw"
+        state: absent
+      become: true
+      become_user: "{{ hcp_mcp_owner }}"
+      environment: "{{ hcp_mcp_user_env }}"
+
+    - name: Latch state volumes
+      containers.podman.podman_volume:
+        name: "{{ hcp_mcp_name }}-{{ item.name }}-state"
+        state: absent
+      loop: "{{ hcp_mcp_profiles }}"
+      loop_control: { label: "{{ item.name }}" }
+      become: true
+      become_user: "{{ hcp_mcp_owner }}"
+      environment: "{{ hcp_mcp_user_env }}"
+
+    - name: Images
+      ansible.builtin.shell: |
+        set -o pipefail
+        ids=$(podman images --filter reference={{ hcp_mcp_image_repo | quote }} -q | sort -u)
+        [ -z "$ids" ] && exit 0
+        podman rmi -f $ids && echo removed
+      args:
+        executable: /bin/bash
+        chdir: /
+      become: true
+      become_user: "{{ hcp_mcp_owner }}"
+      environment: "{{ hcp_mcp_user_env }}"
+      register: hcp_mcp_rmi
+      changed_when: "'removed' in hcp_mcp_rmi.stdout"

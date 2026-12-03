@@ -1,0 +1,21 @@
+---
+# Copy to inventory.yml (git-ignored) for CLI runs. In AAP, aap-setup.yml puts the hcp_mcp_*
+# values into the "homelab" inventory and the survey picks the host and the server version.
+all:
+  hosts:
+    fedora.example.com:
+      ansible_host: 192.0.2.45
+  vars:
+    hcp_mcp_host: fedora.example.com
+    hcp_mcp_owner: CHANGE_ME                 # owner of the rootless Quadlets (lingering on)
+    hcp_mcp_domain: example.com
+    hcp_mcp_ip: 192.0.2.45
+    hcp_mcp_src_version: CHANGE_ME           # Utilities tag or full commit SHA
+    hcp_mcp_hcp_domain: hcp.example.com
+    hcp_mcp_data_user: CHANGE_ME
+    hcp_mcp_data_tenant: CHANGE_ME
+    hcp_mcp_data_write_allowlist: [dev]
+    hcp_mcp_admin_user: CHANGE_ME
+    nios_ip: 192.0.2.25
+    npm_api: http://192.0.2.45:81/api
+    npm_ip: 192.0.2.45

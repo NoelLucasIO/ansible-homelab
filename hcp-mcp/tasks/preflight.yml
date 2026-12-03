@@ -1,0 +1,122 @@
+---
+- name: Secrets are filled in (AAP credential "HCP MCP secrets" + homelab-secrets, or group_vars/all/vault.yml)
+  ansible.builtin.assert:
+    that: lookup('vars', item, default='CHANGE_ME') != 'CHANGE_ME'
+    fail_msg: "{{ item }} is missing or CHANGE_ME. See playbooks/group_vars/all/vault.yml.example."
+    quiet: true
+  loop: [hcp_mcp_data_password, hcp_mcp_admin_password, hcp_mcp_data_token, hcp_mcp_admin_token,
+         nios_api_password, npm_identity, npm_secret]
+  no_log: true
+
+- name: Site values are filled in
+  ansible.builtin.assert:
+    that: lookup('vars', item) != 'CHANGE_ME'
+    fail_msg: "{{ item }} is CHANGE_ME: set it in the inventory or site-vars.yml."
+    quiet: true
+  loop: [hcp_mcp_owner, hcp_mcp_src_version, hcp_mcp_data_user, hcp_mcp_data_tenant, hcp_mcp_admin_user]
+
+# A branch would make "the same deploy" build different code from one run to the next.
+- name: Source is pinned to a tag or full commit
+  ansible.builtin.assert:
+    that: hcp_mcp_src_version is match('^([0-9a-f]{40}|v?[0-9][0-9A-Za-z.\-]*)$')
+    fail_msg: "hcp_mcp_src_version must be a tag (e.g. hcp-mcp-v0.1.0) or a full 40-character commit SHA."
+    quiet: true
+
+- name: Tokens are long enough and differ per profile
+  ansible.builtin.assert:
+    that:
+      - hcp_mcp_data_token | length >= 32
+      - hcp_mcp_admin_token | length >= 32
+      - hcp_mcp_data_token != hcp_mcp_admin_token
+    fail_msg: "Each bearer token needs 32+ characters, and data and admin must use different tokens."
+    quiet: true
+  no_log: true
+
+# hcp.env writes passwords unquoted: leading/trailing whitespace or a whitespace+'#' would be cut,
+# and a cut password is a failed login on the first call.
+- name: HCP passwords survive the credential file
+  ansible.builtin.assert:
+    that:
+      - lookup('vars', item) == lookup('vars', item) | trim
+      - lookup('vars', item) is not search('\s#')
+      - lookup('vars', item) is not search('[\r\n]')
+    fail_msg: "{{ item }} has leading/trailing whitespace, a newline, or whitespace before '#'; change the HCP password."
+    quiet: true
+  loop: [hcp_mcp_data_password, hcp_mcp_admin_password]
+  no_log: true
+
+- name: Hash schemes are sha256 or md5
+  ansible.builtin.assert:
+    that:
+      - hcp_mcp_data_hash in ['sha256', 'md5']
+      - hcp_mcp_admin_hash in ['sha256', 'md5']
+    quiet: true
+
+# hcp-mcp*.<domain> point at NPM, and NPM reaches the servers on loopback.
+- name: NPM runs on the hcp-mcp host
+  ansible.builtin.assert:
+    that: npm_ip == hcp_mcp_ip
+    fail_msg: "npm_ip ({{ npm_ip }}) != hcp_mcp_ip ({{ hcp_mcp_ip }}): NPM proxies to {{ hcp_mcp_bind }}."
+    quiet: true
+
+- name: Podman version
+  ansible.builtin.command: podman version --format '{{ "{{" }}.Client.Version{{ "}}" }}'
+  register: hcp_mcp_podman_version
+  changed_when: false
+
+- name: Podman is new enough
+  ansible.builtin.assert:
+    that: hcp_mcp_podman_version.stdout is version(hcp_mcp_min_podman, '>=')
+    fail_msg: "Podman {{ hcp_mcp_podman_version.stdout }} < {{ hcp_mcp_min_podman }}"
+    quiet: true
+
+- name: Owner of the rootless Quadlets
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ hcp_mcp_owner }}"
+
+- name: Remember home, unit dir and the environment rootless Podman/systemd need
+  ansible.builtin.set_fact:
+    hcp_mcp_home: "{{ ansible_facts.getent_passwd[hcp_mcp_owner][4] }}"
+    hcp_mcp_quadlet_dir: "{{ ansible_facts.getent_passwd[hcp_mcp_owner][4] }}/.config/containers/systemd"
+    hcp_mcp_user_env:
+      XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[hcp_mcp_owner][1] }}"
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts.getent_passwd[hcp_mcp_owner][1] }}/bus"
+
+- name: Lingering is on (user services run without a login)
+  ansible.builtin.stat:
+    path: /var/lib/systemd/linger/{{ hcp_mcp_owner }}
+  register: hcp_mcp_linger
+
+- name: Lingering check
+  ansible.builtin.assert:
+    that: hcp_mcp_linger.stat.exists
+    fail_msg: "Run: loginctl enable-linger {{ hcp_mcp_owner }}"
+    quiet: true
+
+- name: Are the servers already running?
+  ansible.builtin.systemd_service:
+    name: "{{ hcp_mcp_name }}-{{ item.name }}.service"
+    scope: user
+  loop: "{{ hcp_mcp_profiles }}"
+  loop_control: { label: "{{ item.name }}" }
+  become: true
+  become_user: "{{ hcp_mcp_owner }}"
+  environment: "{{ hcp_mcp_user_env }}"
+  register: hcp_mcp_state
+  failed_when: false
+
+- name: Listening TCP ports
+  ansible.builtin.command: ss -Hltn
+  register: hcp_mcp_ss
+  changed_when: false
+
+- name: Each profile's port is free, or held by its own running server
+  ansible.builtin.assert:
+    that: (item.0.port | string) not in hcp_mcp_listening or item.1.status.ActiveState | default('') == 'active'
+    fail_msg: "Port {{ item.0.port }} is already in use on {{ inventory_hostname }}. Change hcp_mcp_profiles."
+    quiet: true
+  loop: "{{ hcp_mcp_profiles | zip(hcp_mcp_state.results) | list }}"
+  loop_control: { label: "{{ item.0.name }}:{{ item.0.port }}" }
+  vars:
+    hcp_mcp_listening: "{{ hcp_mcp_ss.stdout_lines | map('split') | map(attribute=3) | map('regex_replace', '^.*:', '') | list }}"

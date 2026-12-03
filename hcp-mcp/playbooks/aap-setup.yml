@@ -1,0 +1,202 @@
+---
+# Brings AAP in line with hcp-mcp (controller API, built-in modules only). Idempotent.
+#   * inventory variables: hcp_mcp_* site values merged into "homelab" (other keys untouched)
+#   * credential type "HCP MCP secrets" + credential "homelab-hcp-mcp" (prompted; Enter skips)
+#   * job templates "HCP MCP deploy" and "HCP MCP remove", with surveys, the machine credential,
+#     homelab-secrets (NIOS and NPM logins) and homelab-hcp-mcp attached
+#
+#   ansible-playbook playbooks/aap-setup.yml -e @../hcp-vm/aap.local.yml -e @../site-vars.yml
+#   (aap.local.yml, git-ignored: aap_url and aap_token, or aap_user + aap_password)
+- name: AAP setup for hcp-mcp
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - hcp_mcp_defaults
+  vars_prompt:
+    - name: hcp_mcp_data_pw_in
+      prompt: "Password of the HCP tenant user for the data profile (Enter to skip the credential)"
+      private: true
+      default: ""
+    - name: hcp_mcp_admin_pw_in
+      prompt: "Password of the HCP system user for the admin profile"
+      private: true
+      default: ""
+    - name: hcp_mcp_data_token_in
+      prompt: "Bearer token for hcp-mcp (data), 32+ characters"
+      private: true
+      default: ""
+    - name: hcp_mcp_admin_token_in
+      prompt: "Bearer token for hcp-mcp-admin, 32+ characters, different from the data token"
+      private: true
+      default: ""
+  vars:
+    aap_api: "{{ aap_url }}/api/controller/v2"
+    aap_project: ansible-homelab
+    aap_inventory: homelab
+    aap_machine_credential: homelab-ssh
+    hcp_mcp_aap_credentials: [homelab-secrets, homelab-hcp-mcp]
+    aap_optional_credentials: [homelab-hcp-mcp]
+    hcp_mcp_secrets_type: HCP MCP secrets
+    hcp_mcp_aap_host: "{{ hcp_mcp_host }}"
+    aap_ee: ""
+    hcp_mcp_site_keys: [hcp_mcp_owner, hcp_mcp_ip, hcp_mcp_domain, hcp_mcp_host, hcp_mcp_hcp_domain,
+                        hcp_mcp_data_user, hcp_mcp_data_tenant, hcp_mcp_data_write_allowlist, hcp_mcp_admin_user,
+                        hcp_mcp_grafana_folder]
+    hcp_mcp_site: >-
+      {{ dict(hcp_mcp_site_keys | zip(query('ansible.builtin.vars', *hcp_mcp_site_keys))) }}
+  module_defaults:
+    ansible.builtin.uri:
+      headers: "{{ {'Authorization': 'Bearer ' ~ aap_token} if aap_token | default('') | length > 0 else omit }}"
+      user: "{{ omit if aap_token | default('') | length > 0 else aap_user }}"
+      password: "{{ omit if aap_token | default('') | length > 0 else aap_password }}"
+      force_basic_auth: "{{ aap_token | default('') | length == 0 }}"
+      validate_certs: "{{ aap_validate_certs | default(false) }}"
+      body_format: json
+      return_content: true
+      status_code: [200, 201, 202, 204]
+  tasks:
+    - name: Settings given
+      ansible.builtin.assert:
+        that:
+          - aap_url is defined
+          - aap_token | default('') | length > 0 or (aap_user is defined and aap_password is defined)
+          - hcp_mcp_owner != 'CHANGE_ME'
+        fail_msg: "Pass -e @../hcp-vm/aap.local.yml -e @../site-vars.yml (aap_url/aap_token, hcp_mcp_* site values)."
+        quiet: true
+
+    - name: Prompted secrets are complete (when given)
+      ansible.builtin.assert:
+        that:
+          - hcp_mcp_admin_pw_in | length > 0
+          - hcp_mcp_data_token_in | length >= 32
+          - hcp_mcp_admin_token_in | length >= 32
+          - hcp_mcp_data_token_in != hcp_mcp_admin_token_in
+        fail_msg: "Give both passwords, and two different tokens of 32+ characters."
+        quiet: true
+      when: hcp_mcp_data_pw_in | length > 0
+      no_log: true
+
+    - name: Project and inventory ids
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/{{ item.kind }}/?name={{ item.name | urlencode }}"
+      loop:
+        - {kind: projects, name: "{{ aap_project }}"}
+        - {kind: inventories, name: "{{ aap_inventory }}"}
+      register: aap_ids
+
+    - name: Both found
+      ansible.builtin.assert:
+        that: aap_ids.results | map(attribute='json.count') | min > 0
+        fail_msg: "Project '{{ aap_project }}' or inventory '{{ aap_inventory }}' not found in AAP."
+        quiet: true
+
+    - name: Sync the project
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/projects/{{ aap_ids.results[0].json.results[0].id }}/update/"
+        method: POST
+      register: aap_sync
+      changed_when: true
+
+    - name: Wait for the sync
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/project_updates/{{ aap_sync.json.id }}/"
+      register: aap_sync_job
+      until: aap_sync_job.json.status in ['successful', 'failed', 'error', 'canceled']
+      retries: 60
+      delay: 5
+      failed_when: aap_sync_job.json.status != 'successful'
+
+    # --- Inventory variables ----------------------------------------------------------
+    - name: Merged inventory variables
+      vars:
+        hcp_mcp_current: "{{ (aap_ids.results[1].json.results[0].variables | default('', true) | from_yaml) or {} }}"
+      ansible.builtin.set_fact:
+        hcp_mcp_inv_merged: "{{ hcp_mcp_current | combine(hcp_mcp_site) }}"
+        hcp_mcp_inv_changed: "{{ hcp_mcp_current | combine(hcp_mcp_site) != hcp_mcp_current }}"
+
+    - name: Site values into inventory "{{ aap_inventory }}"
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/inventories/{{ aap_ids.results[1].json.results[0].id }}/"
+        method: PATCH
+        body:
+          variables: "{{ hcp_mcp_inv_merged | to_nice_yaml(indent=2, width=200) }}"
+      when: hcp_mcp_inv_changed | bool
+      changed_when: true
+
+    # --- Credentials ----------------------------------------------------------------
+    - name: Credential type exists? {{ hcp_mcp_secrets_type }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credential_types/?name={{ hcp_mcp_secrets_type | urlencode }}"
+      register: hcp_mcp_ct_q
+
+    - name: Create credential type {{ hcp_mcp_secrets_type }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credential_types/"
+        method: POST
+        body:
+          name: "{{ hcp_mcp_secrets_type }}"
+          description: hcp-mcp's HCP account passwords and the bearer tokens MCP clients send
+          kind: cloud
+          inputs:
+            fields:
+              - {id: hcp_mcp_data_password, label: HCP tenant user password (data), type: string, secret: true}
+              - {id: hcp_mcp_admin_password, label: HCP system user password (admin), type: string, secret: true}
+              - {id: hcp_mcp_data_token, label: MCP bearer token (data), type: string, secret: true}
+              - {id: hcp_mcp_admin_token, label: MCP bearer token (admin), type: string, secret: true}
+            required: [hcp_mcp_data_password, hcp_mcp_admin_password, hcp_mcp_data_token, hcp_mcp_admin_token]
+          injectors:
+            extra_vars:
+              hcp_mcp_data_password: !unsafe "{{ hcp_mcp_data_password }}"
+              hcp_mcp_admin_password: !unsafe "{{ hcp_mcp_admin_password }}"
+              hcp_mcp_data_token: !unsafe "{{ hcp_mcp_data_token }}"
+              hcp_mcp_admin_token: !unsafe "{{ hcp_mcp_admin_token }}"
+      register: hcp_mcp_ct_new
+      when: hcp_mcp_ct_q.json.count == 0
+      changed_when: true
+
+    - name: Credential exists? homelab-hcp-mcp
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credentials/?name=homelab-hcp-mcp"
+      register: hcp_mcp_cred_q
+
+    - name: Create or update homelab-hcp-mcp
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credentials/{{ (hcp_mcp_cred_q.json.results[0].id ~ '/') if hcp_mcp_cred_q.json.count else '' }}"
+        method: "{{ 'PATCH' if hcp_mcp_cred_q.json.count else 'POST' }}"
+        body:
+          name: homelab-hcp-mcp
+          credential_type: "{{ (hcp_mcp_ct_new.json.id if hcp_mcp_ct_q.json.count == 0 else hcp_mcp_ct_q.json.results[0].id) | int }}"
+          organization: "{{ aap_ids.results[0].json.results[0].organization | int }}"
+          inputs:
+            hcp_mcp_data_password: "{{ hcp_mcp_data_pw_in }}"
+            hcp_mcp_admin_password: "{{ hcp_mcp_admin_pw_in }}"
+            hcp_mcp_data_token: "{{ hcp_mcp_data_token_in }}"
+            hcp_mcp_admin_token: "{{ hcp_mcp_admin_token_in }}"
+      when: hcp_mcp_data_pw_in | length > 0
+      changed_when: true
+      no_log: true
+
+    # --- Job templates --------------------------------------------------------------
+    - name: Execution environment id
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/execution_environments/?name={{ aap_ee | urlencode }}"
+      register: aap_ee_q
+      when: aap_ee | length > 0
+
+    - name: Create or update the job templates
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/aap_job_template.yml"
+      loop:
+        - name: HCP MCP deploy
+          playbook: hcp-mcp/playbooks/deploy.yml
+          description: hcp-mcp MCP servers for HCP (data and admin), LAN-only, bearer tokens
+          timeout: 1800
+          survey: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-host.yml.j2') | from_yaml }}"
+        - name: HCP MCP remove
+          playbook: hcp-mcp/playbooks/remove.yml
+          description: Stop and remove the hcp-mcp servers (NPM hosts and DNS records stay)
+          timeout: 600
+          survey: "{{ (lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-host.yml.j2') | from_yaml)[:1] }}"
+      loop_control:
+        loop_var: aap_jt
+        label: "{{ aap_jt.name }}"

@@ -1,0 +1,86 @@
+---
+- name: Proxy host settings, {{ p.fqdn }}
+  ansible.builtin.set_fact:
+    hcp_mcp_npm_existing: "{{ npm_hosts.json | selectattr('domain_names', 'contains', p.fqdn) | list }}"
+    hcp_mcp_npm_body:
+      domain_names: ["{{ p.fqdn }}"]
+      forward_scheme: http
+      forward_host: "{{ hcp_mcp_bind }}"
+      forward_port: "{{ p.port | int }}"
+      certificate_id: "{{ npm_cert_id | int }}"
+      access_list_id: "{{ npm_acl_id | int }}"
+      ssl_forced: true
+      http2_support: true
+      block_exploits: true
+      allow_websocket_upgrade: false
+      caching_enabled: false
+      hsts_enabled: false
+      hsts_subdomains: false
+      advanced_config: |
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+      locations: []
+      meta: { letsencrypt_agree: false, dns_challenge: false }
+
+- name: Create the proxy host, {{ p.fqdn }}
+  ansible.builtin.uri:
+    url: "{{ npm_api }}/nginx/proxy-hosts"
+    method: POST
+    headers: "{{ npm_headers }}"
+    body_format: json
+    status_code: [200, 201]
+    body: "{{ hcp_mcp_npm_body }}"
+  changed_when: true
+  when: hcp_mcp_npm_existing | length == 0
+
+- name: Update the proxy host, {{ p.fqdn }}
+  ansible.builtin.uri:
+    url: "{{ npm_api }}/nginx/proxy-hosts/{{ hcp_mcp_npm_existing[0].id }}"
+    method: PUT
+    headers: "{{ npm_headers }}"
+    body_format: json
+    status_code: [200]
+    body: "{{ hcp_mcp_npm_body }}"
+  changed_when: true
+  when:
+    - hcp_mcp_npm_existing | length > 0
+    - (hcp_mcp_npm_existing[0].forward_host != hcp_mcp_bind
+       or hcp_mcp_npm_existing[0].forward_port | int != p.port | int
+       or hcp_mcp_npm_existing[0].advanced_config | trim != hcp_mcp_npm_body.advanced_config | trim
+       or hcp_mcp_npm_existing[0].access_list_id | int != npm_acl_id | int)
+
+- name: NIOS A record, {{ p.fqdn }}
+  module_defaults:
+    ansible.builtin.uri:
+      user: "{{ nios_api_user }}"
+      password: "{{ nios_api_password }}"
+      force_basic_auth: true
+      validate_certs: false
+      body_format: json
+      return_content: true
+      status_code: [200, 201]
+      timeout: 60
+  block:
+    - name: Existing record
+      ansible.builtin.uri:
+        url: "{{ nios_wapi }}/record:a?name={{ p.fqdn }}"
+      register: hcp_mcp_a
+
+    - name: A record -> {{ npm_ip }}
+      ansible.builtin.uri:
+        url: "{{ nios_wapi }}/record:a"
+        method: POST
+        status_code: [201]
+        body:
+          name: "{{ p.fqdn }}"
+          ipv4addr: "{{ npm_ip }}"
+          view: default
+          comment: "{{ hcp_mcp_record_comment }}"
+      changed_when: true
+      when: hcp_mcp_a.json | length == 0
+
+    - name: Existing record points elsewhere
+      ansible.builtin.assert:
+        that: hcp_mcp_a.json | length == 0 or (hcp_mcp_a.json | map(attribute='ipv4addr') | list) == [npm_ip]
+        fail_msg: "{{ p.fqdn }} already exists in NIOS with {{ hcp_mcp_a.json | map(attribute='ipv4addr') | list }}; expected {{ npm_ip }}."
+        quiet: true

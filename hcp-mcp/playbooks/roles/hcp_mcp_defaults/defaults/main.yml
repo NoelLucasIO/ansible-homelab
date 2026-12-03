@@ -1,0 +1,66 @@
+---
+# Defaults only. Role defaults have the lowest precedence, so anything set in the
+# inventory (AAP inventory variables included) or with -e overrides them.
+# Addresses use the RFC 5737 documentation ranges and example.com: set real values
+# in your inventory (see inventory.example.yml).
+
+# --- Server source: NoelLucasIO/Utilities, hcp-mcp/ at a pinned ref ------------------
+hcp_mcp_src_repo: https://github.com/NoelLucasIO/Utilities.git
+hcp_mcp_src_version: CHANGE_ME             # a tag or full commit SHA, never a branch
+
+# --- Names ---------------------------------------------------------------------------
+hcp_mcp_domain: "{{ vm_domain | default('example.com') }}"
+hcp_mcp_name: hcp-mcp                      # unit / container / secret prefix: hcp-mcp-<profile>
+hcp_mcp_tz: America/New_York
+# One server per profile; each gets only its own credential and token.
+hcp_mcp_profiles:
+  - name: data
+    fqdn: "hcp-mcp.{{ hcp_mcp_domain }}"
+    port: 8711
+    expect_tool: list_objects
+  - name: admin
+    fqdn: "hcp-mcp-admin.{{ hcp_mcp_domain }}"
+    port: 8712
+    expect_tool: capacity_report
+
+# --- The HCP cluster ("lab"; one cluster per deployment for now) -----------------------
+hcp_mcp_hcp_domain: hcp.example.com        # HCP cluster domain: <tenant>.<this>, admin.<this>:9090
+hcp_mcp_data_user: CHANGE_ME               # tenant-level user (password: hcp_mcp_data_password)
+hcp_mcp_data_tenant: CHANGE_ME
+hcp_mcp_data_hash: sha256                  # the account's password hash scheme: sha256 | md5
+hcp_mcp_data_write_allowlist: [dev]        # namespaces where put/delete tools may write
+hcp_mcp_admin_user: CHANGE_ME              # system-level user (password: hcp_mcp_admin_password)
+hcp_mcp_admin_hash: sha256
+hcp_mcp_verify_tls: true                   # false only if the HCP certificate isn't trusted
+
+# --- The Podman host (NPM, Prometheus and Grafana run there too) -----------------------
+hcp_mcp_host: fedora.example.com           # inventory name (FQDN)
+hcp_mcp_owner: CHANGE_ME                   # owner of the rootless Quadlets (lingering on)
+hcp_mcp_ip: 192.0.2.45                     # must equal npm_ip: NPM forwards to loopback
+hcp_mcp_bind: 127.0.0.1
+hcp_mcp_min_podman: "5.0"
+
+# --- Image, built on the host from the pinned source (no registry) ---------------------
+hcp_mcp_base_image: registry.access.redhat.com/ubi10/python-312-minimal:latest
+hcp_mcp_image_repo: localhost/hcp-mcp
+hcp_mcp_build_dir: "{{ hcp_mcp_home | default('/home/' ~ hcp_mcp_owner) }}/.local/share/hcp-mcp/src"
+
+# --- Observability -------------------------------------------------------------------
+hcp_mcp_prometheus: true                   # scrape both /metrics (bearer) + dashboard
+hcp_mcp_prom_config: /srv/prometheus/config   # mounted at /etc/prometheus in the prometheus container
+hcp_mcp_prom_url: http://127.0.0.1:9091
+hcp_mcp_prom_container: prometheus
+hcp_mcp_grafana_provisioning: /srv/grafana-provisioning   # mounted at /etc/grafana/provisioning
+hcp_mcp_grafana_unit: grafana.service
+hcp_mcp_grafana_folder: Infrastructure
+
+# --- Reverse proxy and DNS (same variables as cairn/pki/iam/hearth) ---------------------
+nios_ip: 192.0.2.25
+nios_wapi: "https://{{ nios_ip }}/wapi/v2.12"
+nios_api_user: aap-ipam                    # password: nios_api_password (secret)
+npm_api: http://192.0.2.45:81/api
+npm_ip: 192.0.2.45
+npm_cert_domain: "*.{{ hcp_mcp_domain }}"
+npm_access_list_name: "LAN-only"
+hcp_mcp_record_comment: "hcp-mcp: managed by Ansible"
+hcp_mcp_verify_https: true                 # the wildcard certificate on NPM is publicly trusted

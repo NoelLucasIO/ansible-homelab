@@ -1,0 +1,61 @@
+---
+- name: Quadlet directory
+  ansible.builtin.file:
+    path: "{{ hcp_mcp_quadlet_dir }}"
+    state: directory
+    owner: "{{ hcp_mcp_owner }}"
+    group: "{{ hcp_mcp_owner }}"
+    mode: "0755"
+
+- name: Container units
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/hcp-mcp.container.j2"
+    dest: "{{ hcp_mcp_quadlet_dir }}/{{ hcp_mcp_name }}-{{ p.name }}.container"
+    owner: "{{ hcp_mcp_owner }}"
+    group: "{{ hcp_mcp_owner }}"
+    mode: "0644"
+  loop: "{{ hcp_mcp_profiles }}"
+  loop_control: { loop_var: p, label: "{{ p.name }}" }
+  register: hcp_mcp_units
+
+# The dry run prints every Quadlet of the user, other services' settings included:
+# keep it out of the job log and report only the error lines.
+- name: Quadlet dry run (user)
+  ansible.builtin.command: /usr/libexec/podman/quadlet -dryrun -user
+  become: true
+  become_user: "{{ hcp_mcp_owner }}"
+  environment: "{{ hcp_mcp_user_env }}"
+  register: hcp_mcp_dryrun
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+# Same allowance as cairn/: a root-only /etc/containers/systemd makes the user generator exit 1
+# for every rootless Quadlet although it still generates them.
+- name: Quadlet generator accepts both units
+  ansible.builtin.assert:
+    that:
+      - ('---' ~ hcp_mcp_name ~ '-' ~ p.name ~ '.service---') in hcp_mcp_dryrun.stdout
+      - hcp_mcp_dryrun_errors | length == 0
+    fail_msg: >-
+      Quadlet didn't generate {{ hcp_mcp_name }}-{{ p.name }}.service (rc {{ hcp_mcp_dryrun.rc }}):
+      {{ hcp_mcp_dryrun_errors if hcp_mcp_dryrun_errors | length else 'no error lines; unit missing from the output' }}
+    quiet: true
+  loop: "{{ hcp_mcp_profiles }}"
+  loop_control: { loop_var: p, label: "{{ p.name }}" }
+  vars:
+    hcp_mcp_dryrun_errors: >-
+      {{ hcp_mcp_dryrun.stderr_lines | select('search', 'rror')
+         | reject('search', '/etc/containers/systemd.*permission denied')
+         | reject('search', 'processing encountered some errors') | list }}
+
+- name: Reload the user's systemd (runs the Quadlet generator)
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    scope: user
+  become: true
+  become_user: "{{ hcp_mcp_owner }}"
+  environment: "{{ hcp_mcp_user_env }}"
+  when: >-
+    hcp_mcp_units is changed
+    or hcp_mcp_state.results | map(attribute='status.LoadState', default='not-found') | reject('equalto', 'loaded') | list | length > 0

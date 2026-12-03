@@ -1,0 +1,16 @@
+- question_name: Host
+  question_description: Inventory host (FQDN) that runs NPM, Prometheus and Grafana (hcp-mcp runs beside them)
+  variable: hcp_mcp_host
+  type: text
+  required: true
+  default: {{ hcp_mcp_aap_host }}
+  min: 1
+  max: 253
+- question_name: Server version
+  question_description: NoelLucasIO/Utilities tag or full commit SHA to build hcp-mcp from
+  variable: hcp_mcp_src_version
+  type: text
+  required: true
+  default: {{ hcp_mcp_src_version if hcp_mcp_src_version != 'CHANGE_ME' else '' }}
+  min: 1
+  max: 64

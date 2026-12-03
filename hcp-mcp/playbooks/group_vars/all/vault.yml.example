@@ -1,0 +1,17 @@
+---
+# CLI only: copy to vault.yml (git-ignored), fill in, then ansible-vault encrypt vault.yml
+# In AAP these come from the credentials "homelab-secrets" and "homelab-hcp-mcp" (aap-setup.yml).
+# Generate tokens with: python3 -c 'import secrets; print(secrets.token_urlsafe(32))'
+
+# Shared with cairn / pki / vigil / iam / hearth
+nios_api_password: CHANGE_ME
+npm_identity: CHANGE_ME                    # NPM login email
+npm_secret: CHANGE_ME
+
+# hcp-mcp
+hcp_mcp_data_password: CHANGE_ME           # HCP tenant user's password
+hcp_mcp_admin_password: CHANGE_ME          # HCP system user's password
+hcp_mcp_data_token: CHANGE_ME              # bearer token for hcp-mcp.<domain>, 32+ characters
+hcp_mcp_admin_token: CHANGE_ME             # bearer token for hcp-mcp-admin.<domain>, 32+, different
+# Optional: initial admin password for tenants created through create_tenant (forced change at first login)
+# hcp_mcp_tenant_admin_password: CHANGE_ME
