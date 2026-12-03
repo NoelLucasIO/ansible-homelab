@@ -13,3 +13,6 @@ __pycache__/
 
 # OPNsense script secrets: only the *.example is committed
 porkbun-ddns.env
+
+# local Claude Code config (agents, settings)
+.claude/
