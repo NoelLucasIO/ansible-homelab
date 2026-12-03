@@ -20,6 +20,9 @@ Environment=HCP_MCP_LAB_ENV=/run/secrets/hcp.env
 # The auth latch survives restarts here, so a restart can't spend another failed login.
 Environment=HCP_MCP_STATE_DIR=/var/lib/hcp-mcp
 Volume={{ hcp_mcp_name }}-{{ p.name }}-state:/var/lib/hcp-mcp:U
+{% if hcp_mcp_ca_bundle | length > 0 %}
+Volume={{ hcp_mcp_ca_bundle }}:/etc/hcp-mcp/ca.pem:ro
+{% endif %}
 Secret={{ hcp_mcp_name }}-{{ p.name }}-token,type=env,target=HCP_MCP_TOKEN
 Secret={{ hcp_mcp_name }}-{{ p.name }}-env,type=mount,target=hcp.env,mode=0400,uid=1001
 {% if p.name == 'admin' and hcp_mcp_tenant_admin_password | default('') | length > 0 %}

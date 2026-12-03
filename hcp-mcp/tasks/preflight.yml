@@ -71,6 +71,18 @@
     fail_msg: "npm_ip ({{ npm_ip }}) != hcp_mcp_ip ({{ hcp_mcp_ip }}): NPM proxies to {{ hcp_mcp_bind }}."
     quiet: true
 
+- name: CA bundle for HCP certificates
+  ansible.builtin.stat:
+    path: "{{ hcp_mcp_ca_bundle }}"
+  register: hcp_mcp_ca_stat
+  when: hcp_mcp_ca_bundle | length > 0
+
+- name: CA bundle exists
+  ansible.builtin.assert:
+    that: hcp_mcp_ca_bundle | length == 0 or hcp_mcp_ca_stat.stat.exists
+    fail_msg: "hcp_mcp_ca_bundle {{ hcp_mcp_ca_bundle }} doesn't exist on {{ inventory_hostname }}."
+    quiet: true
+
 - name: Podman version
   ansible.builtin.command: podman version --format '{{ "{{" }}.Client.Version{{ "}}" }}'
   register: hcp_mcp_podman_version

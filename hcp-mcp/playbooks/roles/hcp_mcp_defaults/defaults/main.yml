@@ -31,7 +31,10 @@ hcp_mcp_data_hash: sha256                  # the account's password hash scheme:
 hcp_mcp_data_write_allowlist: [dev]        # namespaces where put/delete tools may write
 hcp_mcp_admin_user: CHANGE_ME              # system-level user (password: hcp_mcp_admin_password)
 hcp_mcp_admin_hash: sha256
-hcp_mcp_verify_tls: true                   # false only if the HCP certificate isn't trusted
+hcp_mcp_verify_tls: true                   # false only as a last resort (no certificate check)
+# The host's CA bundle, mounted read-only into the containers, so an HCP endpoint with a private-CA
+# certificate (e.g. a lab CA trusted by the host) verifies. Empty: the image's public CAs only.
+hcp_mcp_ca_bundle: /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem
 
 # --- The Podman host (NPM, Prometheus and Grafana run there too) -----------------------
 hcp_mcp_host: fedora.example.com           # inventory name (FQDN)
