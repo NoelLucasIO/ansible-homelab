@@ -28,5 +28,10 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install ansible-core ansible-lint
-      - run: ansible-galaxy collection install -r ci/requirements.yml
+      # Galaxy sometimes returns a malformed version list ("Missing expected 'results' in
+      # ansible-galaxy cache"). Skip the response cache and retry once before failing.
+      - name: Install collections
+        run: |
+          ansible-galaxy collection install -r ci/requirements.yml --no-cache \
+            || { sleep 20; ansible-galaxy collection install -r ci/requirements.yml --no-cache; }
       - run: ansible-lint
