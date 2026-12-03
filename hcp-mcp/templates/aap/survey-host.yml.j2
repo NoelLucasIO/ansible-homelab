@@ -3,7 +3,7 @@
   variable: hcp_mcp_host
   type: text
   required: true
-  default: {{ hcp_mcp_aap_host }}
+  default: {{ hcp_mcp_aap_host | string | to_json }}
   min: 1
   max: 253
 - question_name: Server version
@@ -11,6 +11,8 @@
   variable: hcp_mcp_src_version
   type: text
   required: true
-  default: {{ hcp_mcp_src_version if hcp_mcp_src_version != 'CHANGE_ME' else '' }}
+{% if hcp_mcp_src_version | default('CHANGE_ME') != 'CHANGE_ME' %}
+  default: {{ hcp_mcp_src_version | string | to_json }}
+{% endif %}
   min: 1
   max: 64
