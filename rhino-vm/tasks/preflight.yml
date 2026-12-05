@@ -1,0 +1,150 @@
+---
+# Validate the survey, derive names and the answers file, check the hypervisor, and decide
+# what this run does: build, resume, replace, or only check an existing VM.
+- name: Non-production acknowledgement
+  ansible.builtin.assert:
+    that: rhino_nonprod_ack | default('') == rhino_nonprod_ack_text
+    fail_msg: >-
+      This builds a lab VM that is ONLY for non-production development use. Answer the survey's
+      first question with "{{ rhino_nonprod_ack_text }}" (CLI: -e rhino_nonprod_ack='{{ rhino_nonprod_ack_text }}').
+
+- name: Check inputs
+  ansible.builtin.assert:
+    that:
+      - rhino_name is match('^[a-z][a-z0-9-]{0,62}$')
+      - rhino_hostname | length == 0 or rhino_hostname is match('^[a-z0-9-]{1,63}$')
+      - rhino_serial is match('^[A-Z]{4}[0-9]{9}$')
+      - rhino_vcpus | int >= 4
+      - rhino_ram_gb | int >= 8
+      - rhino_db_gb | int >= 20
+      - rhino_data_count | int >= 3
+      - rhino_data_count | int <= 16
+      - rhino_data_gb | int >= 20
+      - rhino_start_at in ['install', 'customize', 'genesis', 'finish']
+      - rhino_fqdn is match('^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$')
+      - rhino_access is match(rhino_cidr_re)
+      - rhino_mgmt is match(rhino_cidr_re)
+      - rhino_ic is match(rhino_cidr_re)
+      - rhino_bmc is match(rhino_cidr_re)
+      - (rhino_disk_dir | string) is match('^/.+')
+    fail_msg: >-
+      Check the survey: lowercase name; serial like LABV000000001; at least 4 vCPU, 8 GiB RAM,
+      20 GiB DB disk, 3-16 data disks of 20+ GiB; addresses as IP/prefix; a lowercase FQDN.
+      The builder checks subnets, gateways and duplicate addresses itself.
+  vars:
+    rhino_cidr_re: '^(\d{1,3}\.){3}\d{1,3}/\d{1,2}$'
+
+- name: Derive paths and the answers file for rhino-kvm-build.py
+  ansible.builtin.set_fact:
+    rhino_pool: "{{ rhino_disk_dir | regex_replace('/+$', '') }}/{{ rhino_name }}"
+    rhino_answers:
+      iso: "{{ rhino_iso }}"
+      name: "{{ rhino_name }}"
+      pool: "{{ rhino_disk_dir | regex_replace('/+$', '') }}/{{ rhino_name }}"
+      vcpus: "{{ rhino_vcpus | int }}"
+      ram_gb: "{{ rhino_ram_gb | int }}"
+      db_gb: "{{ rhino_db_gb | int }}"
+      data_count: "{{ rhino_data_count | int }}"
+      data_gb: "{{ rhino_data_gb | int }}"
+      data_dir: "{{ rhino_data_dir if rhino_data_dir | length > 0 else rhino_disk_dir | regex_replace('/+$', '') ~ '/' ~ rhino_name }}"
+      br_access: "{{ rhino_br_access }}"
+      br_mgmt: "{{ rhino_br_mgmt }}"
+      br_ic: "{{ rhino_br_ic }}"
+      access: "{{ rhino_access }}"
+      access_gw: "{{ rhino_access_gw }}"
+      access_vip: "{{ rhino_access_vip }}"
+      access_m2: "{{ rhino_access_m2 }}"
+      access_m2_vip: "{{ rhino_access_m2_vip }}"
+      mgmt: "{{ rhino_mgmt }}"
+      mgmt_gw: "{{ rhino_mgmt_gw }}"
+      mgmt_m2: "{{ rhino_mgmt_m2 }}"
+      ic: "{{ rhino_ic }}"
+      ic_gw: "{{ rhino_ic_gw }}"
+      db_master: "{{ rhino_db_master }}"
+      ic_m2: "{{ rhino_ic_m2 }}"
+      bmc: "{{ rhino_bmc }}"
+      dns: "{{ rhino_dns | regex_replace('\\s+', '') }}"
+      ntp: "{{ rhino_ntp | regex_replace('\\s+', '') }}"
+      timezone: "{{ rhino_timezone }}"
+      fqdn: "{{ rhino_fqdn | lower }}"
+      hostname: "{{ rhino_hostname if rhino_hostname | length > 0 else rhino_name | replace('-', '') }}"
+      serial: "{{ rhino_serial }}"
+      snapshot: "{{ rhino_snapshot | bool }}"
+
+- name: Distribution of {{ inventory_hostname }}
+  ansible.builtin.setup:
+    gather_subset: ['!all', '!min', distribution]
+
+- name: Tools on {{ inventory_hostname }}
+  ansible.builtin.package:
+    name: "{{ rhino_hypervisor_packages[ansible_facts.os_family] | default(rhino_hypervisor_packages.default) }}"
+    state: present
+
+- name: Installer ISO present?
+  ansible.builtin.stat:
+    path: "{{ rhino_iso }}"
+    get_checksum: false
+  register: rhino_iso_st
+
+- name: Overlay jar present?
+  ansible.builtin.find:
+    paths: "{{ rhino_overlay_dir }}"
+    patterns: vm-*.jar
+  register: rhino_jar
+
+- name: Overlay rhino.override present?
+  ansible.builtin.stat:
+    path: "{{ rhino_overlay_dir }}/rhino.override"
+    get_checksum: false
+  register: rhino_override_st
+
+- name: Hypervisor ready
+  ansible.builtin.assert:
+    that:
+      - rhino_jar.matched > 0
+      - rhino_override_st.stat.exists
+      - rhino_iso_st.stat.exists or rhino_start_at != 'install'
+    fail_msg: >-
+      {{ inventory_hostname }}: need the installer ISO at {{ rhino_iso }} and the VM overlay
+      (vm-*.jar and rhino.override from the 3.2 demo OVF's /vm-3.2.0.32.tgz) in {{ rhino_overlay_dir }}.
+      Set rhino_iso and rhino_overlay_dir in host_vars if they live elsewhere.
+
+- name: Does the domain exist?
+  ansible.builtin.command: virsh -c qemu:///system domstate {{ rhino_name }}
+  register: rhino_domstate
+  changed_when: false
+  failed_when: false
+
+- name: Built by rhino-vm? (owner marker)
+  ansible.builtin.stat:
+    path: "{{ rhino_pool }}/{{ rhino_owner_marker }}"
+    get_checksum: false
+  register: rhino_marker
+
+- name: Decide what this run does
+  ansible.builtin.set_fact:
+    rhino_action: >-
+      {{ 'build' if rhino_domstate.rc != 0
+         else ('replace' if rhino_start_at == 'install' and rhino_replace | bool
+         else ('check' if rhino_start_at == 'install' else 'resume')) }}
+
+- name: Resuming needs an existing domain, replacing needs one built here
+  ansible.builtin.assert:
+    that:
+      - rhino_domstate.rc == 0 or rhino_start_at == 'install'
+      - rhino_action not in ['replace', 'resume'] or rhino_marker.stat.exists
+    fail_msg: >-
+      {{ 'There is no domain ' ~ rhino_name ~ ' to resume; start at install.' if rhino_domstate.rc != 0
+         else rhino_name ~ ' was not built by rhino-vm (no ' ~ rhino_pool ~ '/' ~ rhino_owner_marker ~ '), so it is left alone.' }}
+
+- name: Plan
+  ansible.builtin.debug:
+    msg:
+      - "NON-PRODUCTION DEV USE ONLY."
+      - >-
+        {{ rhino_name }} on {{ inventory_hostname }}: {{ rhino_vcpus }} vCPU, {{ rhino_ram_gb }} GiB,
+        OS 60 GiB + DB {{ rhino_db_gb }} GiB + {{ rhino_data_count }} x {{ rhino_data_gb }} GiB data.
+      - >-
+        Domain {{ 'exists (' ~ rhino_domstate.stdout ~ ')' if rhino_domstate.rc == 0 else 'is new' }};
+        action={{ rhino_action }}{{ (', starting at ' ~ rhino_start_at) if rhino_action == 'resume' else '' }}.
+      - "Builder: rhino-kvm-build.py at {{ rhino_tool_version[:12] }}"

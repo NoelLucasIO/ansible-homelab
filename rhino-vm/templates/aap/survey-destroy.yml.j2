@@ -1,0 +1,23 @@
+# Survey for "Rhino VM destroy".
+- question_name: Hypervisor
+  question_description: KVM host the VM is on
+  variable: rhino_kvm_host
+  type: multiplechoice
+  required: true
+  default: {{ (rhino_kvm_host if rhino_kvm_host in aap_kvm_hosts else aap_kvm_hosts[0]) | to_json }}
+  choices: {{ aap_kvm_hosts | to_json }}
+- question_name: VM name
+  question_description: Only VMs built by rhino-vm are removed (owner marker); disks and snapshots go with it
+  variable: rhino_name
+  type: text
+  required: true
+  default: {{ rhino_name | to_json }}
+  min: 1
+  max: 63
+- question_name: Type the name again to confirm
+  variable: confirm
+  type: text
+  required: true
+  default: ""
+  min: 1
+  max: 63

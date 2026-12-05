@@ -1,0 +1,26 @@
+---
+# rhino-kvm-build.py at the pinned commit, checksum-verified, with the overlay next to it
+# (the script looks for overlay-4.4.1/ in its own directory).
+- name: Builder directory
+  ansible.builtin.file:
+    path: "{{ rhino_tool_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Fetch rhino-kvm-build.py at {{ rhino_tool_version[:12] }}
+  ansible.builtin.get_url:
+    url: "{{ rhino_tool_raw }}/{{ rhino_tool_version }}/rhino-kvm-build/rhino-kvm-build.py"
+    dest: "{{ rhino_tool_dir }}/rhino-kvm-build.py"
+    checksum: "sha256:{{ rhino_tool_sha256 }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Overlay next to the script
+  ansible.builtin.file:
+    src: "{{ rhino_overlay_dir }}"
+    dest: "{{ rhino_tool_dir }}/overlay-4.4.1"
+    state: link
+    force: true

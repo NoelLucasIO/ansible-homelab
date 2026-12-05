@@ -1,0 +1,54 @@
+---
+# Remove a Rhino lab VM this project built: domain, snapshots, disks and its directory.
+#   ansible-playbook playbooks/destroy.yml -e rhino_kvm_host=fedora -e rhino_name=rhino-lab -e confirm=rhino-lab
+# Refuses VMs without the rhino-vm owner marker, so hand-built VMs are safe.
+- name: The hypervisor must be in the inventory
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Check rhino_kvm_host
+      ansible.builtin.assert:
+        that: rhino_kvm_host | default('fedora') in groups['all']
+        fail_msg: >-
+          No inventory host named '{{ rhino_kvm_host | default('fedora') }}'. Inventory hosts:
+          {{ groups['all'] | join(', ') }}. Fix the survey's hypervisor choices (aap_kvm_hosts).
+
+- name: Destroy a Rhino lab VM
+  hosts: "{{ rhino_kvm_host | default('fedora') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - rhino_vm_defaults
+  tasks:
+    - name: Confirmation must repeat the name
+      ansible.builtin.assert:
+        that: confirm | default('') == rhino_name
+        fail_msg: "Set confirm={{ rhino_name }} to destroy it."
+
+    - name: VM directory
+      ansible.builtin.set_fact:
+        rhino_pool: "{{ rhino_disk_dir | regex_replace('/+$', '') }}/{{ rhino_name }}"
+
+    - name: Anything to remove?
+      ansible.builtin.stat:
+        path: "{{ rhino_pool }}"
+        get_checksum: false
+      register: rhino_pool_st
+
+    - name: Domain state
+      ansible.builtin.command: virsh -c qemu:///system domstate {{ rhino_name }}
+      register: rhino_state
+      changed_when: false
+      failed_when: false
+
+    - name: Remove it
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/remove_vm.yml"
+      when: rhino_pool_st.stat.exists or rhino_state.rc == 0
+
+    - name: Done
+      ansible.builtin.debug:
+        msg: >-
+          {{ (rhino_name ~ ' removed from ' ~ inventory_hostname ~ '. Remove its DNS records (*.' ~ rhino_fqdn ~ ') if you made any.')
+             if rhino_pool_st.stat.exists or rhino_state.rc == 0
+             else 'Nothing named ' ~ rhino_name ~ ' on ' ~ inventory_hostname ~ '.' }}

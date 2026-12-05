@@ -1,0 +1,73 @@
+---
+# Build one single-node VSP One Object S Series ("Rhino") 4.4.x lab VM on KVM.
+# ONLY FOR NON-PRODUCTION DEVELOPMENT USE. Not a supported Hitachi Vantara configuration.
+#
+#   ansible-playbook playbooks/deploy.yml -e rhino_kvm_host=fedora -e rhino_name=rhino-lab \
+#     -e rhino_nonprod_ack='I understand: NON-PRODUCTION DEV USE ONLY' [...]
+#
+# Steps: checks -> rhino-kvm-build.py fetched at a pinned commit and checksum-verified ->
+# answers file from the survey -> the script builds the VM unattended (ISO install over the
+# serial console, offline VM customizing, genesis, UI) -> UI check. A rerun against an existing
+# VM only checks it; "Start at" resumes a build that stopped partway.
+- name: The hypervisor must be in the inventory
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Check rhino_kvm_host
+      ansible.builtin.assert:
+        that: rhino_kvm_host | default('fedora') in groups['all']
+        fail_msg: >-
+          No inventory host named '{{ rhino_kvm_host | default('fedora') }}'. Inventory hosts:
+          {{ groups['all'] | join(', ') }}. Fix the survey's hypervisor choices (aap_kvm_hosts).
+
+- name: Build a VSP One Object S Series lab VM (NON-PRODUCTION DEV USE ONLY)
+  hosts: "{{ rhino_kvm_host | default('fedora') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - rhino_vm_defaults
+  vars:
+    rhino_log: "{{ rhino_pool }}/rhino-kvm-build.log"
+  tasks:
+    - name: 1. Inputs, hypervisor checks, what this run does
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/preflight.yml"
+
+    - name: 2. Remove the existing rhino-vm VM (replace)
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/remove_vm.yml"
+      when: rhino_action == 'replace'
+
+    - name: 3. Builder at the pinned commit
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/tool.yml"
+      when: rhino_action != 'check'
+
+    - name: 4. Build (or resume)
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/build.yml"
+      when: rhino_action != 'check'
+
+    - name: 5. Domain running
+      ansible.builtin.command: virsh -c qemu:///system domstate {{ rhino_name }}
+      register: rhino_final_state
+      changed_when: false
+      failed_when: rhino_final_state.stdout is not search('running')
+
+    - name: 6. Management UI answers
+      ansible.builtin.wait_for:
+        host: "{{ rhino_access | regex_replace('/.*$', '') }}"
+        port: "{{ rhino_ui_port | int }}"
+        timeout: 600
+
+    - name: Wizard values from the builder log
+      ansible.builtin.command: tail -n 32 {{ rhino_log | quote }}
+      register: rhino_summary
+      changed_when: false
+      failed_when: false
+
+    - name: Done
+      ansible.builtin.debug:
+        msg:
+          - "*** ONLY FOR NON-PRODUCTION DEVELOPMENT USE - never production or real data ***"
+          - "{{ rhino_name }} is running on {{ inventory_hostname }} ({{ rhino_action }})."
+          - "UI: https://{{ rhino_access | regex_replace('/.*$', '') }}:{{ rhino_ui_port }}/  - finish the setup wizard there."
+          - "S3 endpoint after the wizard: {{ rhino_access_vip }}; DNS: wildcard A *.{{ rhino_fqdn }} -> {{ rhino_access_vip }}"
+          - "{{ rhino_summary.stdout_lines | default([]) if rhino_action != 'check' else 'Existing VM: checked only.' }}"

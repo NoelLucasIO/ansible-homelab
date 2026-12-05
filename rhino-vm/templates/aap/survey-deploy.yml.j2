@@ -1,0 +1,55 @@
+# Survey for "Rhino VM deploy". Defaults are rendered from rhino_vm_defaults + your site values.
+{% macro q(var, name, type, default='', desc='', required=true, min=none, max=none, choices=none) -%}
+- question_name: {{ name | to_json }}
+  question_description: {{ desc | to_json }}
+  variable: {{ var }}
+  type: {{ type }}
+  required: {{ required | lower }}
+  default: {{ default | to_json }}
+{% if min is not none %}  min: {{ min }}
+{% endif %}{% if max is not none %}  max: {{ max }}
+{% endif %}{% if choices %}  choices: {{ choices | to_json }}
+{% endif %}
+{%- endmacro %}
+# --- the warning, answered on every launch
+{{ q('rhino_nonprod_ack', 'This VM is ONLY for NON-PRODUCTION DEV USE', 'multiplechoice', '', 'Never production or real data. Not a supported Hitachi Vantara configuration.', choices=[rhino_nonprod_ack_text]) }}
+# --- placement and lifecycle
+{{ q('rhino_kvm_host', 'Hypervisor', 'multiplechoice', rhino_kvm_host if rhino_kvm_host in aap_kvm_hosts else aap_kvm_hosts[0], 'KVM host to build on (needs the ISO and the overlay files)', choices=aap_kvm_hosts) }}
+{{ q('rhino_start_at', 'Start at', 'multiplechoice', 'install', 'install for a new VM; customize, genesis or finish resume a build that stopped there', choices=['install', 'customize', 'genesis', 'finish']) }}
+{{ q('rhino_replace', 'Replace an existing rhino-vm VM of the same name', 'multiplechoice', 'false', 'true removes the VM, its snapshots and disks, then rebuilds. Hand-built VMs are always refused.', choices=['false', 'true']) }}
+{{ q('rhino_snapshot', 'Snapshot "clean-install" before the setup wizard', 'multiplechoice', rhino_snapshot | string | lower, '', choices=['true', 'false']) }}
+# --- sizing
+{{ q('rhino_vcpus', 'vCPUs', 'integer', rhino_vcpus | int, 'Minimum 4', min=4, max=64) }}
+{{ q('rhino_ram_gb', 'RAM (GiB)', 'integer', rhino_ram_gb | int, 'Minimum 8', min=8, max=512) }}
+{{ q('rhino_db_gb', 'DB disk (GiB)', 'integer', rhino_db_gb | int, 'OS disk is fixed at 60 GiB', min=20, max=4000) }}
+{{ q('rhino_data_count', 'Data disks', 'integer', rhino_data_count | int, 'Minimum 3 (RS 2+1 on a VM)', min=3, max=16) }}
+{{ q('rhino_data_gb', 'Data disk size each (GiB, thin)', 'integer', rhino_data_gb | int, '', min=20, max=16000) }}
+{{ q('rhino_data_dir', 'Data disk directory', 'text', rhino_data_dir, "Blank = the VM's own directory under " ~ rhino_disk_dir, required=false, max=255) }}
+{{ q('rhino_iso', 'Installer ISO (path on the hypervisor)', 'text', rhino_iso, '', min=2, max=255) }}
+{{ q('rhino_overlay_dir', 'VM overlay directory (path on the hypervisor)', 'text', rhino_overlay_dir, 'Holds vm-*.jar and rhino.override from the 3.2 demo OVF', min=2, max=255) }}
+# --- identity
+{{ q('rhino_name', 'VM name', 'text', rhino_name, 'Lowercase; libvirt name', min=1, max=63) }}
+{{ q('rhino_hostname', 'Short hostname', 'text', rhino_hostname, 'Blank = the name without dashes', required=false, max=63) }}
+{{ q('rhino_fqdn', 'Node domain (FQDN)', 'text', rhino_fqdn, 'S3 base name; needs a wildcard A *.<domain> -> access VIP', min=3, max=200) }}
+{{ q('rhino_serial', 'Serial number', 'text', rhino_serial, 'Four capitals + nine digits, e.g. LABV000000001', min=13, max=13) }}
+# --- networks
+{{ q('rhino_br_access', 'Bridge: access (eth0 + eth2)', 'text', rhino_br_access, '', min=1, max=15) }}
+{{ q('rhino_br_mgmt', 'Bridge: management (eth1)', 'text', rhino_br_mgmt, '', min=1, max=15) }}
+{{ q('rhino_br_ic', 'Bridge: interconnect (eth3)', 'text', rhino_br_ic, '', min=1, max=15) }}
+{{ q('rhino_access', 'Access IP/prefix', 'text', rhino_access, 'UI and S3. Access, management, interconnect and BMC must be separate subnets.', min=9, max=18) }}
+{{ q('rhino_access_gw', 'Access gateway', 'text', rhino_access_gw, '', min=7, max=15) }}
+{{ q('rhino_access_vip', 'Access VIP (S3 endpoint)', 'text', rhino_access_vip, 'Module-1 VIP in the setup wizard', min=7, max=15) }}
+{{ q('rhino_access_m2', 'Access module-2 placeholder IP', 'text', rhino_access_m2, 'A VM has no module 2, but the wizard rejects 0.0.0.0. Reserve it.', min=7, max=15) }}
+{{ q('rhino_access_m2_vip', 'Access module-2 placeholder VIP', 'text', rhino_access_m2_vip, 'Reserve it', min=7, max=15) }}
+{{ q('rhino_mgmt', 'Management IP/prefix', 'text', rhino_mgmt, '', min=9, max=18) }}
+{{ q('rhino_mgmt_gw', 'Management gateway', 'text', rhino_mgmt_gw, '', min=7, max=15) }}
+{{ q('rhino_mgmt_m2', 'Management module-2 placeholder IP', 'text', rhino_mgmt_m2, '', min=7, max=15) }}
+{{ q('rhino_ic', 'Interconnect IP/prefix', 'text', rhino_ic, 'Must not collide with anything else on that bridge', min=9, max=18) }}
+{{ q('rhino_ic_gw', 'Interconnect gateway', 'text', rhino_ic_gw, 'Unused, but must be in the subnet', min=7, max=15) }}
+{{ q('rhino_db_master', 'Database VIP (interconnect)', 'text', rhino_db_master, 'Pacemaker MasterIP', min=7, max=15) }}
+{{ q('rhino_ic_m2', 'Interconnect module-2 placeholder IP', 'text', rhino_ic_m2, '', min=7, max=15) }}
+{{ q('rhino_bmc', 'BMC IP/prefix', 'text', rhino_bmc, 'Unused on a VM; its own subnet', min=9, max=18) }}
+# --- DNS and time
+{{ q('rhino_dns', 'DNS servers', 'text', rhino_dns, 'Comma-separated IPs', min=7, max=200) }}
+{{ q('rhino_ntp', 'NTP servers', 'text', rhino_ntp, 'Comma-separated', min=3, max=200) }}
+{{ q('rhino_timezone', 'Time zone', 'text', rhino_timezone, 'Olson name', min=3, max=64) }}

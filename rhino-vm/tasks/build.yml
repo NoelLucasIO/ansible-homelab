@@ -1,0 +1,57 @@
+---
+# Run the builder unattended with the survey's answers. It installs from the ISO over the
+# serial console, customizes the disk offline, runs genesis and waits for the UI.
+# Its output goes to <disk_dir>/<name>/rhino-kvm-build.log (appended, so resumes keep history).
+- name: VM directory
+  ansible.builtin.file:
+    path: "{{ rhino_pool }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Owner marker (destroy and replace only touch VMs that carry it)
+  ansible.builtin.copy:
+    dest: "{{ rhino_pool }}/{{ rhino_owner_marker }}"
+    content: |
+      rhino-vm: {{ rhino_name }} built by AAP/Ansible with rhino-kvm-build {{ rhino_tool_version }}
+      ONLY FOR NON-PRODUCTION DEVELOPMENT USE
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Answers file
+  ansible.builtin.copy:
+    dest: "{{ rhino_pool }}/{{ rhino_name }}.json"
+    content: "{{ rhino_answers | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Build, typically 45-90 minutes from install; starts at {{ rhino_start_at }}
+  block:
+    - name: Run rhino-kvm-build.py
+      ansible.builtin.shell: >-
+        echo "=== $(date -Is) rhino-vm: start at {{ rhino_start_at }} ===" >> {{ rhino_log | quote }};
+        exec python3 -u {{ (rhino_tool_dir ~ '/rhino-kvm-build.py') | quote }}
+        --config {{ (rhino_pool ~ '/' ~ rhino_name ~ '.json') | quote }}
+        --start-at {{ rhino_start_at | quote }} --yes >> {{ rhino_log | quote }} 2>&1
+      environment:
+        LIBGUESTFS_BACKEND: "{{ rhino_guestfs_backend }}"
+      async: "{{ rhino_build_timeout | int }}"
+      poll: 30
+      changed_when: true
+
+  rescue:
+    - name: Builder log (last 80 lines)
+      ansible.builtin.command: tail -n 80 {{ rhino_log | quote }}
+      register: rhino_log_tail
+      changed_when: false
+      failed_when: false
+
+    - name: Build failed
+      ansible.builtin.fail:
+        msg:
+          - "rhino-kvm-build.py stopped. Full log: {{ rhino_log }} on {{ inventory_hostname }}."
+          - "Fix the cause, then relaunch with 'Start at' set to the step it stopped in (the log says which)."
+          - "{{ rhino_log_tail.stdout_lines | default([]) }}"

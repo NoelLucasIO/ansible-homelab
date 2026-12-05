@@ -1,0 +1,46 @@
+---
+# Remove a VM this project built: the domain, its snapshots, every disk attached to it, and its
+# directory. Refuses anything without the owner marker, so hand-built VMs are safe.
+- name: Directory is a VM directory under the disk directory
+  ansible.builtin.assert:
+    that:
+      - rhino_name | length > 0
+      - rhino_pool == (rhino_disk_dir | regex_replace('/+$', '')) ~ '/' ~ rhino_name
+    fail_msg: "Refusing to remove {{ rhino_pool }}"
+
+- name: Owner marker
+  ansible.builtin.stat:
+    path: "{{ rhino_pool }}/{{ rhino_owner_marker }}"
+    get_checksum: false
+  register: rhino_rm_marker
+
+- name: Only VMs built by rhino-vm
+  ansible.builtin.assert:
+    that: rhino_rm_marker.stat.exists
+    fail_msg: >-
+      {{ rhino_name }} has no {{ rhino_pool }}/{{ rhino_owner_marker }}: not built by rhino-vm, left alone.
+
+- name: Domain state
+  ansible.builtin.command: virsh -c qemu:///system domstate {{ rhino_name }}
+  register: rhino_rm_state
+  changed_when: false
+  failed_when: false
+
+- name: Stop and undefine the domain, with its snapshots and disks
+  when: rhino_rm_state.rc == 0
+  block:
+    - name: Power off
+      ansible.builtin.command: virsh -c qemu:///system destroy {{ rhino_name }}
+      when: rhino_rm_state.stdout is not search('shut off')
+      changed_when: true
+
+    - name: Undefine, removing snapshots and all attached storage
+      ansible.builtin.command: >-
+        virsh -c qemu:///system undefine {{ rhino_name }}
+        --snapshots-metadata --remove-all-storage
+      changed_when: true
+
+- name: Remove the VM directory (ISO copy, kernel, answers, log, marker)
+  ansible.builtin.file:
+    path: "{{ rhino_pool }}"
+    state: absent

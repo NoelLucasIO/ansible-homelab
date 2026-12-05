@@ -1,0 +1,19 @@
+---
+# Copy to inventory.yml (git-ignored). In AAP these are host/inventory variables.
+all:
+  hosts:
+    fedora:
+      ansible_host: 192.0.2.45
+      ansible_python_interpreter: /usr/bin/python3
+      rhino_iso: /srv/iso/rhino-4.4.1.iso
+      rhino_overlay_dir: /srv/iso/rhino-overlay-4.4.1   # vm-*.jar + rhino.override
+      rhino_disk_dir: /srv/vm
+  vars:
+    rhino_fqdn: rhino.example.com
+    rhino_access: 192.0.2.31/24
+    rhino_access_gw: 192.0.2.1
+    rhino_access_vip: 192.0.2.33
+    rhino_access_m2: 192.0.2.32
+    rhino_access_m2_vip: 192.0.2.34
+    rhino_dns: 192.0.2.53
+    rhino_ntp: 192.0.2.123

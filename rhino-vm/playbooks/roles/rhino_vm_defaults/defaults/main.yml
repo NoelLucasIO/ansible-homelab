@@ -1,0 +1,78 @@
+---
+# Defaults only. Role defaults have the lowest precedence, so inventory variables
+# (AAP inventory included), survey answers and -e all override them.
+# Documentation addresses (RFC 5737) and example.com: real values live in the inventory.
+#
+# ONLY FOR NON-PRODUCTION DEVELOPMENT USE. Never use the VM for production or real data.
+# Not a supported Hitachi Vantara configuration.
+
+# --- The builder: NoelLucasIO/Utilities, rhino-kvm-build/ at a pinned commit ---------
+# The playbook downloads rhino-kvm-build.py at this commit and checks its SHA-256, so a
+# change upstream never reaches a build until both values here are updated together.
+rhino_tool_raw: https://raw.githubusercontent.com/NoelLucasIO/Utilities
+rhino_tool_version: c5ae78310a0a5e507fb97dba6093b757a198c1a1   # full commit SHA, never a branch
+rhino_tool_sha256: e3a7159fd94bf13784920533f8e50ee3c36012cf322f7b0e7ccd2766d1480738
+rhino_tool_dir: /opt/rhino-kvm-build          # script + overlay-4.4.1 link, on the hypervisor
+
+# --- Where the VM is built (per-host paths go in host_vars) ----------------------------
+rhino_kvm_host: fedora
+rhino_iso: /var/lib/libvirt/images/iso/rhino-4.4.1.iso         # installer ISO, on the hypervisor
+# vm-*.jar and rhino.override, extracted from the 3.2 demo OVF's /vm-3.2.0.32.tgz (Hitachi
+# Vantara files, never committed). See the Utilities rhino-kvm-build README.
+rhino_overlay_dir: /var/lib/libvirt/images/rhino-overlay-4.4.1
+rhino_disk_dir: /var/lib/libvirt/images       # each VM gets <dir>/<name>/: OS + DB disks, ISO copy, answers, log
+rhino_data_dir: ""                            # data disks (data0.qcow2...); blank = the VM's own directory
+# Packages that provide virsh, virt-install, virt-xml, virt-customize, qemu-img, xorriso, ping.
+rhino_hypervisor_packages:
+  RedHat: [libvirt-client, virt-install, guestfs-tools, qemu-img, xorriso, iputils]
+  Archlinux: [libvirt, virt-install, guestfs-tools, qemu-img, libisoburn, iputils]
+  Debian: [libvirt-clients, virtinst, guestfs-tools, qemu-utils, xorriso, iputils-ping]
+  default: [virt-install, guestfs-tools, xorriso]
+
+# --- Sizing (minimums: 4 vCPU, 8 GiB RAM, 3 data disks; the OS disk is fixed at 60 GiB) ---
+rhino_vcpus: 4
+rhino_ram_gb: 16
+rhino_db_gb: 100
+rhino_data_count: 3                           # protection class on a VM is RS 2+1, so 3 or more
+rhino_data_gb: 100                            # each, thin
+
+# --- Identity ------------------------------------------------------------------------
+rhino_name: rhino-lab                         # libvirt name
+rhino_hostname: ""                            # blank = the name without dashes
+rhino_fqdn: rhino.example.com                 # node domain = S3 base name; needs a wildcard A *.<fqdn> -> access VIP
+rhino_serial: LABV000000001                   # four capitals + nine digits (the UI wizard's format)
+
+# --- Networks (bridges must exist; all may be the same bridge) ---------------------------
+# NICs: eth0+eth2 = bond0 (access), eth1 = management, eth3 = interconnect.
+# Access, management, interconnect and BMC must be four separate subnets.
+rhino_br_access: br0
+rhino_br_mgmt: br0
+rhino_br_ic: br0
+rhino_access: 192.0.2.31/24                   # access IP/prefix (UI and S3)
+rhino_access_gw: 192.0.2.1
+rhino_access_vip: 192.0.2.33                  # S3 endpoint (module-1 VIP in the UI wizard)
+rhino_access_m2: 192.0.2.32                   # UI wizard "module 2" placeholders: a VM has no module 2,
+rhino_access_m2_vip: 192.0.2.34               # and 0.0.0.0 is rejected. Reserve them.
+rhino_mgmt: 198.51.100.11/24
+rhino_mgmt_gw: 198.51.100.254
+rhino_mgmt_m2: 198.51.100.12
+rhino_ic: 203.0.113.1/25                      # must not collide with anything else on that bridge
+rhino_ic_gw: 203.0.113.126                    # unused, must be in the subnet
+rhino_db_master: 203.0.113.6                  # pacemaker database VIP on the interconnect
+rhino_ic_m2: 203.0.113.2
+rhino_bmc: 203.0.113.129/25                   # unused on a VM, but needs its own subnet
+
+# --- DNS and time ----------------------------------------------------------------------
+rhino_dns: 192.0.2.53                         # comma-separated
+rhino_ntp: 192.0.2.123                        # comma-separated
+rhino_timezone: America/New_York
+
+# --- Lifecycle -------------------------------------------------------------------------
+rhino_start_at: install                       # install | customize | genesis | finish (resume a stopped build)
+rhino_replace: false                          # true = remove an existing rhino-vm VM of the same name first
+rhino_snapshot: true                          # snapshot "clean-install" before the UI setup wizard
+rhino_build_timeout: 10800                    # seconds for the whole build (install + genesis + UI)
+rhino_ui_port: 8000
+rhino_guestfs_backend: direct                 # LIBGUESTFS_BACKEND for virt-customize
+rhino_owner_marker: .rhino-vm-owner           # file in <disk_dir>/<name>/; destroy and replace refuse VMs without it
+rhino_nonprod_ack_text: "I understand: NON-PRODUCTION DEV USE ONLY"

@@ -1,0 +1,12 @@
+# local values and secrets: never committed
+inventory.yml
+site-vars.yml
+**/vault.yml
+*.local.yml
+# Hitachi Vantara media and overlay files never go in git
+*.iso
+*.jar
+*.ova
+*.vmdk
+rhino.override
+overlay-4.4.1/
