@@ -24,6 +24,38 @@
   register: entra_disc
   failed_when: entra_disc.json.issuer | default('') != entra_authority ~ '/v2.0'
 
+# Keycloak never returns a stored client secret (the API shows "**********"), so a plain
+# comparison would report a change on every run. The secret's expiry date rides along in the
+# provider's config: the real secret is sent only when the provider is new or the date differs
+# (a rotated secret comes with a new date); otherwise "**********", which Keycloak reads as
+# "keep the stored one".
+- name: Admin API token (Entra)
+  ansible.builtin.uri:
+    url: "{{ kc_url }}/realms/master/protocol/openid-connect/token"
+    method: POST
+    body_format: form-urlencoded
+    body:
+      grant_type: client_credentials
+      client_id: "{{ kc_automation_client_id }}"
+      client_secret: "{{ kc_automation_client_secret }}"
+    validate_certs: "{{ kc_validate_certs }}"
+  register: kc_entra_tok
+  no_log: true
+
+- name: Current Entra provider, if any
+  ansible.builtin.uri:
+    url: "{{ kc_url }}/admin/realms/{{ kc_lab_realm }}/identity-provider/instances/{{ entra_alias }}"
+    headers: {Authorization: "Bearer {{ kc_entra_tok.json.access_token }}"}
+    validate_certs: "{{ kc_validate_certs }}"
+    status_code: [200, 404]
+  register: kc_entra_cur
+
+- name: Send the client secret only when it is new or rotated
+  ansible.builtin.set_fact:
+    kc_entra_send_secret: >-
+      {{ kc_entra_cur.status == 404
+         or kc_entra_cur.json.config.secretExpires | default('') != entra_client_secret_expires | default('') }}
+
 - name: Entra identity provider in realm {{ kc_lab_realm }}
   middleware_automation.keycloak.keycloak_identity_provider:
     realm: "{{ kc_lab_realm }}"
@@ -46,7 +78,8 @@
       useJwksUrl: "true"
       validateSignature: "true"
       clientId: "{{ entra_client_id }}"
-      clientSecret: "{{ entra_client_secret }}"
+      clientSecret: "{{ entra_client_secret if kc_entra_send_secret | bool else '**********' }}"
+      secretExpires: "{{ entra_client_secret_expires | default('') }}"   # rotation marker (above)
       clientAuthMethod: client_secret_post
       defaultScope: openid profile email
       pkceEnabled: "true"

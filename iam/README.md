@@ -135,6 +135,11 @@ Entra side, by hand once (entra.microsoft.com, a tenant-native admin):
 Then fill the AAP credential **IAM Entra** (tenant id, client id, secret, expiry, group object id)
 and rerun `aap-setup.yml` to attach it to **Keycloak config**.
 
+**Rotating the secret:** create a new one in the app registration, put its Value **and its new
+expiry date** in IAM Entra, and run Keycloak config. Keycloak never returns a stored secret, so
+the play sends it only when the provider is new or the expiry date differs from the one it
+recorded; same date means the old secret stays.
+
 Users' passwords and passkeys are never touched. Register passkeys in the account console
 (`/realms/<realm>/account` → Signing in).
 
