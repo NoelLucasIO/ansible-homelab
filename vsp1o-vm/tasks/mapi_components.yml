@@ -44,8 +44,10 @@
     vsp1o_components: >-
       {{ vsp1o_mapi_sc.json.storageComponents | default([], true)
          | map(attribute='storageComponentConfig', default={}) | list }}
+    # the list reports each component's state inside storageComponentConfig
     vsp1o_component_states: >-
-      {{ vsp1o_mapi_sc.json.storageComponents | default([], true) | map(attribute='state', default='?') | list }}
+      {{ vsp1o_mapi_sc.json.storageComponents | default([], true)
+         | map(attribute='storageComponentConfig', default={}) | map(attribute='state', default='?') | list }}
 
 - name: Components on this cluster
   ansible.builtin.debug:

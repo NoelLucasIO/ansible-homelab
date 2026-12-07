@@ -10,8 +10,8 @@
 # The playbooks download vsp1o-kvm-build.py at this commit and check its SHA-256, so a change
 # upstream never reaches a cluster until both values here are updated together.
 vsp1o_tool_raw: https://raw.githubusercontent.com/NoelLucasIO/Utilities
-vsp1o_tool_version: df799379e14fdb764f0cd736b31f928b8b736023   # full commit SHA (0.11.0+), never a branch; set together with the SHA-256
-vsp1o_tool_sha256: e27ac8823ff2a0a23e60e4569285538b5552a0d4cea8099fb4ccf89ec1326dcb   # vsp1o-kvm-build.py 0.11.0
+vsp1o_tool_version: 8eda0c01d9a9555ae0390488090835c89c623d8b   # full commit SHA (0.11.1+), never a branch; set together with the SHA-256
+vsp1o_tool_sha256: 42acfeafb53f710052bdeb02ef1600868b2805afdc620fcbab1ce173799276a3   # vsp1o-kvm-build.py 0.11.1
 vsp1o_tool_dir: /opt/vsp1o-kvm-build          # on the hypervisor
 # Development only: copy this file from the controller instead of downloading (still checksum-verified).
 vsp1o_tool_file: ""
