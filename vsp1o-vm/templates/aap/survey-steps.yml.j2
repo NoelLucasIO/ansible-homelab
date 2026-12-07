@@ -14,14 +14,17 @@
 {{ m.keycloak() }}
 {% elif vsp1o_survey_step == 'cert' %}
 {{ m.cert() }}
+{{ m.pki() }}
 {% elif vsp1o_survey_step == 'bucket' %}
 {{ m.q('vsp1o_sc_endpoint', 'Backend S3 host', 'text', vsp1o_sc_endpoint, 'hs3.<node domain>', min=3, max=200) }}
 {{ m.q('vsp1o_sc_port', 'Backend S3 port', 'integer', vsp1o_sc_port | int, '', min=1, max=65535) }}
 {{ m.q('vsp1o_sc_bucket', 'Backend bucket', 'text', vsp1o_sc_bucket, '', min=3, max=63) }}
 {{ m.q('vsp1o_sc_ca_chain', 'Backend CA chain (path on the hypervisor)', 'text', vsp1o_sc_ca_chain, 'Blank = the lab CA chain from the pki host', required=false, max=255) }}
 {{ m.bucket() }}
+{{ m.pki() }}
 {% elif vsp1o_survey_step == 'storage' %}
 {{ m.storage() }}
+{{ m.pki() }}
 {% elif vsp1o_survey_step == 'rke2' %}
 {{ m.q('vsp1o_rke2_renew_days', 'Renew within (days of expiry)', 'integer', vsp1o_rke2_renew_days | int, 'RKE2 rotates on restart below 90 days', min=7, max=89) }}
 {{ m.yn('vsp1o_rke2_force', 'Restart every node even if not due', vsp1o_rke2_force, 'One node at a time') }}

@@ -50,3 +50,7 @@
 {{ q('vsp1o_cert_renew_days', 'Renew within (days of expiry)', 'integer', vsp1o_cert_renew_days | int, 'A rerun does nothing until then', min=1, max=364) }}
 {{ yn('vsp1o_cert_force', 'Issue a new certificate even if the current one is fine', vsp1o_cert_force) }}
 {%- endmacro %}
+{% macro pki() -%}
+{{ q('vsp1o_pki_host', 'Lab CA host', 'text', vsp1o_pki_host, 'Inventory host running the pki-ca container (signs the region certificate, supplies the CA chain)', min=1, max=200) }}
+{{ q('vsp1o_pki_issued_dir', 'Issued-certificate records directory (on the CA host)', 'text', vsp1o_pki_issued_dir, 'Records the certificate for the PKIIssuedCertExpiring alert; blank = do not record', required=false, max=255) }}
+{%- endmacro %}
