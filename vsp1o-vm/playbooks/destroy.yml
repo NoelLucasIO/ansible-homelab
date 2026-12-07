@@ -1,0 +1,98 @@
+---
+# Remove a VSP One Object lab cluster this project built: the three VMs, their own disk files
+# (<disk dir>/<prefix>N.qcow2, nothing else) and the cluster record <disk dir>/<prefix>-build/.
+#   ansible-playbook vsp1o-vm/playbooks/destroy.yml -e vsp1o_kvm_host=p620ai -e vsp1o_vm_prefix=VSPO-N -e confirm=VSPO-N
+# Refuses clusters without the vsp1o-vm owner marker, so hand-built VMs are safe. DNS records,
+# the backend bucket and the certificates issued for it are left as they are.
+- name: The hypervisor must be in the inventory
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Check vsp1o_kvm_host
+      ansible.builtin.assert:
+        that: vsp1o_kvm_host | default('p620ai') in groups['all']
+        fail_msg: >-
+          No inventory host named '{{ vsp1o_kvm_host | default('p620ai') }}'. Inventory hosts:
+          {{ groups['all'] | join(', ') }}. Fix the survey's hypervisor choices (aap_kvm_hosts).
+
+- name: Destroy a VSP One Object lab cluster
+  hosts: "{{ vsp1o_kvm_host | default('p620ai') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - vsp1o_vm_defaults
+  vars:
+    vsp1o_dir: "{{ vsp1o_disk_dir | regex_replace('/+$', '') }}"
+    vsp1o_workdir: "{{ vsp1o_disk_dir | regex_replace('/+$', '') }}/{{ vsp1o_vm_prefix }}-build"
+    vsp1o_vm_names: "{{ ['1', '2', '3'] | map('regex_replace', '^', vsp1o_vm_prefix) | list }}"
+  tasks:
+    - name: Confirmation must repeat the prefix
+      ansible.builtin.assert:
+        that:
+          - confirm | default('') == vsp1o_vm_prefix
+          - vsp1o_vm_prefix is match('^[A-Za-z0-9_.-]{1,40}$')
+        fail_msg: "Set confirm={{ vsp1o_vm_prefix }} to destroy {{ vsp1o_vm_names | join(', ') }}."
+        quiet: true
+
+    - name: Owner marker
+      ansible.builtin.stat:
+        path: "{{ vsp1o_workdir }}/{{ vsp1o_owner_marker }}"
+        get_checksum: false
+      register: vsp1o_rm_marker
+
+    - name: VM states
+      ansible.builtin.command: virsh -c qemu:///system domstate {{ item }}
+      loop: "{{ vsp1o_vm_names }}"
+      register: vsp1o_rm_state
+      changed_when: false
+      failed_when: false
+
+    - name: Anything there?
+      ansible.builtin.set_fact:
+        vsp1o_rm_vms: "{{ vsp1o_rm_state.results | selectattr('rc', 'equalto', 0) | list }}"
+
+    - name: Only clusters built by vsp1o-vm
+      ansible.builtin.assert:
+        that: vsp1o_rm_marker.stat.exists
+        fail_msg: >-
+          {{ vsp1o_vm_names | join(', ') }}: no {{ vsp1o_workdir }}/{{ vsp1o_owner_marker }}, so not built by
+          vsp1o-vm; left alone.
+        quiet: true
+      when: vsp1o_rm_vms | length > 0 or vsp1o_rm_marker.stat.exists
+
+    - name: Power off
+      ansible.builtin.command: virsh -c qemu:///system destroy {{ item.item }}
+      loop: "{{ vsp1o_rm_vms }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.stdout is not search('shut off')
+      changed_when: true
+
+    - name: Undefine (the disks are removed below, by name, so ISOs in a pool are never touched)
+      ansible.builtin.command: virsh -c qemu:///system undefine {{ item.item }} --nvram
+      loop: "{{ vsp1o_rm_vms }}"
+      loop_control:
+        label: "{{ item.item }}"
+      changed_when: true
+
+    - name: Remove each VM's own disk
+      ansible.builtin.file:
+        path: "{{ vsp1o_dir }}/{{ item }}.qcow2"
+        state: absent
+      loop: "{{ vsp1o_vm_names }}"
+      when: vsp1o_rm_marker.stat.exists
+
+    - name: Remove the cluster record (config, keys, logs)
+      ansible.builtin.file:
+        path: "{{ vsp1o_workdir }}"
+        state: absent
+      when: vsp1o_rm_marker.stat.exists
+
+    - name: Done
+      ansible.builtin.debug:
+        msg: >-
+          {{ (vsp1o_vm_names | join(', ') ~ ' removed from ' ~ inventory_hostname
+              ~ '. DNS records, the backend bucket and issued certificates are unchanged.')
+             if vsp1o_rm_marker.stat.exists
+             else 'Nothing named ' ~ vsp1o_vm_names | join(', ') ~ ' on ' ~ inventory_hostname ~ '.' }}

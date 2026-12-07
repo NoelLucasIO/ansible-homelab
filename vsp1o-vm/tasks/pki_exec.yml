@@ -1,0 +1,24 @@
+---
+# Who runs the rootless pki-ca container on vsp1o_pki_host. Sets vsp1o_pki_user, vsp1o_pki_uid.
+- name: Owner of the rootless container {{ vsp1o_pki_container }}
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail; ps -eo user:32=,args= | awk '/[c]onmon .* -n {{ vsp1o_pki_container }} /{print $1; exit}'
+    executable: /bin/bash
+  register: vsp1o_pki_owner
+  changed_when: false
+  failed_when: vsp1o_pki_owner.stdout | trim | length == 0
+  delegate_to: "{{ vsp1o_pki_host }}"
+  become: false
+
+- name: Its uid
+  ansible.builtin.command: id -u {{ vsp1o_pki_owner.stdout | trim }}
+  register: vsp1o_pki_uid_r
+  changed_when: false
+  delegate_to: "{{ vsp1o_pki_host }}"
+  become: false
+
+- name: Container user
+  ansible.builtin.set_fact:
+    vsp1o_pki_user: "{{ vsp1o_pki_owner.stdout | trim }}"
+    vsp1o_pki_uid: "{{ vsp1o_pki_uid_r.stdout | trim }}"

@@ -1,0 +1,136 @@
+---
+# Validate the survey, check the hypervisor, and decide what this run does:
+# build, replace, resume, or only check an existing cluster.
+- name: Non-production acknowledgement
+  ansible.builtin.assert:
+    that: vsp1o_nonprod_ack | default('') == vsp1o_nonprod_ack_text
+    fail_msg: >-
+      This builds a lab cluster that is ONLY for non-production development use. Answer the survey's
+      first question with "{{ vsp1o_nonprod_ack_text }}" (CLI: -e vsp1o_nonprod_ack='{{ vsp1o_nonprod_ack_text }}').
+    quiet: true
+
+- name: Check inputs
+  ansible.builtin.assert:
+    that:
+      - vsp1o_vm_prefix is match('^[A-Za-z0-9_.-]{1,40}$')
+      - vsp1o_vcpus | int >= 8
+      - vsp1o_mem_max_gib | int >= 32
+      - vsp1o_mem_boot_gib | int >= 24 and vsp1o_mem_boot_gib | int <= vsp1o_mem_max_gib | int
+      - vsp1o_disk_gb | int >= 300
+      - vsp1o_prefix | int >= 8 and vsp1o_prefix | int <= 30
+      - vsp1o_ip1 is match(vsp1o_ip_re) and vsp1o_ip2 is match(vsp1o_ip_re) and vsp1o_ip3 is match(vsp1o_ip_re)
+      - vsp1o_gateway is match(vsp1o_ip_re)
+      - vsp1o_start_at in ['check', 'install', 'prep', 'deploy', 'ftc', 'verify']
+      - vsp1o_dns_mode in ['validate', 'nios', 'skip']
+      - vsp1o_domain is match(vsp1o_fqdn_re) and vsp1o_access_domain is match(vsp1o_fqdn_re)
+      - vsp1o_cluster_name is match('^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')
+      - vsp1o_region is match('^(?!-)[A-Za-z0-9-]{1,30}(?<!-)$')
+      - (vsp1o_disk_dir | string) is match('^/.+')
+    fail_msg: >-
+      Check the survey: at least 8 vCPU, 32 GiB maximum and 24 GiB boot RAM (boot <= maximum), a 300 GB
+      disk; IPv4 addresses; lowercase domains; region of 1-30 letters, digits and dashes. The builder's
+      preflight checks subnets, free addresses, DNS records and NTP itself.
+  vars:
+    vsp1o_ip_re: '^(\d{1,3}\.){3}\d{1,3}$'
+    vsp1o_fqdn_re: '^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$'
+
+- name: Record paths
+  ansible.builtin.set_fact:
+    vsp1o_workdir: "{{ vsp1o_disk_dir | regex_replace('/+$', '') }}/{{ vsp1o_vm_prefix }}-build"
+    vsp1o_cfg_file: "{{ vsp1o_disk_dir | regex_replace('/+$', '') }}/{{ vsp1o_vm_prefix }}-build/config.json"
+    vsp1o_aap_log: "{{ vsp1o_disk_dir | regex_replace('/+$', '') }}/{{ vsp1o_vm_prefix }}-build/logs/aap.log"
+    vsp1o_vm_names: "{{ ['1', '2', '3'] | map('regex_replace', '^', vsp1o_vm_prefix) | list }}"
+
+- name: Distribution of {{ inventory_hostname }}
+  ansible.builtin.setup:
+    gather_subset: ['!all', '!min', distribution]
+
+- name: Tools on {{ inventory_hostname }}
+  ansible.builtin.package:
+    name: "{{ vsp1o_hypervisor_packages[ansible_facts.os_family] | default(vsp1o_hypervisor_packages.default) }}"
+    state: present
+
+- name: Which of the three VMs exist?
+  ansible.builtin.command: virsh -c qemu:///system domstate {{ item }}
+  loop: "{{ vsp1o_vm_names }}"
+  register: vsp1o_domstate
+  changed_when: false
+  failed_when: false
+
+- name: Built by vsp1o-vm? (owner marker)
+  ansible.builtin.stat:
+    path: "{{ vsp1o_workdir }}/{{ vsp1o_owner_marker }}"
+    get_checksum: false
+  register: vsp1o_marker
+
+- name: Earlier cluster record
+  ansible.builtin.slurp:
+    src: "{{ vsp1o_cfg_file }}"
+  register: vsp1o_cfg_raw
+  failed_when: false
+
+- name: Platform key given? (an empty credential field still yields an empty file)
+  ansible.builtin.set_fact:
+    vsp1o_pkey: >-
+      {{ vsp1o_platform_key_file
+         if vsp1o_platform_key_file | default('') | length > 0
+            and lookup('ansible.builtin.file', vsp1o_platform_key_file, errors='ignore') | default('', true) is search('PRIVATE KEY')
+         else '' }}
+  no_log: true
+
+- name: Decide what this run does
+  ansible.builtin.set_fact:
+    vsp1o_vms_found: "{{ vsp1o_domstate.results | selectattr('rc', 'equalto', 0) | map(attribute='item') | list }}"
+    vsp1o_cfg_old: "{{ (vsp1o_cfg_raw.content | b64decode | from_json) if vsp1o_cfg_raw.content is defined else {} }}"
+    vsp1o_action: >-
+      {{ 'build' if vsp1o_domstate.results | selectattr('rc', 'equalto', 0) | list | length == 0
+         else ('replace' if vsp1o_start_at == 'check' and vsp1o_replace | bool
+         else ('check' if vsp1o_start_at == 'check' else 'resume')) }}
+
+- name: Resuming needs the VMs and a record; replacing needs VMs built here
+  ansible.builtin.assert:
+    that:
+      - vsp1o_action != 'build' or vsp1o_start_at == 'check'
+      - vsp1o_action not in ['check', 'resume'] or vsp1o_cfg_old | length > 0
+      - vsp1o_action not in ['replace', 'resume'] or vsp1o_marker.stat.exists
+      - vsp1o_action not in ['build', 'replace'] or vsp1o_pkey | length > 0
+      - vsp1o_dns_mode != 'nios' or vsp1o_action == 'check' or vsp1o_nios_password | default('') | length > 0
+    fail_msg: >-
+      {{ 'None of ' ~ vsp1o_vm_names | join(', ') ~ ' exist: start at check to build them.'
+           if vsp1o_action == 'build' and vsp1o_start_at != 'check'
+         else ('No cluster record ' ~ vsp1o_cfg_file ~ ' for the existing VMs.'
+           if vsp1o_action in ['check', 'resume'] and vsp1o_cfg_old | length == 0
+         else ((vsp1o_vm_names | join(', ')) ~ ' were not built by vsp1o-vm (no ' ~ vsp1o_workdir ~ '/' ~ vsp1o_owner_marker
+               ~ '), so they are left alone. Touch that file to adopt them.'
+           if vsp1o_action in ['replace', 'resume'] and not vsp1o_marker.stat.exists
+         else ('A build needs the platform key: attach the VSP1O secrets credential with its platform key field set.'
+           if vsp1o_action in ['build', 'replace'] and vsp1o_pkey | length == 0
+         else 'dns_mode nios needs the NIOS password in the VSP1O secrets credential.'))) }}
+    quiet: true
+
+- name: Installer ISO present
+  ansible.builtin.stat:
+    path: "{{ vsp1o_iso }}"
+    get_checksum: false
+  register: vsp1o_iso_st
+  when: vsp1o_action in ['build', 'replace']
+
+- name: ISO found
+  ansible.builtin.assert:
+    that: vsp1o_iso_st.stat.exists
+    fail_msg: "{{ inventory_hostname }}: no installer ISO at {{ vsp1o_iso }}. Set vsp1o_iso (survey or host_vars)."
+    quiet: true
+  when: vsp1o_action in ['build', 'replace']
+
+- name: Plan
+  ansible.builtin.debug:
+    msg:
+      - "NON-PRODUCTION DEV USE ONLY."
+      - >-
+        {{ vsp1o_vm_names | join(', ') }} on {{ inventory_hostname }}: {{ vsp1o_vcpus }} vCPU,
+        {{ vsp1o_mem_boot_gib }}/{{ vsp1o_mem_max_gib }} GiB, {{ vsp1o_disk_gb }} GB each, at
+        {{ vsp1o_ip1 }}, {{ vsp1o_ip2 }}, {{ vsp1o_ip3 }}.
+      - >-
+        Existing VMs: {{ vsp1o_vms_found | join(', ') if vsp1o_vms_found else 'none' }};
+        action={{ vsp1o_action }}{{ (', starting at ' ~ vsp1o_start_at) if vsp1o_action == 'resume' else '' }}.
+      - "Builder: vsp1o-kvm-build.py at {{ vsp1o_tool_version[:12] if vsp1o_tool_file | length == 0 else vsp1o_tool_file }}"

@@ -1,0 +1,44 @@
+---
+# One weekly schedule (aap_sch) on a job template for one cluster. Its extra data answers the
+# template's survey; create or update by name.
+- name: Schedule inputs
+  ansible.builtin.assert:
+    that:
+      - aap_sch.cluster.kvm_host | default('') | length > 0
+      - aap_sch.cluster.vm_prefix | default('') is match('^[A-Za-z0-9_.-]{1,40}$')
+      - aap_sch.cluster.disk_dir | default('') is match('^/.+')
+    fail_msg: "vsp1o_aap_schedules entries need kvm_host, disk_dir and vm_prefix (got {{ aap_sch.cluster }})."
+    quiet: true
+
+- name: Schedule name
+  ansible.builtin.set_fact:
+    aap_sch_name: "{{ aap_sch.title }}: {{ aap_sch.cluster.vm_prefix }} on {{ aap_sch.cluster.kvm_host }}"
+
+- name: Template
+  ansible.builtin.uri:
+    url: "{{ aap_api }}/job_templates/?name={{ aap_sch.template | urlencode }}"
+  register: aap_sch_jt
+
+- name: Existing schedule
+  ansible.builtin.uri:
+    url: "{{ aap_api }}/schedules/?name={{ aap_sch_name | urlencode }}"
+  register: aap_sch_q
+
+- name: Create or update {{ aap_sch_name }}
+  ansible.builtin.uri:
+    url: >-
+      {{ aap_api }}/{{ ('schedules/' ~ aap_sch_q.json.results[0].id ~ '/') if aap_sch_q.json.count
+         else ('job_templates/' ~ aap_sch_jt.json.results[0].id ~ '/schedules/') }}
+    method: "{{ 'PATCH' if aap_sch_q.json.count else 'POST' }}"
+    body:
+      name: "{{ aap_sch_name }}"
+      description: "{{ aap_sch.description }}"
+      enabled: true
+      rrule: >-
+        DTSTART;TZID={{ aap_sch_tz }}:{{ lookup('ansible.builtin.pipe', 'date -d tomorrow +%Y%m%d') }}T{{ aap_sch.time }}
+        {{ aap_sch_rrule }}
+      extra_data: >-
+        {{ {'vsp1o_kvm_host': aap_sch.cluster.kvm_host, 'vsp1o_disk_dir': aap_sch.cluster.disk_dir,
+            'vsp1o_vm_prefix': aap_sch.cluster.vm_prefix} | combine(aap_sch.extra) }}
+    status_code: [200, 201]
+  changed_when: true

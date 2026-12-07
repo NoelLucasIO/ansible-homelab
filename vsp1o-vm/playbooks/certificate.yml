@@ -1,0 +1,151 @@
+---
+# The region certificate from the lab CA (pki/: step-ca), replacing the cluster's self-signed one.
+#   ansible-playbook vsp1o-vm/playbooks/certificate.yml -e @site-vars.yml -e vsp1o_kc_password=...
+# The cluster generates the key and a CSR with every region name (management API); the CSR is
+# signed inside the pki-ca container with the admin provisioner, and the certificate goes back
+# with the lab chain appended. The private key never leaves the cluster.
+# Skipped when the certificate the cluster serves was issued by the lab CA and isn't within
+# vsp1o_cert_renew_days of expiry, so rerunning it (or scheduling it) renews when due.
+- name: The hypervisor must be in the inventory
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Check vsp1o_kvm_host and vsp1o_pki_host
+      ansible.builtin.assert:
+        that:
+          - vsp1o_kvm_host | default('p620ai') in groups['all']
+          - vsp1o_pki_host | default('fedora') in groups['all']
+        fail_msg: "Hypervisor and pki host must be inventory hosts: {{ groups['all'] | join(', ') }}."
+
+- name: VSP One Object region certificate from the lab CA
+  hosts: "{{ vsp1o_kvm_host | default('p620ai') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - vsp1o_vm_defaults
+  tasks:
+    - name: Check inputs
+      ansible.builtin.assert:
+        that:
+          - vsp1o_kc_password | default('') | length > 0
+          - vsp1o_cert_days | int >= 1 and vsp1o_cert_days | int <= 365
+          - vsp1o_cert_renew_days | int >= 1 and vsp1o_cert_renew_days | int < vsp1o_cert_days | int
+          - vsp1o_cert_country is match('^[A-Za-z]{2}$')
+        fail_msg: >-
+          Need the Keycloak user's password (VSP1O secrets credential); lifetime 1-365 days (the CA's
+          limit), renewal window shorter than that; two-letter country.
+        quiet: true
+
+    - name: Cluster record, builder
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/record.yml"
+
+    - name: Lab CA chain
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/ca_chain.yml"
+
+    - name: Names
+      ansible.builtin.set_fact:
+        vsp1o_admin_name: "admin.{{ vsp1o_cfg.region }}.{{ vsp1o_cfg.access_domain }}"
+
+    - name: Lab intermediate's subject
+      ansible.builtin.command: openssl x509 -noout -subject -nameopt RFC2253 -in {{ vsp1o_ca_chain_file | quote }}
+      register: vsp1o_ca_subject
+      changed_when: false
+
+    - name: Certificate the cluster serves now
+      ansible.builtin.shell:
+        cmd: >-
+          set -o pipefail;
+          openssl s_client -connect {{ vsp1o_cfg.ip1 }}:443 -servername {{ vsp1o_admin_name }} </dev/null 2>/dev/null
+          | openssl x509 -noout -nameopt RFC2253 -issuer -serial -enddate -checkend {{ (vsp1o_cert_renew_days | int) * 86400 }}
+        executable: /bin/bash
+      register: vsp1o_cert_now
+      changed_when: false
+      failed_when: vsp1o_cert_now.stdout is not search('notAfter=')
+
+    - name: Renew?
+      ansible.builtin.set_fact:
+        vsp1o_cert_foreign: >-
+          {{ (vsp1o_cert_now.stdout | regex_search('issuer=(.*)', '\1') | first)
+             != (vsp1o_ca_subject.stdout | regex_replace('^subject=', '') | trim) }}
+        vsp1o_cert_due: "{{ vsp1o_cert_now.stdout is search('Certificate will expire') }}"
+
+    - name: Issue and load a new certificate
+      when: vsp1o_cert_foreign | bool or vsp1o_cert_due | bool or vsp1o_cert_force | bool
+      block:
+        - name: Record the certificate settings
+          ansible.builtin.copy:
+            dest: "{{ vsp1o_cfg_file }}"
+            content: >-
+              {{ vsp1o_cfg | combine({'do_cert': true, 'cert_mode': 'manual', 'cert_org': vsp1o_cert_org,
+                 'cert_country': vsp1o_cert_country | upper, 'ca_chain': vsp1o_ca_chain_file})
+                 | to_nice_json(sort_keys=true) }}
+            mode: "0600"
+
+        - name: Remove an older signed certificate
+          ansible.builtin.file:
+            path: "{{ vsp1o_workdir }}/region.crt"
+            state: absent
+
+        - name: CSR from the cluster (the builder stops with exit code 3 when it is ready)
+          ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/run_step.yml"
+          vars:
+            vsp1o_run_label: Region CSR
+            vsp1o_run_args: --only cert
+            vsp1o_run_env:
+              KC_USER_PASSWORD: "{{ vsp1o_kc_password }}"
+            vsp1o_run_rc_ok: [3]
+            vsp1o_run_timeout: 900
+
+        - name: The CSR
+          ansible.builtin.slurp:
+            src: "{{ vsp1o_workdir }}/region.csr"
+          register: vsp1o_csr
+
+        - name: Sign it on {{ vsp1o_pki_host }}
+          ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/cert_sign.yml"
+
+        - name: Signed certificate into the cluster record
+          ansible.builtin.copy:
+            dest: "{{ vsp1o_workdir }}/region.crt"
+            content: "{{ vsp1o_signed_crt }}\n"
+            mode: "0600"
+
+        - name: Its serial
+          ansible.builtin.command: openssl x509 -noout -serial -in {{ (vsp1o_workdir ~ '/region.crt') | quote }}
+          register: vsp1o_signed_serial_r
+          changed_when: false
+
+        - name: Upload it with the chain (same pending CSR)
+          ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/run_step.yml"
+          vars:
+            vsp1o_run_label: Region certificate upload
+            vsp1o_run_args: --only cert
+            vsp1o_run_env:
+              KC_USER_PASSWORD: "{{ vsp1o_kc_password }}"
+              REGION_CERT: "{{ vsp1o_workdir }}/region.crt"
+            vsp1o_run_timeout: 900
+
+        - name: The cluster serves the new certificate
+          ansible.builtin.shell:
+            cmd: >-
+              set -o pipefail;
+              openssl s_client -connect {{ vsp1o_cfg.ip1 }}:443 -servername {{ vsp1o_admin_name }} </dev/null 2>/dev/null
+              | openssl x509 -noout -nameopt RFC2253 -issuer -serial -enddate
+            executable: /bin/bash
+          register: vsp1o_cert_after
+          until: (vsp1o_signed_serial_r.stdout | trim | upper) in (vsp1o_cert_after.stdout | upper)
+          retries: 30
+          delay: 20
+          changed_when: false
+
+    - name: Done
+      vars:
+        vsp1o_cert_loaded: "{{ vsp1o_cert_after is defined and vsp1o_cert_after is not skipped }}"
+      ansible.builtin.debug:
+        msg:
+          - >-
+            {{ vsp1o_admin_name }}: {{ 'new certificate loaded' if vsp1o_cert_loaded
+               else 'certificate current (lab CA, more than ' ~ vsp1o_cert_renew_days ~ ' days left), nothing to do' }}.
+          - "{{ vsp1o_cert_after.stdout_lines if vsp1o_cert_loaded else vsp1o_cert_now.stdout_lines }}"
+          - "Clients trust it through the lab root. RKE2's own node certificates: rke2_certs.yml."

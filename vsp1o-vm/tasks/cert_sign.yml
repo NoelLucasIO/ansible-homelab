@@ -1,0 +1,90 @@
+---
+# Sign the cluster's CSR inside the pki-ca container on vsp1o_pki_host with the admin provisioner
+# (its password is the container's Podman secret, never in Ansible). Only the CSR and the public
+# certificate move; the key stays in the cluster.
+# Needs vsp1o_csr (slurp result), vsp1o_cfg, vsp1o_cert_days. Sets vsp1o_signed_crt (PEM leaf).
+- name: Container user on {{ vsp1o_pki_host }}
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/pki_exec.yml"
+  when: vsp1o_pki_user is not defined
+
+- name: In the container as {{ vsp1o_pki_user }}
+  delegate_to: "{{ vsp1o_pki_host }}"
+  become: "{{ vsp1o_pki_become | bool }}"
+  become_user: "{{ vsp1o_pki_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ vsp1o_pki_uid }}"
+  block:
+    - name: Scratch directory in the container
+      ansible.builtin.command:
+        cmd: podman exec {{ vsp1o_pki_container }} mktemp -d /tmp/vsp1o.XXXXXX
+        chdir: /
+      register: vsp1o_pki_tmp
+      changed_when: false
+
+    - name: CSR into it
+      ansible.builtin.command:
+        argv: [podman, exec, -i, "{{ vsp1o_pki_container }}", sh, -c, "cat > {{ vsp1o_pki_tmp.stdout }}/r.csr"]
+        stdin: "{{ vsp1o_csr.content | b64decode }}"
+        chdir: /
+      changed_when: false
+
+    - name: Sign it with the admin provisioner, days {{ vsp1o_cert_days }}
+      ansible.builtin.command:
+        argv:
+          - podman
+          - exec
+          - "{{ vsp1o_pki_container }}"
+          - step
+          - ca
+          - sign
+          - "{{ vsp1o_pki_tmp.stdout }}/r.csr"
+          - "{{ vsp1o_pki_tmp.stdout }}/r.crt"
+          - --ca-url
+          - "https://127.0.0.1:{{ vsp1o_pki_ca_port }}"
+          - --root
+          - /home/step/certs/root_ca.crt
+          - --provisioner
+          - admin
+          - --provisioner-password-file
+          - "/run/secrets/{{ vsp1o_pki_name }}-admin-password"
+          - --not-after
+          - "{{ (vsp1o_cert_days | int) * 24 }}h"
+          - --force
+        chdir: /
+      changed_when: true
+
+    - name: Read the signed certificate (step writes leaf + intermediate; the leaf is used)
+      ansible.builtin.command:
+        cmd: podman exec {{ vsp1o_pki_container }} cat {{ vsp1o_pki_tmp.stdout }}/r.crt
+        chdir: /
+      register: vsp1o_pki_crt
+      changed_when: false
+
+    # The pki metrics alert (PKIIssuedCertExpiring) watches <issued dir>/<name>/*.crt.
+    - name: Directory for its records
+      ansible.builtin.file:
+        path: "{{ vsp1o_pki_issued_dir }}/vsp1o-{{ vsp1o_cfg.cluster_name }}"
+        state: directory
+        mode: "0700"
+      when: vsp1o_pki_issued_dir | length > 0
+
+    - name: Record the public certificate for expiry alerts
+      ansible.builtin.copy:
+        dest: >-
+          {{ vsp1o_pki_issued_dir }}/vsp1o-{{ vsp1o_cfg.cluster_name }}/vsp1o-{{ vsp1o_cfg.cluster_name }}-{{
+             lookup('ansible.builtin.pipe', 'date -u +%Y%m%dT%H%M%SZ') }}.crt
+        content: "{{ vsp1o_pki_crt.stdout | trim }}\n"
+        mode: "0600"
+      when: vsp1o_pki_issued_dir | length > 0
+
+  always:
+    - name: Remove the container scratch
+      ansible.builtin.command:
+        cmd: podman exec {{ vsp1o_pki_container }} rm -rf {{ vsp1o_pki_tmp.stdout }}
+        chdir: /
+      when: vsp1o_pki_tmp.stdout | default('') is match('^/tmp/vsp1o\\.')
+      changed_when: false
+
+- name: Signed certificate
+  ansible.builtin.set_fact:
+    vsp1o_signed_crt: "{{ (vsp1o_pki_crt.stdout | regex_findall('-----BEGIN CERTIFICATE-----[\\s\\S]*?-----END CERTIFICATE-----'))[0] }}"

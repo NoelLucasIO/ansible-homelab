@@ -1,0 +1,121 @@
+---
+# Defaults only. Role defaults have the lowest precedence, so inventory variables
+# (AAP inventory included), survey answers and -e all override them.
+# Documentation addresses (RFC 5737) and example.com: real values live in site-vars.yml.
+#
+# ONLY FOR NON-PRODUCTION DEVELOPMENT USE. A 3-node converged VM cluster is not a supported
+# VSP One Object configuration, and nothing here is endorsed by Hitachi Vantara.
+
+# --- The builder: NoelLucasIO/Utilities, vsp1o-kvm-build/ at a pinned commit ----------
+# The playbooks download vsp1o-kvm-build.py at this commit and check its SHA-256, so a change
+# upstream never reaches a cluster until both values here are updated together.
+vsp1o_tool_raw: https://raw.githubusercontent.com/NoelLucasIO/Utilities
+vsp1o_tool_version: df799379e14fdb764f0cd736b31f928b8b736023   # full commit SHA (0.11.0+), never a branch; set together with the SHA-256
+vsp1o_tool_sha256: e27ac8823ff2a0a23e60e4569285538b5552a0d4cea8099fb4ccf89ec1326dcb   # vsp1o-kvm-build.py 0.11.0
+vsp1o_tool_dir: /opt/vsp1o-kvm-build          # on the hypervisor
+# Development only: copy this file from the controller instead of downloading (still checksum-verified).
+vsp1o_tool_file: ""
+
+# --- Where the cluster is built --------------------------------------------------------
+vsp1o_kvm_host: p620ai
+vsp1o_iso: /var/lib/libvirt/images/iso/VSP1O-3.4.1.69.iso
+vsp1o_disk_dir: /var/lib/libvirt/images       # node disks <prefix>1..3.qcow2; the cluster record is <dir>/<prefix>-build/
+vsp1o_vm_prefix: VSPO-N                       # VMs <prefix>1, <prefix>2, <prefix>3
+vsp1o_bridge: br0
+vsp1o_hypervisor_packages:
+  RedHat: [libvirt-client, virt-install, xorriso, tar, xz, openssh-clients, openssl, iputils]
+  Archlinux: [libvirt, virt-install, libisoburn, tar, xz, openssh, openssl, iputils]
+  Debian: [libvirt-clients, virtinst, xorriso, tar, xz-utils, openssh-client, openssl, iputils-ping]
+  default: [virt-install, xorriso, tar, xz]
+
+# --- Sizing, per node (the builder's minimal profile: 12 vCPU, 34/38 GiB, 400 GB) --------
+vsp1o_vcpus: 12                               # 16 recommended; below 16 lower the Istio CPU requests
+vsp1o_mem_boot_gib: 34                        # balloon target at boot (free page reporting returns the rest)
+vsp1o_mem_max_gib: 38
+vsp1o_disk_gb: 400                            # one thin disk
+vsp1o_istio_cpu_fix: true                     # Istio ingress gateway CPU requests 2 -> 500m during the deploy
+
+# --- Network ------------------------------------------------------------------------------
+vsp1o_ip1: 192.0.2.21
+vsp1o_ip2: 192.0.2.22
+vsp1o_ip3: 192.0.2.23
+vsp1o_prefix: 24
+vsp1o_gateway: 192.0.2.1
+vsp1o_dns: 192.0.2.53                         # 1-3, comma-separated
+vsp1o_ntp: 192.0.2.123                        # 1-4, comma-separated, all IPs or all FQDNs
+
+# --- Names ------------------------------------------------------------------------------
+vsp1o_domain: example.com                     # node search domain
+vsp1o_cluster_name: vsp1o-r1                  # cluster FQDN = <name>.<domain>
+vsp1o_access_domain: vsp1o.example.com        # admin.<region>.<access domain>, s3.<region>.<access domain>
+vsp1o_region: r1
+
+# --- DNS records: validate | nios | skip ----------------------------------------------
+# Six A records, each with all three node IPs. nios creates them through the WAPI (password
+# from the VSP1O secrets credential), validate only checks them.
+vsp1o_dns_mode: validate
+vsp1o_nios_url: https://nios.example.com/wapi/v2.12
+vsp1o_nios_user: admin
+vsp1o_nios_view: default
+vsp1o_nios_verify_tls: false
+
+# --- Deploy lifecycle -------------------------------------------------------------------
+vsp1o_start_at: check                         # check = a new build; install | prep | deploy | ftc | verify resume one
+vsp1o_replace: false                          # true = remove this project's VMs of the same names and rebuild
+vsp1o_build_timeout: 14400                    # seconds for the whole build (about 45 min on the test host)
+vsp1o_owner_marker: .vsp1o-vm-owner           # file in the cluster record; replace and destroy refuse VMs without it
+
+# --- Keycloak user (System Administration), used by every management API step ----------
+# Its password comes from the VSP1O secrets credential and is (re)set by keycloak_user.yml.
+vsp1o_kc_user: labadmin
+vsp1o_kc_first: Lab
+vsp1o_kc_last: Admin
+vsp1o_kc_email: ""                            # blank = <user>@<domain>
+
+# --- Region certificate from the lab CA (pki/: step-ca) --------------------------------
+vsp1o_pki_host: fedora                        # inventory host running the pki-ca container
+vsp1o_pki_container: pki-ca
+vsp1o_pki_become: true                        # false only when the SSH user already runs the container (command line)
+vsp1o_pki_name: pki                           # the admin provisioner's Podman secret is <name>-admin-password
+vsp1o_pki_ca_port: 9443
+vsp1o_pki_issued_dir: ""                      # <pki_data>/issued: records the .crt for PKIIssuedCertExpiring; "" = don't
+vsp1o_cert_org: Lab
+vsp1o_cert_country: US
+vsp1o_cert_days: 365                          # the CA's admin provisioner allows up to 365
+vsp1o_cert_renew_days: 30                     # a rerun renews within this many days of expiry
+vsp1o_cert_force: false                       # issue a new one even if the current one is fine
+
+# --- Storage component ------------------------------------------------------------------
+vsp1o_sc_type: HCPS_S3                        # HCPS_S3 (S Series node) | HCP_S3 (HCP namespace)
+vsp1o_sc_name: lab-backend
+vsp1o_sc_endpoint: hs3.snode.example.com
+vsp1o_sc_port: 443
+vsp1o_sc_bucket: vsp1o                        # must exist and be empty, or be owned by this cluster
+vsp1o_sc_region: us-east-1
+vsp1o_sc_auth: V2                             # V2 for S Series, V4 for HCP
+vsp1o_sc_class: STANDARD
+vsp1o_sc_fault_domain: ""                     # blank = the component name
+vsp1o_sc_mgmt_host: admin.snode.example.com   # S Series only; must start with admin. (mapi. is rejected)
+vsp1o_sc_mgmt_port: 9090
+vsp1o_sc_mgmt_user: admin
+vsp1o_sc_ca_chain: ""                         # PEM on the hypervisor, issuing CA first; blank = the lab CA chain from vsp1o_pki_host
+
+# --- Backend bucket (S Series, Signature V2) -------------------------------------------
+# A bucket another VSP One Object installation used carries its _hcpcs marker, and the storage
+# component then fails with StorageComponentAlreadyOwned. Reset empties and re-creates it.
+vsp1o_bucket_reset: false
+vsp1o_bucket_verify_tls: true                 # verify the backend against vsp1o_sc_ca_chain
+
+# --- RKE2 node certificates (one year from deployment) ---------------------------------
+# RKE2 rotates certificates on restart when fewer than 90 days remain. rke2_certs.yml restarts
+# rke2-server one node at a time, only when a node's certificates are within this many days.
+vsp1o_rke2_renew_days: 60
+vsp1o_rke2_force: false
+
+# --- post_install.yml: which steps run --------------------------------------------------
+vsp1o_do_keycloak: true
+vsp1o_do_cert: true
+vsp1o_do_bucket: true
+vsp1o_do_storage: true
+
+vsp1o_nonprod_ack_text: "I understand: NON-PRODUCTION DEV USE ONLY"

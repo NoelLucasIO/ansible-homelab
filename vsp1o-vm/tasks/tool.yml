@@ -1,0 +1,52 @@
+---
+# vsp1o-kvm-build.py at the pinned commit, checksum-verified, on the hypervisor.
+- name: Builder pin set
+  ansible.builtin.assert:
+    that:
+      - vsp1o_tool_file | length > 0 or vsp1o_tool_version is match('^[0-9a-f]{40}$')
+      - vsp1o_tool_sha256 is match('^[0-9a-f]{64}$')
+    fail_msg: >-
+      Set vsp1o_tool_version (full commit SHA in NoelLucasIO/Utilities) and vsp1o_tool_sha256
+      (SHA-256 of vsp1o-kvm-build.py at that commit).
+    quiet: true
+
+- name: Builder directory
+  ansible.builtin.file:
+    path: "{{ vsp1o_tool_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Fetch vsp1o-kvm-build.py at {{ vsp1o_tool_version[:12] }}
+  ansible.builtin.get_url:
+    url: "{{ vsp1o_tool_raw }}/{{ vsp1o_tool_version }}/vsp1o-kvm-build/vsp1o-kvm-build.py"
+    dest: "{{ vsp1o_tool_dir }}/vsp1o-kvm-build.py"
+    checksum: "sha256:{{ vsp1o_tool_sha256 }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when: vsp1o_tool_file | length == 0
+
+- name: Copy vsp1o-kvm-build.py from the controller (development)
+  ansible.builtin.copy:
+    src: "{{ vsp1o_tool_file }}"
+    dest: "{{ vsp1o_tool_dir }}/vsp1o-kvm-build.py"
+    owner: root
+    group: root
+    mode: "0755"
+  when: vsp1o_tool_file | length > 0
+
+- name: Checksum of the copied file
+  ansible.builtin.stat:
+    path: "{{ vsp1o_tool_dir }}/vsp1o-kvm-build.py"
+    checksum_algorithm: sha256
+  register: vsp1o_tool_st
+  when: vsp1o_tool_file | length > 0
+
+- name: Copied file matches vsp1o_tool_sha256
+  ansible.builtin.assert:
+    that: vsp1o_tool_st.stat.checksum == vsp1o_tool_sha256
+    fail_msg: "{{ vsp1o_tool_file }} has SHA-256 {{ vsp1o_tool_st.stat.checksum }}, not {{ vsp1o_tool_sha256 }}."
+    quiet: true
+  when: vsp1o_tool_file | length > 0

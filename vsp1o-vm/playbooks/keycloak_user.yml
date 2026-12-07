@@ -1,0 +1,56 @@
+---
+# Local Keycloak user in the System Administration group (realm vsp-object). Every management API
+# step (certificate, storage) logs in as this user. Creates it, or resets the password of an
+# existing one to the credential's, so the record and the cluster always agree.
+#   ansible-playbook vsp1o-vm/playbooks/keycloak_user.yml -e @site-vars.yml -e vsp1o_kc_password=...
+- name: The hypervisor must be in the inventory
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Check vsp1o_kvm_host
+      ansible.builtin.assert:
+        that: vsp1o_kvm_host | default('p620ai') in groups['all']
+        fail_msg: "No inventory host named '{{ vsp1o_kvm_host | default('p620ai') }}'."
+
+- name: VSP One Object Keycloak user
+  hosts: "{{ vsp1o_kvm_host | default('p620ai') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - vsp1o_vm_defaults
+  tasks:
+    - name: Password from the VSP1O secrets credential
+      ansible.builtin.assert:
+        that:
+          - vsp1o_kc_password | default('') | length >= 8
+          - vsp1o_kc_user is match('^[a-z0-9][a-z0-9._-]{0,63}$')
+        fail_msg: >-
+          Need the Keycloak user's password (VSP1O secrets credential, 8+ characters) and a lowercase
+          user name.
+        quiet: true
+
+    - name: Cluster record, builder
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/record.yml"
+      vars:
+        vsp1o_cfg_set:
+          do_keycloak: true
+          kc_user: "{{ vsp1o_kc_user }}"
+          kc_first: "{{ vsp1o_kc_first }}"
+          kc_last: "{{ vsp1o_kc_last }}"
+          kc_email: "{{ vsp1o_kc_email if vsp1o_kc_email | length > 0 else vsp1o_kc_user ~ '@' ~ vsp1o_cfg.domain }}"
+
+    - name: Create or update the user
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/run_step.yml"
+      vars:
+        vsp1o_run_label: Keycloak user {{ vsp1o_kc_user }}
+        vsp1o_run_args: --only keycloak
+        vsp1o_run_env:
+          KC_USER_PASSWORD: "{{ vsp1o_kc_password }}"
+        vsp1o_run_timeout: 600
+
+    - name: Done
+      ansible.builtin.debug:
+        msg:
+          - "{{ vsp1o_kc_user }} is in System Administration (realm vsp-object); password = the VSP1O secrets credential's."
+          - "Storage Manager: https://admin.{{ vsp1o_cfg.region }}.{{ vsp1o_cfg.access_domain }}/ui/osm/"

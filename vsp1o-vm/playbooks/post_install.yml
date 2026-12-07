@@ -1,0 +1,23 @@
+---
+# Everything after the deploy, in order. Each step is also a playbook (and AAP job template) of its own:
+#   keycloak_user.yml   System Administration user; the management API steps log in as it
+#   certificate.yml     region certificate from the lab CA (skipped when current)
+#   backend_bucket.yml  S Series bucket: create, or reset one another installation owns (on request)
+#   storage.yml         storage component: trust, fault domain, create and activate
+#   ansible-playbook vsp1o-vm/playbooks/post_install.yml -e @site-vars.yml -e @secrets.yml
+# Turn steps off with vsp1o_do_keycloak / vsp1o_do_cert / vsp1o_do_bucket / vsp1o_do_storage = false.
+- name: Keycloak user
+  ansible.builtin.import_playbook: keycloak_user.yml
+  when: vsp1o_do_keycloak | default(true) | bool
+
+- name: Region certificate
+  ansible.builtin.import_playbook: certificate.yml
+  when: vsp1o_do_cert | default(true) | bool
+
+- name: Backend bucket
+  ansible.builtin.import_playbook: backend_bucket.yml
+  when: vsp1o_do_bucket | default(true) | bool and vsp1o_sc_auth | default('V2') == 'V2'
+
+- name: Storage component
+  ansible.builtin.import_playbook: storage.yml
+  when: vsp1o_do_storage | default(true) | bool

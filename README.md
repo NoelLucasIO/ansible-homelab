@@ -77,6 +77,7 @@ Every directory has its own README with the details: surveys, variables and the 
 | [`hcp-vm/`](hcp-vm/README.md) | Unattended single-node HCP (VSP One Object classic) from the ISO, plus post-install, tenants, namespaces and a CA cert |
 | [`vtm-vm/`](vtm-vm/README.md) | Unattended Ivanti vTM appliance from the vendor KVM image, admin UI behind NPM |
 | [`rhino-vm/`](rhino-vm/README.md) | Unattended single-node VSP One Object S Series 4.4.x lab VM from the installer ISO, via the pinned [rhino-kvm-build](https://github.com/NoelLucasIO/Utilities/tree/main/rhino-kvm-build) script. **Only for non-production dev use.** |
+| [`vsp1o-vm/`](vsp1o-vm/README.md) | Unattended 3-node VSP One Object 3.4.x lab cluster on KVM from the ISO, via the pinned [vsp1o-kvm-build](https://github.com/NoelLucasIO/Utilities/tree/main/vsp1o-kvm-build) script; Keycloak admin, region certificate from the lab CA, S Series bucket and storage component; weekly certificate and RKE2 renewal checks. **Only for non-production dev use.** |
 | [`vtm-config/`](vtm-config/README.md) | vTM over REST: logging, backups, lab CA certs, HCP behind a VIP, SNMPv3 monitoring, built-in ACME client on the lab CA |
 | [`backup/`](backup/README.md) | Proxmox Backup Server 4.2: nightly encrypted file and image backups, weekly restore test, offsite to B2 |
 

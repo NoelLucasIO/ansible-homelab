@@ -1,0 +1,52 @@
+---
+# Restart rke2-server on one node (vsp1o_node), then wait until the cluster is whole again.
+- name: All nodes Ready before touching {{ vsp1o_node }}
+  ansible.builtin.command:
+    argv: "{{ vsp1o_node_ssh + ['root@' ~ vsp1o_node, vsp1o_kubectl ~ ' get nodes --no-headers'] }}"
+  register: vsp1o_k_nodes
+  changed_when: false
+  failed_when: >-
+    vsp1o_k_nodes.rc != 0 or vsp1o_k_nodes.stdout_lines | length != 3
+    or vsp1o_k_nodes.stdout_lines | select('search', ' Ready ') | list | length != 3
+
+- name: Restart rke2-server on {{ vsp1o_node }}
+  ansible.builtin.command:
+    argv: "{{ vsp1o_node_ssh + ['root@' ~ vsp1o_node, 'systemctl restart rke2-server'] }}"
+  changed_when: true
+  timeout: 900
+
+- name: All three nodes Ready again
+  ansible.builtin.command:
+    argv: "{{ vsp1o_node_ssh + ['root@' ~ vsp1o_node, vsp1o_kubectl ~ ' get nodes --no-headers'] }}"
+  register: vsp1o_k_nodes
+  until: >-
+    vsp1o_k_nodes.rc == 0 and vsp1o_k_nodes.stdout_lines | length == 3
+    and vsp1o_k_nodes.stdout_lines | select('search', ' Ready ') | list | length == 3
+  retries: 60
+  delay: 15
+  changed_when: false
+
+# Failed job pods left over from the restart (ASP-23579) are removed, then every running pod
+# must be fully ready and nothing else may be pending or crash-looping.
+- name: All pods healthy
+  ansible.builtin.command:
+    argv: >-
+      {{ vsp1o_node_ssh + ['root@' ~ vsp1o_node,
+         vsp1o_kubectl ~ ' delete pods -A --field-selector=status.phase=Failed >/dev/null 2>&1; '
+         ~ vsp1o_kubectl ~ ' get pods -A --no-headers | awk ''$4=="Completed"{next} $4!="Running"{print; next}'
+         ~ ' {split($3,a,"/"); if (a[1]!=a[2]) print}'''] }}
+  register: vsp1o_k_pods
+  until: vsp1o_k_pods.rc == 0 and vsp1o_k_pods.stdout | trim | length == 0
+  retries: 80
+  delay: 30
+  changed_when: false
+
+- name: Certificates renewed on {{ vsp1o_node }}
+  ansible.builtin.command:
+    argv: >-
+      {{ vsp1o_node_ssh + ['root@' ~ vsp1o_node,
+         'openssl x509 -noout -enddate -checkend ' ~ ((vsp1o_rke2_renew_days | int) * 86400)
+         ~ ' -in ' ~ vsp1o_rke2_tls ~ '/serving-kube-apiserver.crt'] }}
+  register: vsp1o_k_cert
+  changed_when: false
+  failed_when: vsp1o_k_cert.rc != 0 and not vsp1o_rke2_force | bool

@@ -1,0 +1,83 @@
+---
+# RKE2's own certificates (API server, kubelet, etcd: one year from deployment). RKE2 rotates them
+# when rke2-server restarts with fewer than 90 days left. This checks every node and, only when a
+# node is within vsp1o_rke2_renew_days (or vsp1o_rke2_force), restarts rke2-server ONE node at a
+# time, waiting for all nodes Ready and all pods healthy before the next. With three converged
+# nodes, two control planes down stops logins and S3 reads, so never more than one at a time.
+#   ansible-playbook vsp1o-vm/playbooks/rke2_certs.yml -e @site-vars.yml
+# Nothing secret: the builder's platform key in the cluster record reaches the nodes.
+- name: The hypervisor must be in the inventory
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Check vsp1o_kvm_host
+      ansible.builtin.assert:
+        that: vsp1o_kvm_host | default('p620ai') in groups['all']
+        fail_msg: "No inventory host named '{{ vsp1o_kvm_host | default('p620ai') }}'."
+
+- name: VSP One Object RKE2 certificates
+  hosts: "{{ vsp1o_kvm_host | default('p620ai') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - vsp1o_vm_defaults
+  vars:
+    vsp1o_rke2_tls: /var/lib/rancher/rke2/server/tls
+    vsp1o_kubectl: /var/lib/rancher/rke2/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml
+  tasks:
+    - name: Check inputs
+      ansible.builtin.assert:
+        that: vsp1o_rke2_renew_days | int >= 7 and vsp1o_rke2_renew_days | int <= 89
+        fail_msg: "vsp1o_rke2_renew_days must be 7-89: RKE2 only rotates certificates with fewer than 90 days left."
+        quiet: true
+
+    - name: Cluster record
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/record.yml"
+
+    - name: SSH to the nodes with the builder's keys
+      ansible.builtin.set_fact:
+        vsp1o_node_ssh: >-
+          {{ ['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no',
+              '-o', 'UserKnownHostsFile=' ~ vsp1o_workdir ~ '/known_hosts', '-o', 'ConnectTimeout=10',
+              '-o', 'IdentitiesOnly=yes', '-o', 'LogLevel=ERROR',
+              '-i', vsp1o_workdir ~ '/keys/platform_key'] }}
+        vsp1o_nodes: "{{ [vsp1o_cfg.ip1, vsp1o_cfg.ip2, vsp1o_cfg.ip3] }}"
+
+    - name: Certificate expiry per node (leaf certificates; the CAs last ten years)
+      ansible.builtin.command:
+        argv: >-
+          {{ vsp1o_node_ssh + ['root@' ~ item,
+             'for f in ' ~ vsp1o_rke2_tls ~ '/*.crt ' ~ vsp1o_rke2_tls ~ '/etcd/*.crt; do case $f in *-ca.crt) continue;; esac; '
+             ~ 'e=$(openssl x509 -noout -enddate -in $f | cut -d= -f2); '
+             ~ 'openssl x509 -noout -checkend ' ~ ((vsp1o_rke2_renew_days | int) * 86400) ~ ' -in $f >/dev/null && s=ok || s=DUE; '
+             ~ 'echo "$s $(date -d "$e" +%F) $(basename $f)"; done | sort -k2 | head -n 3'] }}
+      loop: "{{ vsp1o_nodes }}"
+      register: vsp1o_rke2_exp
+      changed_when: false
+
+    - name: Which nodes are due
+      ansible.builtin.set_fact:
+        vsp1o_rke2_due: >-
+          {{ vsp1o_rke2_exp.results | selectattr('stdout', 'search', '^DUE', multiline=true)
+             | map(attribute='item') | list if not vsp1o_rke2_force | bool else vsp1o_nodes }}
+
+    - name: Earliest expiry per node
+      ansible.builtin.debug:
+        msg: >-
+          {{ vsp1o_rke2_exp.results | map(attribute='item')
+             | zip(vsp1o_rke2_exp.results | map(attribute='stdout_lines') | map('first'))
+             | map('join', ': ') | list }}
+
+    - name: Rolling restart, one node at a time
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/rke2_restart_node.yml"
+      loop: "{{ vsp1o_rke2_due }}"
+      loop_control:
+        loop_var: vsp1o_node
+
+    - name: Done
+      ansible.builtin.debug:
+        msg: >-
+          {{ ('rke2-server restarted on ' ~ vsp1o_rke2_due | join(', ') ~ '; certificates renewed.')
+             if vsp1o_rke2_due | length > 0
+             else 'All RKE2 certificates have more than ' ~ vsp1o_rke2_renew_days ~ ' days left; nothing to do.' }}

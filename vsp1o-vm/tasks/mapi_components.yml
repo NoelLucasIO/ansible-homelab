@@ -1,0 +1,76 @@
+---
+# The cluster's storage components, read through the region management API as the Keycloak
+# System Administration user (Keycloak password grant through vsp-object-client, then the CSRF
+# cookies, as the builder does). Read-only. Sets vsp1o_components (list).
+- name: SSH options for the nodes (the builder's keys)
+  ansible.builtin.set_fact:
+    vsp1o_node_ssh: >-
+      {{ ['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no',
+          '-o', 'UserKnownHostsFile=' ~ vsp1o_workdir ~ '/known_hosts', '-o', 'ConnectTimeout=10',
+          '-o', 'IdentitiesOnly=yes', '-o', 'LogLevel=ERROR',
+          '-i', vsp1o_workdir ~ '/keys/platform_key'] }}
+
+- name: Management API client secret (node 1)
+  ansible.builtin.command:
+    argv: >-
+      {{ vsp1o_node_ssh + ['root@' ~ vsp1o_cfg.ip1,
+         '/var/lib/rancher/rke2/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml -n vspo-gms '
+         ~ 'get secret keycloak-client-secret -o jsonpath={.data.client-secret}'] }}
+  register: vsp1o_mapi_cs
+  changed_when: false
+  no_log: true
+
+- name: Token for {{ vsp1o_cfg.kc_user | default(vsp1o_kc_user) }}
+  ansible.builtin.uri:
+    url: "https://admin.gms.{{ vsp1o_cfg.access_domain }}/ui/auth/realms/vsp-object/protocol/openid-connect/token"
+    method: POST
+    body_format: form-urlencoded
+    body:
+      grant_type: password
+      client_id: vsp-object-client
+      client_secret: "{{ vsp1o_mapi_cs.stdout | trim | b64decode }}"
+      username: "{{ vsp1o_cfg.kc_user | default(vsp1o_kc_user) }}"
+      password: "{{ vsp1o_kc_password }}"
+    validate_certs: false
+    return_content: true
+  register: vsp1o_mapi_tok
+  no_log: true
+
+- name: CSRF cookies
+  ansible.builtin.uri:
+    url: "https://admin.{{ vsp1o_cfg.region }}.{{ vsp1o_cfg.access_domain }}/mapi/v1/csrf"
+    headers:
+      Authorization: "Bearer {{ vsp1o_mapi_tok.json.access_token }}"
+    validate_certs: false
+  register: vsp1o_mapi_csrf
+  no_log: true
+
+- name: Storage components
+  ansible.builtin.uri:
+    url: "https://admin.{{ vsp1o_cfg.region }}.{{ vsp1o_cfg.access_domain }}/mapi/v1/storage_component/list"
+    method: POST
+    body_format: json
+    body: {pageSize: 100}
+    headers:
+      Authorization: "Bearer {{ vsp1o_mapi_tok.json.access_token }}"
+      X-XSRF-TOKEN: "{{ vsp1o_mapi_csrf.cookies['XSRF-TOKEN'] }}"
+      Cookie: "{{ vsp1o_mapi_csrf.cookies_string }}"
+    validate_certs: false
+    return_content: true
+  register: vsp1o_mapi_sc
+  no_log: true
+
+- name: Component summary
+  ansible.builtin.set_fact:
+    vsp1o_components: >-
+      {{ vsp1o_mapi_sc.json.storageComponents | default([], true)
+         | map(attribute='storageComponentConfig', default={}) | list }}
+    vsp1o_component_states: >-
+      {{ vsp1o_mapi_sc.json.storageComponents | default([], true) | map(attribute='state', default='?') | list }}
+
+- name: Components on this cluster
+  ansible.builtin.debug:
+    msg: >-
+      {{ vsp1o_components | map(attribute='label', default='?') | zip(vsp1o_components | map(attribute='host', default='?'),
+         vsp1o_components | map(attribute='bucket', default='?'), vsp1o_component_states) | map('join', ' ') | list
+         or 'none' }}

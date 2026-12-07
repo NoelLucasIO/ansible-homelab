@@ -1,0 +1,36 @@
+---
+# The lab CA chain (intermediate first, then root) from the pki-ca container, written to
+# <record>/lab-ca-chain.pem on the hypervisor. The builder appends it to the region certificate,
+# and trusts it for the storage backend. Sets vsp1o_ca_chain_file.
+- name: Container user on {{ vsp1o_pki_host }}
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/pki_exec.yml"
+  when: vsp1o_pki_user is not defined
+
+- name: Intermediate and root certificates
+  ansible.builtin.command:
+    cmd: podman exec {{ vsp1o_pki_container }} cat /home/step/certs/{{ item }}
+    chdir: /
+  loop: [intermediate_ca.crt, root_ca.crt]
+  register: vsp1o_pki_certs
+  changed_when: false
+  delegate_to: "{{ vsp1o_pki_host }}"
+  become: "{{ vsp1o_pki_become | bool }}"
+  become_user: "{{ vsp1o_pki_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ vsp1o_pki_uid }}"
+
+- name: Both are certificates
+  ansible.builtin.assert:
+    that: vsp1o_pki_certs.results | map(attribute='stdout') | select('search', 'BEGIN CERTIFICATE') | list | length == 2
+    fail_msg: "Could not read /home/step/certs/intermediate_ca.crt and root_ca.crt from {{ vsp1o_pki_container }}."
+    quiet: true
+
+- name: Chain file in the cluster record
+  ansible.builtin.copy:
+    dest: "{{ vsp1o_workdir }}/lab-ca-chain.pem"
+    content: "{{ vsp1o_pki_certs.results | map(attribute='stdout') | map('trim') | join('\n') }}\n"
+    mode: "0644"
+
+- name: Chain path
+  ansible.builtin.set_fact:
+    vsp1o_ca_chain_file: "{{ vsp1o_workdir }}/lab-ca-chain.pem"

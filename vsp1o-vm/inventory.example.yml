@@ -1,0 +1,22 @@
+---
+# Copy to inventory.yml (git-ignored). In AAP these are host/inventory variables.
+all:
+  hosts:
+    p620ai:
+      ansible_host: 192.0.2.40
+      ansible_python_interpreter: /usr/bin/python3
+      vsp1o_iso: /srv/iso/VSP1O-3.4.1.69.iso
+      vsp1o_disk_dir: /srv/vm/vsp1o
+    fedora:                      # runs the pki-ca container (lab CA)
+      ansible_host: 192.0.2.45
+  vars:
+    vsp1o_kvm_host: p620ai
+    vsp1o_pki_host: fedora
+    vsp1o_ip1: 192.0.2.21
+    vsp1o_ip2: 192.0.2.22
+    vsp1o_ip3: 192.0.2.23
+    vsp1o_gateway: 192.0.2.1
+    vsp1o_dns: 192.0.2.53
+    vsp1o_ntp: 192.0.2.123
+    vsp1o_domain: example.com
+    vsp1o_access_domain: vsp1o.example.com

@@ -1,0 +1,52 @@
+{% macro q(var, name, type, default='', desc='', required=true, min=none, max=none, choices=none) -%}
+- question_name: {{ name | to_json }}
+  question_description: {{ desc | to_json }}
+  variable: {{ var }}
+  type: {{ type }}
+  required: {{ required | lower }}
+  default: {{ default | to_json }}
+{% if min is not none %}  min: {{ min }}
+{% endif %}{% if max is not none %}  max: {{ max }}
+{% endif %}{% if choices %}  choices: {{ choices | to_json }}
+{% endif %}
+{%- endmacro %}
+{% macro yn(var, name, value, desc='') -%}
+{{ q(var, name, 'multiplechoice', value | string | lower, desc, choices=['true', 'false']) }}
+{%- endmacro %}
+{% macro cluster(desc='') -%}
+{{ q('vsp1o_kvm_host', 'Hypervisor', 'multiplechoice', vsp1o_kvm_host if vsp1o_kvm_host in aap_kvm_hosts else aap_kvm_hosts[0], 'KVM host the cluster is on' ~ desc, choices=aap_kvm_hosts) }}
+{{ q('vsp1o_disk_dir', 'Disk directory (path on the hypervisor)', 'text', vsp1o_disk_dir, 'Holds <prefix>1..3.qcow2 and the cluster record <prefix>-build/', min=2, max=255) }}
+{{ q('vsp1o_vm_prefix', 'VM name prefix', 'text', vsp1o_vm_prefix, 'VMs <prefix>1, <prefix>2, <prefix>3', min=1, max=40) }}
+{%- endmacro %}
+{% macro storage() -%}
+{{ q('vsp1o_sc_type', 'Storage component type', 'multiplechoice', vsp1o_sc_type, 'HCPS_S3 = S Series node, HCP_S3 = HCP namespace', choices=['HCPS_S3', 'HCP_S3']) }}
+{{ q('vsp1o_sc_name', 'Storage component name', 'text', vsp1o_sc_name, '', min=1, max=63) }}
+{{ q('vsp1o_sc_endpoint', 'Backend S3 host', 'text', vsp1o_sc_endpoint, 'S Series: hs3.<node domain> (the VIP name, not an IP)', min=3, max=200) }}
+{{ q('vsp1o_sc_port', 'Backend S3 port', 'integer', vsp1o_sc_port | int, '', min=1, max=65535) }}
+{{ q('vsp1o_sc_bucket', 'Backend bucket', 'text', vsp1o_sc_bucket, 'Must be empty, or reset by the backend bucket step', min=3, max=63) }}
+{{ q('vsp1o_sc_region', 'Backend signing region', 'text', vsp1o_sc_region, '', min=1, max=63) }}
+{{ q('vsp1o_sc_auth', 'S3 signature version', 'multiplechoice', vsp1o_sc_auth, 'V2 for S Series, V4 for HCP', choices=['V2', 'V4']) }}
+{{ q('vsp1o_sc_class', 'Storage class', 'text', vsp1o_sc_class, '', min=1, max=63) }}
+{{ q('vsp1o_sc_fault_domain', 'Storage fault domain', 'text', vsp1o_sc_fault_domain, 'Blank = the component name; created if missing', required=false, max=63) }}
+{{ q('vsp1o_sc_mgmt_host', 'S Series management host', 'text', vsp1o_sc_mgmt_host, 'admin.<node domain>; mapi. is rejected. Ignored for HCP_S3.', required=false, max=200) }}
+{{ q('vsp1o_sc_mgmt_port', 'S Series management port', 'integer', vsp1o_sc_mgmt_port | int, '', min=1, max=65535) }}
+{{ q('vsp1o_sc_mgmt_user', 'S Series management user', 'text', vsp1o_sc_mgmt_user, 'Its password is in the VSP1O secrets credential', required=false, max=63) }}
+{{ q('vsp1o_sc_ca_chain', 'Backend CA chain (path on the hypervisor)', 'text', vsp1o_sc_ca_chain, 'Issuing CA first. Blank = the lab CA chain from the pki host.', required=false, max=255) }}
+{%- endmacro %}
+{% macro bucket() -%}
+{{ yn('vsp1o_bucket_reset', 'Reset the bucket if another installation used it', vsp1o_bucket_reset, 'true deletes EVERY object version in it and re-creates it empty. Never done to a bucket this cluster uses.') }}
+{{ q('vsp1o_bucket_confirm', 'Reset: type the bucket name to confirm', 'text', '', 'Only read when reset is true', required=false, max=63) }}
+{%- endmacro %}
+{% macro keycloak() -%}
+{{ q('vsp1o_kc_user', 'Keycloak user (System Administration)', 'text', vsp1o_kc_user, 'Password: the VSP1O secrets credential. An existing user gets that password.', min=1, max=64) }}
+{{ q('vsp1o_kc_first', 'First name', 'text', vsp1o_kc_first, '', min=1, max=64) }}
+{{ q('vsp1o_kc_last', 'Last name', 'text', vsp1o_kc_last, '', min=1, max=64) }}
+{{ q('vsp1o_kc_email', 'E-mail', 'text', vsp1o_kc_email, 'Blank = <user>@<node domain>', required=false, max=128) }}
+{%- endmacro %}
+{% macro cert() -%}
+{{ q('vsp1o_cert_org', 'Certificate organization', 'text', vsp1o_cert_org, '', min=1, max=64) }}
+{{ q('vsp1o_cert_country', 'Certificate country', 'text', vsp1o_cert_country, 'Two letters', min=2, max=2) }}
+{{ q('vsp1o_cert_days', 'Certificate lifetime (days)', 'integer', vsp1o_cert_days | int, 'The CA allows up to 365', min=1, max=365) }}
+{{ q('vsp1o_cert_renew_days', 'Renew within (days of expiry)', 'integer', vsp1o_cert_renew_days | int, 'A rerun does nothing until then', min=1, max=364) }}
+{{ yn('vsp1o_cert_force', 'Issue a new certificate even if the current one is fine', vsp1o_cert_force) }}
+{%- endmacro %}

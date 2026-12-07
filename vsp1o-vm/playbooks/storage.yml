@@ -1,0 +1,86 @@
+---
+# Storage component through the management API: trusts the backend's CA (API trust store plus the
+# per-host trust-man ConfigMaps the S Series management client needs), creates the storage fault
+# domain, then creates and activates the component. A component of that name that is already
+# ACTIVE is left alone; one that exists but isn't is updated in place.
+#   ansible-playbook vsp1o-vm/playbooks/storage.yml -e @site-vars.yml -e vsp1o_kc_password=... \
+#     -e vsp1o_sc_access_key=... -e vsp1o_sc_secret_key=... -e vsp1o_sc_mgmt_password=...
+# The bucket must exist and be empty (backend_bucket.yml).
+- name: The hypervisor must be in the inventory
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Check vsp1o_kvm_host
+      ansible.builtin.assert:
+        that: vsp1o_kvm_host | default('p620ai') in groups['all']
+        fail_msg: "No inventory host named '{{ vsp1o_kvm_host | default('p620ai') }}'."
+
+- name: VSP One Object storage component
+  hosts: "{{ vsp1o_kvm_host | default('p620ai') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - vsp1o_vm_defaults
+  tasks:
+    - name: Check inputs
+      ansible.builtin.assert:
+        that:
+          - vsp1o_kc_password | default('') | length > 0
+          - vsp1o_sc_access_key | default('') | length > 0 and vsp1o_sc_secret_key | default('') | length > 0
+          - vsp1o_sc_type != 'HCPS_S3' or vsp1o_sc_mgmt_password | default('') | length > 0
+          - vsp1o_sc_type in ['HCPS_S3', 'HCP_S3']
+          - vsp1o_sc_auth in ['V2', 'V4']
+          - vsp1o_sc_type != 'HCPS_S3' or vsp1o_sc_mgmt_host is match('^admin\.')
+        fail_msg: >-
+          Need the Keycloak user's password, the backend's S3 keys and (S Series) its management password
+          from the VSP1O secrets credential; type HCPS_S3 or HCP_S3; signature V2 or V4. An S Series
+          management host must be the admin. name (mapi. is rejected).
+        quiet: true
+
+    - name: Cluster record, builder
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/record.yml"
+
+    - name: Lab CA chain (trust for the backend)
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/ca_chain.yml"
+      when: vsp1o_sc_ca_chain | length == 0
+
+    - name: Record the storage settings
+      ansible.builtin.copy:
+        dest: "{{ vsp1o_cfg_file }}"
+        content: >-
+          {{ vsp1o_cfg | combine({'do_storage': true, 'sc_type': vsp1o_sc_type, 'sc_name': vsp1o_sc_name,
+             'sc_endpoint': vsp1o_sc_endpoint, 'sc_port': vsp1o_sc_port | int, 'sc_bucket': vsp1o_sc_bucket,
+             'sc_region': vsp1o_sc_region, 'sc_auth': vsp1o_sc_auth, 'sc_class': vsp1o_sc_class,
+             'sc_fault_domain': vsp1o_sc_fault_domain if vsp1o_sc_fault_domain | length > 0 else vsp1o_sc_name,
+             'sc_ca_chain': vsp1o_sc_ca_chain if vsp1o_sc_ca_chain | length > 0 else vsp1o_ca_chain_file})
+             | combine({'sc_mgmt_host': vsp1o_sc_mgmt_host, 'sc_mgmt_port': vsp1o_sc_mgmt_port | int,
+                        'sc_mgmt_user': vsp1o_sc_mgmt_user} if vsp1o_sc_type == 'HCPS_S3' else {})
+             | to_nice_json(sort_keys=true) }}
+        mode: "0600"
+
+    - name: Create and activate (or confirm) the component
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/run_step.yml"
+      vars:
+        vsp1o_run_label: Storage component {{ vsp1o_sc_name }}
+        vsp1o_run_args: --only storage
+        vsp1o_run_env: >-
+          {{ {'KC_USER_PASSWORD': vsp1o_kc_password, 'SC_ACCESS_KEY': vsp1o_sc_access_key,
+              'SC_SECRET_KEY': vsp1o_sc_secret_key}
+             | combine({'SC_MGMT_PASSWORD': vsp1o_sc_mgmt_password} if vsp1o_sc_type == 'HCPS_S3' else {}) }}
+        vsp1o_run_timeout: 1200
+
+    - name: What the builder reported
+      ansible.builtin.shell:
+        cmd: >-
+          set -o pipefail; tac {{ vsp1o_aap_log | quote }} | awk '/^=== /{exit} {print}' | tac | grep -iE 'storage|fault domain|trust'
+        executable: /bin/bash
+      register: vsp1o_sc_out
+      changed_when: false
+      failed_when: false
+
+    - name: Done
+      ansible.builtin.debug:
+        msg:
+          - "{{ vsp1o_sc_name }} ({{ vsp1o_sc_type }}, {{ vsp1o_sc_endpoint }}, bucket {{ vsp1o_sc_bucket }})"
+          - "{{ vsp1o_sc_out.stdout_lines | default([]) }}"

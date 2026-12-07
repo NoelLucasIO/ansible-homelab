@@ -1,0 +1,132 @@
+---
+# Make the storage component's bucket usable on an S Series backend (S3 Signature V2):
+#   missing                                   -> create it
+#   empty                                     -> nothing to do
+#   used by a component of THIS cluster       -> nothing to do, never reset
+#   holding objects (another installation's   -> reset only with vsp1o_bucket_reset=true and
+#   _hcpcs marker, or anything else)             vsp1o_bucket_confirm=<bucket>: every object version is
+#                                                deleted and the bucket re-created, empty
+# Without the reset, a bucket another VSP One Object installation used makes the storage component
+# fail with StorageComponentAlreadyOwned. "This cluster" is checked through its management API.
+#   ansible-playbook vsp1o-vm/playbooks/backend_bucket.yml -e @site-vars.yml -e vsp1o_kc_password=... \
+#     -e vsp1o_sc_access_key=... -e vsp1o_sc_secret_key=... [-e vsp1o_bucket_reset=true -e vsp1o_bucket_confirm=vsp1o]
+- name: The hypervisor must be in the inventory
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Check vsp1o_kvm_host
+      ansible.builtin.assert:
+        that: vsp1o_kvm_host | default('p620ai') in groups['all']
+        fail_msg: "No inventory host named '{{ vsp1o_kvm_host | default('p620ai') }}'."
+
+- name: VSP One Object backend bucket
+  hosts: "{{ vsp1o_kvm_host | default('p620ai') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - vsp1o_vm_defaults
+  tasks:
+    - name: Check inputs
+      ansible.builtin.assert:
+        that:
+          - vsp1o_sc_access_key | default('') | length > 0 and vsp1o_sc_secret_key | default('') | length > 0
+          - vsp1o_kc_password | default('') | length > 0
+          - vsp1o_sc_bucket is match('^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$')
+          - vsp1o_sc_auth == 'V2'
+        fail_msg: >-
+          Need the backend's S3 keys and the Keycloak user's password (VSP1O secrets credential), a valid
+          bucket name, and an S Series backend (Signature V2; HCP buckets are managed in HCP).
+        quiet: true
+
+    - name: Cluster record, builder
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/record.yml"
+
+    - name: Lab CA chain (trust for the backend)
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/ca_chain.yml"
+      when: vsp1o_sc_ca_chain | length == 0 and vsp1o_bucket_verify_tls | bool
+
+    - name: Bucket helper
+      ansible.builtin.copy:
+        src: "{{ playbook_dir | dirname }}/files/s3v2_bucket.py"
+        dest: "{{ vsp1o_tool_dir }}/s3v2_bucket.py"
+        mode: "0755"
+
+    - name: Bucket helper arguments
+      ansible.builtin.set_fact:
+        vsp1o_s3: >-
+          {{ ['python3', vsp1o_tool_dir ~ '/s3v2_bucket.py', '--endpoint', vsp1o_sc_endpoint,
+              '--port', vsp1o_sc_port | string, '--bucket', vsp1o_sc_bucket]
+             + ((['--cafile', vsp1o_sc_ca_chain if vsp1o_sc_ca_chain | length > 0 else vsp1o_ca_chain_file])
+                if vsp1o_bucket_verify_tls | bool else ['--insecure']) }}
+        vsp1o_s3_env:
+          S3_ACCESS_KEY: "{{ vsp1o_sc_access_key }}"
+          S3_SECRET_KEY: "{{ vsp1o_sc_secret_key }}"
+      no_log: true
+
+    - name: Bucket now
+      ansible.builtin.command:
+        argv: "{{ vsp1o_s3 + ['inspect'] }}"
+      environment: "{{ vsp1o_s3_env }}"
+      register: vsp1o_b_now
+      changed_when: false
+      no_log: true
+
+    - name: Bucket state
+      ansible.builtin.set_fact:
+        vsp1o_b: "{{ vsp1o_b_now.stdout | from_json }}"
+
+    - name: Does a component of this cluster use it?
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/mapi_components.yml"
+      when: vsp1o_b.exists and vsp1o_b.objects > 0
+
+    - name: Decide
+      ansible.builtin.set_fact:
+        vsp1o_b_ours: >-
+          {{ vsp1o_components | default([]) | selectattr('bucket', 'defined') | selectattr('bucket', 'equalto', vsp1o_sc_bucket)
+             | selectattr('host', 'defined') | selectattr('host', 'equalto', vsp1o_sc_endpoint) | list | length > 0 }}
+
+    - name: Refuse to reset a bucket this cluster uses, or without the typed confirmation
+      ansible.builtin.assert:
+        that:
+          - not (vsp1o_bucket_reset | bool and vsp1o_b_ours | bool)
+          - >-
+            not vsp1o_b.exists or vsp1o_b.objects == 0 or vsp1o_b_ours | bool
+            or (vsp1o_bucket_reset | bool and vsp1o_bucket_confirm | default('') == vsp1o_sc_bucket)
+        fail_msg: >-
+          {{ ('Bucket ' ~ vsp1o_sc_bucket ~ ' is used by a storage component of this cluster; it is never reset.')
+             if vsp1o_bucket_reset | bool and vsp1o_b_ours | bool
+             else ('Bucket ' ~ vsp1o_sc_bucket ~ ' on ' ~ vsp1o_sc_endpoint ~ ' holds ' ~ vsp1o_b.objects ~ ' object version(s)'
+                   ~ (', including the _hcpcs marker of another VSP One Object installation' if vsp1o_b.marker else '')
+                   ~ '. The storage component needs it empty. To delete everything in it and re-create it, rerun with'
+                   ~ ' "Reset the bucket" = true and the bucket name typed as confirmation.') }}
+        quiet: true
+
+    - name: Reset (delete every object version and the bucket, re-create it empty)
+      ansible.builtin.command:
+        argv: "{{ vsp1o_s3 + ['reset'] }}"
+      environment: "{{ vsp1o_s3_env }}"
+      register: vsp1o_b_reset
+      changed_when: true
+      no_log: true
+      when: vsp1o_b.exists and vsp1o_b.objects > 0 and not vsp1o_b_ours | bool
+
+    - name: Create it
+      ansible.builtin.command:
+        argv: "{{ vsp1o_s3 + ['create'] }}"
+      environment: "{{ vsp1o_s3_env }}"
+      register: vsp1o_b_create
+      changed_when: (vsp1o_b_create.stdout | from_json).created
+      no_log: true
+      when: not vsp1o_b.exists
+
+    - name: Done
+      ansible.builtin.debug:
+        msg: >-
+          {{ vsp1o_sc_bucket }} on {{ vsp1o_sc_endpoint }}:
+          {{ 'used by this cluster, left as it is'
+               if vsp1o_b_ours | bool
+             else ('reset: ' ~ (vsp1o_b_reset.stdout | from_json).deleted ~ ' object version(s) deleted, re-created empty'
+               if vsp1o_b_reset is not skipped
+             else ('created, empty' if vsp1o_b_create is not skipped
+             else 'exists and is empty')) }}.

@@ -1,0 +1,142 @@
+---
+# Build a 3-node VSP One Object 3.4.x lab cluster on KVM with vsp1o-kvm-build.
+# ONLY FOR NON-PRODUCTION DEVELOPMENT USE. Not a supported Hitachi Vantara configuration.
+#
+#   ansible-playbook vsp1o-vm/playbooks/deploy.yml -e @site-vars.yml \
+#     -e vsp1o_nonprod_ack='I understand: NON-PRODUCTION DEV USE ONLY' -e vsp1o_platform_key_file=~/platform.key
+#
+# Steps: checks -> vsp1o-kvm-build.py fetched at a pinned commit and checksum-verified -> the cluster
+# record (config.json) from the survey -> the script runs check .. verify unattended: three VMs, OS
+# install over the serial console, SDT deployment, external DNS and NTP, health check.
+# A rerun against existing VMs only checks the cluster (the builder's verify step); "Start at"
+# resumes a build that stopped partway; "Replace" rebuilds VMs this project built.
+# The optional steps (Keycloak user, region certificate, backend bucket, storage component) are
+# post_install.yml and its playbooks.
+- name: The hypervisor must be in the inventory
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Check vsp1o_kvm_host
+      ansible.builtin.assert:
+        that: vsp1o_kvm_host | default('p620ai') in groups['all']
+        fail_msg: >-
+          No inventory host named '{{ vsp1o_kvm_host | default('p620ai') }}'. Inventory hosts:
+          {{ groups['all'] | join(', ') }}. Fix the survey's hypervisor choices (aap_kvm_hosts).
+
+- name: Build a VSP One Object lab cluster (NON-PRODUCTION DEV USE ONLY)
+  hosts: "{{ vsp1o_kvm_host | default('p620ai') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - vsp1o_vm_defaults
+  tasks:
+    - name: 1. Inputs, hypervisor checks, what this run does
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/preflight.yml"
+
+    - name: 2. Builder at the pinned commit
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/tool.yml"
+
+    - name: 3. Build, replace or resume
+      when: vsp1o_action != 'check'
+      block:
+        - name: Cluster record directory
+          ansible.builtin.file:
+            path: "{{ vsp1o_workdir }}/logs"
+            state: directory
+            mode: "0755"
+
+        - name: Owner marker (replace and destroy only touch clusters that carry it)
+          ansible.builtin.copy:
+            dest: "{{ vsp1o_workdir }}/{{ vsp1o_owner_marker }}"
+            content: |
+              vsp1o-vm: {{ vsp1o_vm_names | join(', ') }} built by AAP/Ansible with vsp1o-kvm-build {{ vsp1o_tool_version }}
+              ONLY FOR NON-PRODUCTION DEVELOPMENT USE
+            mode: "0644"
+          when: vsp1o_action in ['build', 'replace']
+
+        - name: Platform key for the builder (removed after the run; it keeps its own copy in keys/)
+          ansible.builtin.copy:
+            src: "{{ vsp1o_pkey }}"
+            dest: "{{ vsp1o_workdir }}/.platform_key.in"
+            mode: "0600"
+          no_log: true
+          when: vsp1o_pkey | length > 0
+
+        - name: Cluster record from the survey
+          ansible.builtin.copy:
+            dest: "{{ vsp1o_cfg_file }}"
+            content: "{{ vsp1o_cfg_old | combine(vsp1o_cfg_deploy) | to_nice_json(sort_keys=true) }}\n"
+            mode: "0600"
+          vars:
+            vsp1o_cfg_deploy: >-
+              {{ {'workdir': vsp1o_workdir, 'iso': vsp1o_iso, 'vm_prefix': vsp1o_vm_prefix, 'profile': 'custom',
+                  'vcpus': vsp1o_vcpus | int, 'mem_boot_gib': vsp1o_mem_boot_gib | int,
+                  'mem_max_gib': vsp1o_mem_max_gib | int, 'disk_gb': vsp1o_disk_gb | int,
+                  'disk_dir': vsp1o_disk_dir | regex_replace('/+$', ''), 'bridge': vsp1o_bridge,
+                  'ip1': vsp1o_ip1, 'ip2': vsp1o_ip2, 'ip3': vsp1o_ip3, 'prefix': vsp1o_prefix | int,
+                  'gateway': vsp1o_gateway, 'dns': vsp1o_dns | regex_replace('\\s+', ''),
+                  'ntp': vsp1o_ntp | regex_replace('\\s+', ''), 'domain': vsp1o_domain | lower,
+                  'cluster_name': vsp1o_cluster_name, 'access_domain': vsp1o_access_domain | lower,
+                  'region': vsp1o_region, 'dns_mode': vsp1o_dns_mode,
+                  'istio_cpu_fix': vsp1o_istio_cpu_fix | bool}
+                 | combine({'platform_key': vsp1o_workdir ~ '/.platform_key.in'}
+                           if vsp1o_pkey | length > 0 else {})
+                 | combine({'nios_url': vsp1o_nios_url, 'nios_user': vsp1o_nios_user, 'nios_view': vsp1o_nios_view,
+                            'nios_verify_tls': vsp1o_nios_verify_tls | bool} if vsp1o_dns_mode == 'nios' else {}) }}
+
+        - name: Build, about 45 minutes; starts at {{ 'check' if vsp1o_action in ['build', 'replace'] else vsp1o_start_at }}
+          ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/run_step.yml"
+          vars:
+            vsp1o_run_label: "Build ({{ vsp1o_action }})"
+            vsp1o_run_args: >-
+              --yes --stop-after verify
+              --start-at {{ 'check' if vsp1o_action in ['build', 'replace'] else vsp1o_start_at }}
+              {{ '--replace' if vsp1o_action == 'replace' else '' }}
+            vsp1o_run_env: "{{ {'NIOS_PASSWORD': vsp1o_nios_password} if vsp1o_dns_mode == 'nios' else {} }}"
+            vsp1o_run_timeout: "{{ vsp1o_build_timeout }}"
+
+      always:
+        - name: Remove the platform key copy
+          ansible.builtin.file:
+            path: "{{ vsp1o_workdir }}/.platform_key.in"
+            state: absent
+
+    - name: 3. Existing cluster, check only (the builder's verify step)
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/run_step.yml"
+      vars:
+        vsp1o_run_label: Check the existing cluster
+        vsp1o_run_args: --only verify
+        vsp1o_run_timeout: 2400
+      when: vsp1o_action == 'check'
+
+    - name: 4. Health as the builder saw it
+      ansible.builtin.shell:
+        cmd: >-
+          set -o pipefail; tac {{ vsp1o_aap_log | quote }} | awk '/^=== /{exit} {print}' | tac
+          | grep -E 'unhealthy|healthy|answered|not reachable|Storage Manager|Keycloak|S3 endpoint|WARN'
+        executable: /bin/bash
+      register: vsp1o_summary
+      changed_when: false
+      failed_when: false
+
+    - name: 5. Storage Manager answers
+      ansible.builtin.uri:
+        url: "https://admin.{{ vsp1o_region }}.{{ vsp1o_access_domain }}/ui/osm/"
+        validate_certs: false
+        follow_redirects: none
+        status_code: [200, 301, 302, 303, 307, 308, 401, 403, 404]
+      register: vsp1o_ui
+      until: vsp1o_ui.status in [200, 301, 302, 303, 307, 308]
+      retries: 20
+      delay: 30
+
+    - name: Done
+      ansible.builtin.debug:
+        msg:
+          - "*** ONLY FOR NON-PRODUCTION DEVELOPMENT USE - never production or real data ***"
+          - "{{ vsp1o_vm_names | join(', ') }} on {{ inventory_hostname }} ({{ vsp1o_action }}); record {{ vsp1o_workdir }}."
+          - "Storage Manager  https://admin.{{ vsp1o_region }}.{{ vsp1o_access_domain }}/ui/osm/"
+          - "S3 endpoint      https://s3.{{ vsp1o_region }}.{{ vsp1o_access_domain }} (signing region {{ vsp1o_region }}, path-style)"
+          - "Next: VSP1O post-install (Keycloak user, region certificate, backend bucket, storage component)."
+          - "{{ vsp1o_summary.stdout_lines | default([]) }}"

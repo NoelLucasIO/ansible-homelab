@@ -1,0 +1,34 @@
+# Survey for "VSP1O deploy" (and the first part of the workflow's). Defaults come from
+# vsp1o_vm_defaults + your site values.
+{% import '_macros.j2' as m with context %}
+# --- the warning, answered on every launch
+{{ m.q('vsp1o_nonprod_ack', 'This cluster is ONLY for NON-PRODUCTION DEV USE', 'multiplechoice', '', 'Never production or real data. A 3-node converged VM cluster is not a supported Hitachi Vantara configuration.', choices=[vsp1o_nonprod_ack_text]) }}
+# --- placement and lifecycle
+{{ m.cluster() }}
+{{ m.q('vsp1o_start_at', 'Start at', 'multiplechoice', 'check', 'check for a new cluster (or to check an existing one); install, prep, deploy, ftc or verify resume a build that stopped there', choices=['check', 'install', 'prep', 'deploy', 'ftc', 'verify']) }}
+{{ m.yn('vsp1o_replace', 'Replace existing vsp1o-vm VMs of the same names', 'false', 'true removes the three VMs and their own disks, then rebuilds. Hand-built VMs are always refused.') }}
+{{ m.q('vsp1o_iso', 'Installer ISO (path on the hypervisor)', 'text', vsp1o_iso, 'VSP One Object 3.4.x', min=2, max=255) }}
+# --- sizing
+{{ m.q('vsp1o_vcpus', 'vCPUs per node', 'integer', vsp1o_vcpus | int, '12 minimum, 16 recommended', min=8, max=256) }}
+{{ m.q('vsp1o_mem_boot_gib', 'RAM at boot per node (GiB)', 'integer', vsp1o_mem_boot_gib | int, 'Balloon target; free page reporting returns what the guest frees', min=24, max=2048) }}
+{{ m.q('vsp1o_mem_max_gib', 'Maximum RAM per node (GiB)', 'integer', vsp1o_mem_max_gib | int, '', min=32, max=2048) }}
+{{ m.q('vsp1o_disk_gb', 'Disk per node (GB, thin)', 'integer', vsp1o_disk_gb | int, '400 recommended', min=300, max=100000) }}
+{{ m.yn('vsp1o_istio_cpu_fix', 'Lower the Istio ingress gateway CPU requests to 500m', vsp1o_istio_cpu_fix, 'Recommended below 16 vCPU per node') }}
+# --- network
+{{ m.q('vsp1o_bridge', 'Bridge', 'text', vsp1o_bridge, 'Host bridge for the node NICs', min=1, max=15) }}
+{{ m.q('vsp1o_ip1', 'Node 1 IP', 'text', vsp1o_ip1, 'Node 1 is the SDT jump node', min=7, max=15) }}
+{{ m.q('vsp1o_ip2', 'Node 2 IP', 'text', vsp1o_ip2, '', min=7, max=15) }}
+{{ m.q('vsp1o_ip3', 'Node 3 IP', 'text', vsp1o_ip3, '', min=7, max=15) }}
+{{ m.q('vsp1o_prefix', 'Prefix length', 'integer', vsp1o_prefix | int, '', min=8, max=30) }}
+{{ m.q('vsp1o_gateway', 'Gateway', 'text', vsp1o_gateway, '', min=7, max=15) }}
+{{ m.q('vsp1o_dns', 'DNS servers', 'text', vsp1o_dns, '1-3, comma-separated IPs', min=7, max=100) }}
+{{ m.q('vsp1o_ntp', 'NTP servers', 'text', vsp1o_ntp, '1-4, comma-separated; all IPs or all FQDNs', min=3, max=200) }}
+# --- names
+{{ m.q('vsp1o_domain', 'Node DNS domain', 'text', vsp1o_domain, 'Search domain', min=3, max=200) }}
+{{ m.q('vsp1o_cluster_name', 'Cluster host name', 'text', vsp1o_cluster_name, 'Cluster FQDN = <name>.<node domain>', min=1, max=63) }}
+{{ m.q('vsp1o_access_domain', 'Access (product) domain', 'text', vsp1o_access_domain, 'admin.<region>.<access domain>, s3.<region>.<access domain>', min=3, max=200) }}
+{{ m.q('vsp1o_region', 'Region name', 'text', vsp1o_region, '1-30 letters, digits and dashes', min=1, max=30) }}
+{{ m.q('vsp1o_dns_mode', 'DNS records', 'multiplechoice', vsp1o_dns_mode, 'validate = check the six A records; nios = create them through the NIOS WAPI (password in the credential); skip', choices=['validate', 'nios', 'skip']) }}
+{{ m.q('vsp1o_nios_url', 'NIOS WAPI base URL', 'text', vsp1o_nios_url, 'Only for nios', required=false, max=200) }}
+{{ m.q('vsp1o_nios_user', 'NIOS user', 'text', vsp1o_nios_user, 'Only for nios', required=false, max=64) }}
+{{ m.q('vsp1o_nios_view', 'NIOS DNS view', 'text', vsp1o_nios_view, 'Only for nios', required=false, max=64) }}

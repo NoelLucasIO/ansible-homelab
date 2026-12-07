@@ -1,0 +1,238 @@
+---
+# Creates/updates in AAP (controller API, built-in modules only):
+#   credential type  VSP1O secrets
+#   job templates    VSP1O deploy, VSP1O destroy, VSP1O post-install, VSP1O Keycloak user,
+#                    VSP1O certificate, VSP1O backend bucket, VSP1O storage component, VSP1O RKE2 certificates
+#   workflow         VSP1O deploy + post-install
+#   schedules        weekly certificate and RKE2 renewal checks per cluster in vsp1o_aap_schedules
+# Syncs the project first so AAP sees the playbooks. Idempotent: rerun after changing site values
+# to refresh the survey defaults.
+#
+#   ansible-playbook vsp1o-vm/playbooks/aap-setup.yml -e @site-vars.yml -e @vsp1o-vm/aap.local.yml
+#   aap.local.yml (git-ignored): aap_url, and aap_token (an AAP API token, write scope) or
+#   aap_user + aap_password; aap_machine_credential; aap_kvm_hosts as named in the AAP inventory.
+#
+# Create the credential "VSP1O secrets" (type VSP1O secrets) in the AAP UI after the first run,
+# then rerun to attach it. ONLY FOR NON-PRODUCTION DEVELOPMENT USE.
+- name: AAP objects for vsp1o-vm
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - vsp1o_vm_defaults
+  vars:
+    aap_api: "{{ aap_url }}/api/controller/v2"
+    aap_project: ansible-homelab   # AAP project that syncs this repo
+    aap_inventory: homelab
+    aap_kvm_hosts: [p620ai]        # survey's hypervisor choices
+    aap_machine_credential: ""     # machine credential for the KVM and pki hosts (needs become)
+    aap_secrets_credential: VSP1O secrets
+    aap_ee: ""                     # execution environment name; blank = project/org default
+    aap_secrets_missing: false
+    # vsp1o_aap_schedules: [{kvm_host: p620ai, disk_dir: /data/VSP1O, vm_prefix: VSPO-N}]
+    vsp1o_aap_schedules: []
+    aap_sch_rrule: "RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=SU"
+    aap_sch_tz: America/New_York
+  module_defaults:
+    ansible.builtin.uri:
+      # Token if given (AAP 2.5+ gateways may refuse Basic auth on the API), else Basic.
+      headers: "{{ {'Authorization': 'Bearer ' ~ aap_token} if aap_token | default('') | length > 0 else omit }}"
+      user: "{{ omit if aap_token | default('') | length > 0 else aap_user }}"
+      password: "{{ omit if aap_token | default('') | length > 0 else aap_password }}"
+      force_basic_auth: "{{ aap_token | default('') | length == 0 }}"
+      validate_certs: "{{ aap_validate_certs | default(false) }}"
+      body_format: json
+      return_content: true
+      status_code: [200, 201, 202, 204]
+  tasks:
+    - name: AAP connection settings given
+      ansible.builtin.assert:
+        that:
+          - aap_url is defined
+          - aap_token | default('') | length > 0 or (aap_user is defined and aap_password is defined)
+          - aap_machine_credential | length > 0
+        fail_msg: >-
+          Set aap_url, either aap_token or aap_user + aap_password, and aap_machine_credential
+          (e.g. in a git-ignored aap.local.yml).
+
+    # --- credential type -----------------------------------------------------------------
+    - name: Credential type exists?
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credential_types/?name={{ 'VSP1O secrets' | urlencode }}"
+      register: aap_ct
+
+    - name: Create or update the credential type
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credential_types/{{ (aap_ct.json.results[0].id ~ '/') if aap_ct.json.count else '' }}"
+        method: "{{ 'PATCH' if aap_ct.json.count else 'POST' }}"
+        body:
+          name: VSP1O secrets
+          kind: cloud
+          description: Secrets for vsp1o-vm (VSP One Object lab clusters). Every field is optional; each playbook checks what it needs.
+          inputs:
+            fields:
+              - {id: platform_key, label: Platform SSH private key (deploy), type: string, secret: true, multiline: true,
+                 help_text: Must match the SDT appliance key on the ISO; root access to the nodes after deployment}
+              - {id: kc_user_password, label: Keycloak user password, type: string, secret: true,
+                 help_text: The System Administration user's password; set by the Keycloak user step, used by every management API step}
+              - {id: nios_password, label: NIOS WAPI password, type: string, secret: true, help_text: Only for DNS records mode nios}
+              - {id: sc_access_key, label: Backend S3 access key, type: string, secret: true}
+              - {id: sc_secret_key, label: Backend S3 secret key, type: string, secret: true}
+              - {id: sc_mgmt_password, label: S Series management password, type: string, secret: true}
+            required: []
+          injectors:
+            file:
+              template.platform_key: "{% raw %}{{ platform_key }}{% endraw %}\n"
+            extra_vars:
+              vsp1o_platform_key_file: "{% raw %}{{ tower.filename.platform_key if platform_key else '' }}{% endraw %}"
+              vsp1o_kc_password: "{% raw %}{{ kc_user_password }}{% endraw %}"
+              vsp1o_nios_password: "{% raw %}{{ nios_password }}{% endraw %}"
+              vsp1o_sc_access_key: "{% raw %}{{ sc_access_key }}{% endraw %}"
+              vsp1o_sc_secret_key: "{% raw %}{{ sc_secret_key }}{% endraw %}"
+              vsp1o_sc_mgmt_password: "{% raw %}{{ sc_mgmt_password }}{% endraw %}"
+      changed_when: true
+
+    # --- lookups ---------------------------------------------------------------------
+    - name: Project and inventory ids
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/{{ item.kind }}/?name={{ item.name | urlencode }}"
+      loop:
+        - {kind: projects, name: "{{ aap_project }}"}
+        - {kind: inventories, name: "{{ aap_inventory }}"}
+      register: aap_ids
+
+    - name: Both found
+      ansible.builtin.assert:
+        that: aap_ids.results | map(attribute='json.count') | min > 0
+        fail_msg: "Project '{{ aap_project }}' or inventory '{{ aap_inventory }}' not found in AAP."
+
+    - name: Sync the project (so AAP sees vsp1o-vm/playbooks)
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/projects/{{ aap_ids.results[0].json.results[0].id }}/update/"
+        method: POST
+      register: aap_sync
+      changed_when: true
+
+    - name: Wait for the project sync
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/project_updates/{{ aap_sync.json.id }}/"
+      register: aap_sync_job
+      until: aap_sync_job.json.status in ['successful', 'failed', 'error', 'canceled']
+      retries: 60
+      delay: 5
+
+    - name: Project sync succeeded
+      ansible.builtin.assert:
+        that: aap_sync_job.json.status == 'successful'
+        fail_msg: "Project sync {{ aap_sync_job.json.status }}: see project update {{ aap_sync.json.id }} in AAP."
+
+    - name: Execution environment id
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/execution_environments/?name={{ aap_ee | urlencode }}"
+      register: aap_ee_q
+      when: aap_ee | length > 0
+
+    # --- job templates ---------------------------------------------------------------
+    - name: Create or update the job templates
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/aap_job_template.yml"
+      loop:
+        - name: VSP1O deploy
+          playbook: vsp1o-vm/playbooks/deploy.yml
+          description: >-
+            NON-PRODUCTION DEV USE ONLY. 3-node VSP One Object 3.4.x lab cluster on KVM from the ISO
+            (vsp1o-kvm-build, unattended); a rerun on an existing cluster only checks it
+          survey: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-deploy.yml.j2') | from_yaml }}"
+        - name: VSP1O destroy
+          playbook: vsp1o-vm/playbooks/destroy.yml
+          description: Remove a vsp1o-vm lab cluster, its own disks and its record (non-production dev use only)
+          secrets: false
+          survey: >-
+            {{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-steps.yml.j2',
+                       template_vars={'vsp1o_survey_step': 'destroy'}) | from_yaml }}
+        - name: VSP1O post-install
+          playbook: vsp1o-vm/playbooks/post_install.yml
+          description: Keycloak user, region certificate, backend bucket and storage component, in order
+          survey: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-post.yml.j2') | from_yaml }}"
+        - name: VSP1O Keycloak user
+          playbook: vsp1o-vm/playbooks/keycloak_user.yml
+          description: System Administration user in Keycloak (realm vsp-object); its password is the credential's
+          survey: >-
+            {{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-steps.yml.j2',
+                       template_vars={'vsp1o_survey_step': 'keycloak'}) | from_yaml }}
+        - name: VSP1O certificate
+          playbook: vsp1o-vm/playbooks/certificate.yml
+          description: Region certificate from the lab CA; does nothing unless missing, foreign or due
+          survey: >-
+            {{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-steps.yml.j2',
+                       template_vars={'vsp1o_survey_step': 'cert'}) | from_yaml }}
+        - name: VSP1O backend bucket
+          playbook: vsp1o-vm/playbooks/backend_bucket.yml
+          description: S Series bucket for the storage component; create it, or reset one another installation used (typed confirmation)
+          survey: >-
+            {{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-steps.yml.j2',
+                       template_vars={'vsp1o_survey_step': 'bucket'}) | from_yaml }}
+        - name: VSP1O storage component
+          playbook: vsp1o-vm/playbooks/storage.yml
+          description: Trust, fault domain, create and activate the storage component (left alone when ACTIVE)
+          survey: >-
+            {{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-steps.yml.j2',
+                       template_vars={'vsp1o_survey_step': 'storage'}) | from_yaml }}
+        - name: VSP1O RKE2 certificates
+          playbook: vsp1o-vm/playbooks/rke2_certs.yml
+          description: Rolling rke2-server restart, one node at a time, only when RKE2's certificates are close to expiry
+          secrets: false
+          survey: >-
+            {{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-steps.yml.j2',
+                       template_vars={'vsp1o_survey_step': 'rke2'}) | from_yaml }}
+      loop_control:
+        loop_var: aap_jt
+        label: "{{ aap_jt.name }}"
+
+    # --- workflow ----------------------------------------------------------------------
+    - name: Workflow deploy -> post-install
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/aap_workflow.yml"
+      vars:
+        aap_wf_name: VSP1O deploy + post-install
+        aap_wf_survey: >-
+          {{ (lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-deploy.yml.j2') | from_yaml)
+             + (lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-post.yml.j2',
+                       template_vars={'vsp1o_survey_in_workflow': true}) | from_yaml) }}
+
+    # --- schedules ---------------------------------------------------------------------
+    - name: Weekly renewal checks per cluster
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/aap_schedule.yml"
+      loop: "{{ vsp1o_aap_schedules | product(aap_sch_kinds) | list }}"
+      loop_control:
+        loop_var: aap_sch_pair
+        label: "{{ aap_sch_pair[1].title }}: {{ aap_sch_pair[0].vm_prefix | default('?') }}"
+      vars:
+        aap_sch: "{{ aap_sch_pair[1] | combine({'cluster': aap_sch_pair[0]}) }}"
+        aap_sch_kinds:
+          - title: VSP1O certificate renewal
+            template: VSP1O certificate
+            time: "032300"
+            description: Renews the region certificate from the lab CA when due; does nothing otherwise
+            extra:
+              vsp1o_pki_host: "{{ vsp1o_pki_host }}"
+              vsp1o_pki_issued_dir: "{{ vsp1o_pki_issued_dir }}"
+              vsp1o_cert_org: "{{ vsp1o_cert_org }}"
+              vsp1o_cert_country: "{{ vsp1o_cert_country }}"
+              vsp1o_cert_days: "{{ vsp1o_cert_days | int }}"
+              vsp1o_cert_renew_days: "{{ vsp1o_cert_renew_days | int }}"
+              vsp1o_cert_force: "false"
+          - title: VSP1O RKE2 certificate renewal
+            template: VSP1O RKE2 certificates
+            time: "043700"
+            description: Rolling rke2-server restart when RKE2 certificates are within the renewal window; does nothing otherwise
+            extra:
+              vsp1o_rke2_renew_days: "{{ vsp1o_rke2_renew_days | int }}"
+              vsp1o_rke2_force: "false"
+
+    - name: Done
+      ansible.builtin.debug:
+        msg:
+          - "VSP1O job templates, workflow and {{ (vsp1o_aap_schedules | length) * 2 }} schedule(s) are in place."
+          - >-
+            {{ 'Next: in AAP create the credential "' ~ aap_secrets_credential ~ '" (type VSP1O secrets) with the
+               fields you need, then rerun this playbook to attach it to the templates.'
+               if aap_secrets_missing | bool else 'Credential "' ~ aap_secrets_credential ~ '" attached.' }}

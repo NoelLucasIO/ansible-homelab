@@ -1,0 +1,28 @@
+# Surveys for the single-step templates; vsp1o_survey_step picks which.
+{% import '_macros.j2' as m with context %}
+{{ m.cluster() }}
+{% if vsp1o_survey_step == 'destroy' %}
+- question_name: Type the VM name prefix again to confirm
+  question_description: The three VMs, their own disks and the cluster record are deleted
+  variable: confirm
+  type: text
+  required: true
+  default: ""
+  min: 1
+  max: 40
+{% elif vsp1o_survey_step == 'keycloak' %}
+{{ m.keycloak() }}
+{% elif vsp1o_survey_step == 'cert' %}
+{{ m.cert() }}
+{% elif vsp1o_survey_step == 'bucket' %}
+{{ m.q('vsp1o_sc_endpoint', 'Backend S3 host', 'text', vsp1o_sc_endpoint, 'hs3.<node domain>', min=3, max=200) }}
+{{ m.q('vsp1o_sc_port', 'Backend S3 port', 'integer', vsp1o_sc_port | int, '', min=1, max=65535) }}
+{{ m.q('vsp1o_sc_bucket', 'Backend bucket', 'text', vsp1o_sc_bucket, '', min=3, max=63) }}
+{{ m.q('vsp1o_sc_ca_chain', 'Backend CA chain (path on the hypervisor)', 'text', vsp1o_sc_ca_chain, 'Blank = the lab CA chain from the pki host', required=false, max=255) }}
+{{ m.bucket() }}
+{% elif vsp1o_survey_step == 'storage' %}
+{{ m.storage() }}
+{% elif vsp1o_survey_step == 'rke2' %}
+{{ m.q('vsp1o_rke2_renew_days', 'Renew within (days of expiry)', 'integer', vsp1o_rke2_renew_days | int, 'RKE2 rotates on restart below 90 days', min=7, max=89) }}
+{{ m.yn('vsp1o_rke2_force', 'Restart every node even if not due', vsp1o_rke2_force, 'One node at a time') }}
+{% endif %}

@@ -1,0 +1,47 @@
+---
+# The cluster record: <disk dir>/<prefix>-build/ on the hypervisor, written by the deploy (or by
+# an earlier run of the script by hand). Its config.json is the single description of the
+# cluster; the post-install playbooks add their settings to it and run one builder step.
+# Sets vsp1o_workdir, vsp1o_cfg_file, vsp1o_aap_log, vsp1o_cfg.
+- name: Record paths
+  ansible.builtin.set_fact:
+    vsp1o_workdir: "{{ vsp1o_disk_dir | regex_replace('/+$', '') }}/{{ vsp1o_vm_prefix }}-build"
+    vsp1o_cfg_file: "{{ vsp1o_disk_dir | regex_replace('/+$', '') }}/{{ vsp1o_vm_prefix }}-build/config.json"
+    vsp1o_aap_log: "{{ vsp1o_disk_dir | regex_replace('/+$', '') }}/{{ vsp1o_vm_prefix }}-build/logs/aap.log"
+
+- name: Cluster record
+  ansible.builtin.slurp:
+    src: "{{ vsp1o_cfg_file }}"
+  register: vsp1o_cfg_raw
+  failed_when: false
+
+- name: Cluster record exists
+  ansible.builtin.assert:
+    that: vsp1o_cfg_raw.content is defined
+    fail_msg: >-
+      No {{ vsp1o_cfg_file }} on {{ inventory_hostname }}. Deploy the cluster first, or set the
+      hypervisor, disk directory and VM prefix to the ones it was built with.
+    quiet: true
+
+- name: Its settings
+  ansible.builtin.set_fact:
+    vsp1o_cfg: "{{ vsp1o_cfg_raw.content | b64decode | from_json }}"
+
+- name: Cluster built (deploy reached verify)
+  ansible.builtin.assert:
+    that: vsp1o_cfg.last_step | default('') in ['verify', 'keycloak', 'cert', 'storage']
+    fail_msg: >-
+      The cluster in {{ vsp1o_workdir }} has not finished deploying (last step:
+      {{ vsp1o_cfg.last_step | default('none') }}). Finish it with the deploy job first.
+    quiet: true
+
+- name: Builder at the pinned commit
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/tool.yml"
+
+# Merge vsp1o_cfg_set (dict) into the record, when the caller gives one.
+- name: Update the cluster record
+  ansible.builtin.copy:
+    dest: "{{ vsp1o_cfg_file }}"
+    content: "{{ vsp1o_cfg | combine(vsp1o_cfg_set) | to_nice_json(sort_keys=true) }}\n"
+    mode: "0600"
+  when: vsp1o_cfg_set | default({}) | length > 0

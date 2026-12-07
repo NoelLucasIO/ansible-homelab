@@ -1,0 +1,14 @@
+# Survey for "VSP1O post-install". The workflow uses the deploy survey plus the part below the marker.
+{% import '_macros.j2' as m with context %}
+{% if not vsp1o_survey_in_workflow | default(false) %}
+{{ m.cluster() }}
+{% endif %}
+# --- which steps
+{{ m.yn('vsp1o_do_keycloak', 'Step: Keycloak user', vsp1o_do_keycloak, 'The certificate, bucket and storage steps log in as this user') }}
+{{ m.yn('vsp1o_do_cert', 'Step: region certificate from the lab CA', vsp1o_do_cert) }}
+{{ m.yn('vsp1o_do_bucket', 'Step: backend bucket (S Series)', vsp1o_do_bucket) }}
+{{ m.yn('vsp1o_do_storage', 'Step: storage component', vsp1o_do_storage) }}
+{{ m.keycloak() }}
+{{ m.cert() }}
+{{ m.storage() }}
+{{ m.bucket() }}

@@ -1,0 +1,34 @@
+---
+# Run vsp1o-kvm-build.py against the cluster record with --no-prompts.
+# In: vsp1o_run_args (string), vsp1o_run_env (dict, may hold secrets), vsp1o_run_label,
+#     vsp1o_run_rc_ok (list, default [0]), vsp1o_run_timeout (seconds, default 1800).
+# Out: vsp1o_run (rc). Output is appended to <record>/logs/aap.log; on failure the job
+# shows its last 80 lines.
+- name: "{{ vsp1o_run_label }}"
+  block:
+    - name: "Run vsp1o-kvm-build.py {{ vsp1o_run_args }}"
+      ansible.builtin.shell: >-
+        echo "=== $(date -Is) vsp1o-vm: {{ vsp1o_run_label }} ({{ vsp1o_run_args }}) ===" >> {{ vsp1o_aap_log | quote }};
+        python3 -u {{ (vsp1o_tool_dir ~ '/vsp1o-kvm-build.py') | quote }}
+        --config {{ vsp1o_cfg_file | quote }} --no-prompts {{ vsp1o_run_args }} </dev/null >> {{ vsp1o_aap_log | quote }} 2>&1
+      environment: "{{ vsp1o_run_env | default({}) }}"
+      async: "{{ vsp1o_run_timeout | default(1800) | int }}"
+      poll: 15
+      register: vsp1o_run
+      changed_when: true
+      failed_when: vsp1o_run.rc | default(1) not in (vsp1o_run_rc_ok | default([0]))
+      no_log: "{{ vsp1o_run_env | default({}) | length > 0 }}"
+
+  rescue:
+    - name: Builder output (last 80 lines)
+      ansible.builtin.command: tail -n 80 {{ vsp1o_aap_log | quote }}
+      register: vsp1o_log_tail
+      changed_when: false
+      failed_when: false
+
+    - name: Step failed
+      ansible.builtin.fail:
+        msg:
+          - "vsp1o-kvm-build.py stopped (rc {{ vsp1o_run.rc | default('?') }}). Full output: {{ vsp1o_aap_log }} on {{ inventory_hostname }};"
+          - "the builder's own log is {{ vsp1o_workdir }}/logs/build.log."
+          - "{{ vsp1o_log_tail.stdout_lines | default([]) }}"
