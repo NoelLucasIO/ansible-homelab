@@ -67,6 +67,7 @@ Every directory has its own README with the details: surveys, variables and the 
 | [`bootstrap-host.yml`](playbooks/roles/bootstrap_host_defaults/README.md) | Prepares a new RHEL, Fedora or Arch host for AAP: automation user, RHEL registration, lab CA trust |
 | [`observability-agents.yml`](playbooks/roles/observability_agents_defaults/README.md) | Journal to Loki via Grafana Alloy; Splunk UF as a deployment client |
 | [`kernel-retention.yml`](playbooks/roles/kernel_retention/README.md) | At most two kernels per host; skips Arch, Proxmox and appliances. Weekly AAP schedule |
+| [`balloon-free-page-reporting.yml`](playbooks/balloon-free-page-reporting.yml) | Turns on virtio balloon free page reporting in existing libvirt guests so freed guest RAM returns to the host; definition only, applies at next power cycle. AAP job template, no schedule |
 | [`chrony-source.yml`](playbooks/roles/chrony_source/README.md) | Points chronyd at the given servers, removes other sources, fails if the host doesn't sync |
 | `ping.yml` | Connectivity and facts smoke test |
 

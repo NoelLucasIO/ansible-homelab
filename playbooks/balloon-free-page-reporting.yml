@@ -1,0 +1,83 @@
+---
+# balloon-free-page-reporting.yml: turn on free page reporting for the virtio balloon of
+# existing libvirt guests, so memory a guest frees goes back to the host instead of staying
+# in the qemu process (new VMs from the *-vm projects already get it from virt-install).
+# Edits the persistent definition only (virt-xml --edit, no --update): nothing restarts.
+# A running guest picks it up at its next full power off + start; a guest reboot is not enough.
+# Skipped, reason printed: guests with no virtio balloon, already on, or with PCI/USB
+#   passthrough, hugepages or locked memory (their RAM is pinned; reporting can't free it).
+# Guests whose kernel lacks support (Windows, older appliance kernels) ignore it harmlessly.
+# Check mode prints the plan and changes nothing. Idempotent.
+#
+#   ansible-playbook -i inventory.yml playbooks/balloon-free-page-reporting.yml --check -K
+#   ansible-playbook -i inventory.yml playbooks/balloon-free-page-reporting.yml -K \
+#     -e fpr_hypervisors=fedora.noellucas.io -e fpr_skip=Infoblox-9.1.0
+- name: Balloon free page reporting
+  hosts: "{{ fpr_hypervisors | default('fedora.noellucas.io') }}"
+  gather_facts: false
+  become: true
+  vars:
+    fpr_uri: qemu:///system
+    fpr_domains: all          # 'all' or comma-separated domain names
+    fpr_skip: ""              # comma-separated domain names to leave alone
+    fpr_balloon: '<memballoon[^>]*model=.virtio.'
+    fpr_on: '<memballoon[^>]*freePageReporting=.on.'
+    fpr_pinned: '<hostdev|<hugepages|<locked'
+  tasks:
+    - name: Tools present
+      ansible.builtin.command: virt-xml --version
+      changed_when: false
+      check_mode: false
+
+    - name: Domains defined on {{ fpr_uri }}
+      ansible.builtin.command: virsh -c {{ fpr_uri }} list --all --name
+      register: fpr_all
+      changed_when: false
+      check_mode: false
+
+    - name: Domains running
+      ansible.builtin.command: virsh -c {{ fpr_uri }} list --name
+      register: fpr_running
+      changed_when: false
+      check_mode: false
+
+    - name: Selection
+      ansible.builtin.set_fact:
+        fpr_targets: >-
+          {{ (fpr_all.stdout_lines | select | list
+              if fpr_domains | trim == 'all'
+              else fpr_domains.split(',') | map('trim') | select | intersect(fpr_all.stdout_lines))
+             | difference(fpr_skip.split(',') | map('trim') | select | list) }}
+
+    - name: Persistent definitions
+      ansible.builtin.command: virsh -c {{ fpr_uri }} dumpxml --inactive {{ item }}
+      loop: "{{ fpr_targets }}"
+      register: fpr_xml
+      changed_when: false
+      check_mode: false
+
+    - name: Plan
+      ansible.builtin.set_fact:
+        fpr_no_balloon: "{{ fpr_xml.results | rejectattr('stdout', 'search', fpr_balloon) | map(attribute='item') | list }}"
+        fpr_already: "{{ fpr_virtio | selectattr('stdout', 'search', fpr_on) | map(attribute='item') | list }}"
+        fpr_pinned_ram: "{{ fpr_todo | selectattr('stdout', 'search', fpr_pinned) | map(attribute='item') | list }}"
+        fpr_enable: "{{ fpr_todo | rejectattr('stdout', 'search', fpr_pinned) | map(attribute='item') | list }}"
+      vars:
+        fpr_virtio: "{{ fpr_xml.results | selectattr('stdout', 'search', fpr_balloon) }}"
+        fpr_todo: "{{ fpr_virtio | rejectattr('stdout', 'search', fpr_on) }}"
+
+    - name: Enable (persistent definition only)
+      ansible.builtin.command: >-
+        virt-xml --connect {{ fpr_uri }} {{ item }}
+        --edit --memballoon model=virtio,freePageReporting=on
+      loop: "{{ fpr_enable }}"
+      changed_when: true
+
+    - name: Report
+      ansible.builtin.debug:
+        msg:
+          - "Enabled{{ ' (check mode: would enable)' if ansible_check_mode else '' }}: {{ fpr_enable | join(', ') or 'none' }}"
+          - "Power off + start to apply (running now): {{ fpr_enable | intersect(fpr_running.stdout_lines) | join(', ') or 'none' }}"
+          - "Already on: {{ fpr_already | join(', ') or 'none' }}"
+          - "Skipped, pinned RAM (passthrough/hugepages/locked): {{ fpr_pinned_ram | join(', ') or 'none' }}"
+          - "Skipped, no virtio balloon: {{ fpr_no_balloon | join(', ') or 'none' }}"

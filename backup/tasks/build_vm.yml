@@ -165,6 +165,7 @@
           - --graphics=vnc,listen=127.0.0.1
           - --channel=unix,target.type=virtio,target.name=org.qemu.guest_agent.0
           - --rng=/dev/urandom
+          - --memballoon=model=virtio,freePageReporting=on
           - --noautoconsole
       changed_when: true
 

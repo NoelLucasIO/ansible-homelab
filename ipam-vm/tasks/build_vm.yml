@@ -64,6 +64,7 @@
                    '--disk=' ~ vm_image_dir ~ '/' ~ vm_name ~ '-cloudinit.iso,device=cdrom',
                    '--network=bridge=' ~ vm_bridge ~ ',model=virtio,mac=' ~ vm_mac,
                    '--os-variant=' ~ vm_os_variant,
+                   '--memballoon=model=virtio,freePageReporting=on',
                    '--import', '--noautoconsole',
                    ('--graphics=vnc,listen=127.0.0.1' if vm_windows else '--graphics=none')]
                   + (['--boot=' ~ vm_firmware] if vm_firmware else []) }}"

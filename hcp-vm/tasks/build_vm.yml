@@ -133,6 +133,7 @@
             '--graphics=vnc,listen=127.0.0.1',
             '--channel=unix,target.type=virtio,target.name=org.qemu.guest_agent.0',
             '--rng=/dev/urandom', '--watchdog=itco,action=reset',
+            '--memballoon=model=virtio,freePageReporting=on',
             '--import', '--noautoconsole']
          + (['--boot=kernel=' ~ hcp_installer_dir ~ '/bzImage,initrd=' ~ hcp_installer_dir ~ '/initrd.img,'
              ~ 'kernel_args="' ~ hcp_installer_args ~ '"', '--events=on_reboot=destroy'] if item == 'install' else []) }}
