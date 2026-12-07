@@ -23,15 +23,21 @@ flowchart LR
   AAP["⚙️ AAP 2.7<br/>job templates · surveys · schedules"] --> EE["📦 Execution env<br/>ee-minimal-rhel9 + collections"]
   NB["NetBox"] -.->|dynamic inventory| AAP
 
-  EE --> KVM[("🖥️ KVM host")]
+  EE --> SRV[("🖥️ KVM server")]
+  EE --> WKS[("🖥️ KVM workstation")]
   EE --> OPN["🛡️ OPNsense"]
 
-  subgraph VMs["VMs on KVM"]
-    HCP["HCP"]
-    VTM["Ivanti vTM"]
+  subgraph VMs1["VMs on the server"]
+    VTM1["Ivanti vTM"]
     RHINO["S Series lab VM (dev only)"]
     PBS["Proxmox Backup Server"]
     AD["Windows AD DC"]
+  end
+
+  subgraph VMs2["VMs on the workstation"]
+    HCP["HCP"]
+    VSP1O["VSP One Object 3-node (dev only)"]
+    VTM2["Ivanti vTM"]
   end
 
   subgraph Pods["Rootless Podman Quadlets"]
@@ -41,18 +47,23 @@ flowchart LR
     NB
     CAIRN["cairn MCP"]
     HCPMCP["hcp-mcp (data · admin)"]
+    VMCP["vsp1o-mcp (admin · data · ops)"]
   end
 
-  KVM --> VMs
-  KVM --> Pods
+  SRV --> VMs1
+  SRV --> Pods
+  WKS --> VMs2
   Pods --> PG[("PostgreSQL")]
 
-  NIOS["Infoblox NIOS<br/>IPAM + DNS"] -.->|addresses, records| VMs
+  AD -.->|LDAP federation| KC
+  KC -.->|OIDC broker| ENTRA["☁️ Entra ID"]
+
+  NIOS["Infoblox NIOS<br/>IPAM + DNS"] -.->|addresses, records| VMs1 & VMs2
   NPM["Nginx Proxy Manager"] -.->|publishes| Pods
   PBS -->|encrypted offsite| B2[("☁️ Backblaze B2")]
   OPN --- CS["CrowdSec LAPI"]
 
-  VMs & Pods --> OBS["📊 Prometheus · Loki · Grafana · Splunk"]
+  VMs1 & VMs2 & Pods --> OBS["📊 Prometheus · Loki · Grafana · Splunk"]
 ```
 
 ---
@@ -80,13 +91,13 @@ Every directory has its own README with the details: surveys, variables and the 
 | [`rhino-vm/`](rhino-vm/README.md) | Unattended single-node VSP One Object S Series 4.4.x lab VM from the installer ISO, via the pinned [rhino-kvm-build](https://github.com/NoelLucasIO/Utilities/tree/main/rhino-kvm-build) script. **Only for non-production dev use.** |
 | [`vsp1o-vm/`](vsp1o-vm/README.md) | Unattended 3-node VSP One Object 3.4.x lab cluster on KVM from the ISO, via the pinned [vsp1o-kvm-build](https://github.com/NoelLucasIO/Utilities/tree/main/vsp1o-kvm-build) script; Keycloak admin, region certificate from the lab CA, S Series bucket and storage component; weekly certificate and RKE2 renewal checks. **Only for non-production dev use.** |
 | [`vtm-config/`](vtm-config/README.md) | vTM over REST: logging, backups, lab CA certs, HCP behind a VIP, SNMPv3 monitoring, built-in ACME client on the lab CA |
-| [`backup/`](backup/README.md) | Proxmox Backup Server 4.2: nightly encrypted file and image backups, weekly restore test, offsite to B2 |
+| [`backup/`](backup/README.md) | Proxmox Backup Server 4.2: nightly encrypted file and image backups, weekly restore test, offsite to B2; alerts on failed GC, verify, sync and prune jobs |
 
 ### 🔐 Identity & security
 | Path | What it does |
 |---|---|
 | [`pki/`](pki/README.md) | step-ca lab CA (ACME, CRL), YubiKey root ceremony, AAP-renewed intermediate; `pki_trust` role for every host |
-| [`iam/`](iam/README.md) | Keycloak + Windows Server 2025 AD DC (LDAPS); next: AD federation, Entra ID brokering, OIDC/SAML clients |
+| [`iam/`](iam/README.md) | Keycloak + Windows Server 2025 AD DC (LDAPS), AD user federation and Entra ID brokering (OIDC); next: OIDC/SAML app clients, Linux hosts joined to AD |
 | [`vigil/`](vigil/README.md) | Security-scanning pod: Greenbone, DefectDojo, Nuclei/ZAP, Semgrep/Checkov, Falco |
 | [`crowdsec/`](crowdsec/README.md) | CrowdSec agent on NPM logs, reporting to OPNsense so the firewall blocks attackers for every site |
 
@@ -144,7 +155,8 @@ ansible-playbook -i inventory.yml playbooks/provision.yml \
 ```
 
 CLI runs need these collections from `ci/requirements.yml`: ansible.posix, community.general,
-containers.podman, community.crypto, ansible.windows, microsoft.ad and netbox.netbox. `ipam-vm/`
+containers.podman, community.crypto, ansible.windows, microsoft.ad, netbox.netbox and
+middleware_automation.keycloak. `ipam-vm/`
 needs `ansible.windows` only for Windows guests.
 
 Each area has an `ansible.cfg` that turns on SSH pipelining. That also stops the "junk after the
