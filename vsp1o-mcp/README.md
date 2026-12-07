@@ -24,7 +24,8 @@ access domain, region, node addresses and platform key come from the
 [vsp1o-vm](../vsp1o-vm/README.md) cluster record on the KVM host, so a rebuilt cluster (new key,
 new addresses) only needs another deploy.
 
-**Keycloak is handled by the deploy.** Logging in as the vsp1o-vm System Administration user, it
+**Keycloak is handled by the deploy.** Logging in as the vsp1o-vm System Administration user
+(through the realm's `admin-cli` client), it
 makes the confidential client `vsp1o-mcp` (service account only), gives it the
 `vsp-object-client-internal-roles` and `aud-vsp-object-client` default scopes, puts its service
 account in the group `VSP1O MCP` holding the `mapi:*` realm roles (minus the excluded ones in the
@@ -74,8 +75,7 @@ trust the CA that signed the region certificate (the lab CA, through `pki/`).
    ansible-playbook playbooks/deploy.yml -e @../site-vars.yml --ask-vault-pass -K
    ```
 
-The first play reads the cluster record, the platform key and the product client's secret on the
-KVM host. The second makes the Keycloak client, checks out the pinned source, builds the image
+The first play reads the cluster record and the platform key on the KVM host. The second makes the Keycloak client, checks out the pinned source, builds the image
 (tagged with the commit), stores each profile's token and cluster file (and, for ops, the platform
 key) as Podman secrets, writes the Quadlets, waits for `/health`, adds a Prometheus scrape job (with a
 metrics-only token derived from each MCP token) and the Grafana dashboard, creates the NPM proxy
@@ -119,7 +119,7 @@ Claude Desktop: the same three, through `mcp-remote` as in [hcp-mcp](../hcp-mcp/
 | Path | What |
 |---|---|
 | `playbooks/deploy.yml`, `remove.yml`, `aap-setup.yml` | Entry points |
-| `tasks/cluster.yml` | Reads the cluster record, platform key and product client secret on the KVM host |
+| `tasks/cluster.yml` | Reads the cluster record and platform key on the KVM host |
 | `tasks/keycloak.yml` | Client, scopes, group, roles, membership and secret in Keycloak |
 | `tasks/` (others) | Preflight, source + image + secrets, Quadlets, start, observability, NPM + DNS, verify |
 | `templates/vsp1o-mcp.container.j2`, `templates/vsp1o.env.j2` | Quadlet (per profile) and the cluster file it mounts |

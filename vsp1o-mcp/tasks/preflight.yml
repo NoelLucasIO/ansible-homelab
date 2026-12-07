@@ -35,7 +35,7 @@
     that: >-
       vsp1o_mcp_client_secret | length > 0
       or (vsp1o_mcp_manage_keycloak | bool and vsp1o_kc_password | default('') | length > 0
-          and vsp1o_mcp_c.product_client_secret | length > 0 and vsp1o_mcp_c.kc_user | length > 0)
+          and vsp1o_mcp_c.kc_user | length > 0)
     fail_msg: >-
       The admin profile needs vsp1o_mcp_client_secret, or the Keycloak step: vsp1o_kc_password
       (credential "VSP1O secrets") and vsp1o_kc_user, the vsp1o-vm System Administration user.

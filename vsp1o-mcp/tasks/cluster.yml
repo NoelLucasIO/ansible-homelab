@@ -1,8 +1,7 @@
 ---
 # On the KVM host: the vsp1o-vm cluster record gives the access domain, region and node
 # addresses; the record's keys/platform_key is the root key on the nodes (the ops profile logs in
-# with it); kubectl on node 1 gives the product client's secret, which the Keycloak step needs to
-# log in. Everything is collected into vsp1o_mcp_c for the next play. Nothing here changes.
+# with it). Everything is collected into vsp1o_mcp_c for the next play. Nothing here changes.
 - name: Record paths
   ansible.builtin.set_fact:
     vsp1o_mcp_workdir: "{{ vsp1o_disk_dir | regex_replace('/+$', '') }}/{{ vsp1o_vm_prefix }}-build"
@@ -38,36 +37,7 @@
     src: "{{ vsp1o_mcp_workdir }}/keys/platform_key"
   register: vsp1o_mcp_pkey
   no_log: true
-  when: "'ops' in vsp1o_mcp_enabled or ('admin' in vsp1o_mcp_enabled and vsp1o_mcp_need_kc)"
-  vars:
-    vsp1o_mcp_need_kc: "{{ vsp1o_mcp_manage_keycloak | bool and vsp1o_mcp_client_secret | length == 0 }}"
-
-# Same read as vsp1o-vm's kc_token.yml.
-- name: The product client's secret (node 1)
-  ansible.builtin.command:
-    argv:
-      - ssh
-      - -o
-      - BatchMode=yes
-      - -o
-      - StrictHostKeyChecking=no
-      - -o
-      - UserKnownHostsFile={{ vsp1o_mcp_workdir }}/known_hosts
-      - -o
-      - ConnectTimeout=10
-      - -o
-      - IdentitiesOnly=yes
-      - -o
-      - LogLevel=ERROR
-      - -i
-      - "{{ vsp1o_mcp_workdir }}/keys/platform_key"
-      - root@{{ vsp1o_mcp_cfg.ip1 }}
-      - /var/lib/rancher/rke2/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml -n vspo-gms
-        get secret keycloak-client-secret -o jsonpath={.data.client-secret}
-  register: vsp1o_mcp_pcs
-  changed_when: false
-  no_log: true
-  when: "'admin' in vsp1o_mcp_enabled and vsp1o_mcp_manage_keycloak | bool and vsp1o_mcp_client_secret | length == 0"
+  when: "'ops' in vsp1o_mcp_enabled"
 
 - name: Collected for the Podman host
   ansible.builtin.set_fact:
@@ -77,5 +47,4 @@
       kc_user: "{{ vsp1o_kc_user | default(vsp1o_mcp_cfg.kc_user | default('')) }}"
       nodes: "{{ [vsp1o_mcp_cfg.ip1, vsp1o_mcp_cfg.ip2 | default(''), vsp1o_mcp_cfg.ip3 | default('')] | select | list }}"
       platform_key: "{{ (vsp1o_mcp_pkey.content | b64decode) if vsp1o_mcp_pkey.content is defined else '' }}"
-      product_client_secret: "{{ (vsp1o_mcp_pcs.stdout | trim | b64decode) if vsp1o_mcp_pcs.stdout is defined else '' }}"
   no_log: true

@@ -7,7 +7,9 @@
 #     account in it and NOT in System Administration, which would make the client secret a
 #     Keycloak realm-admin credential
 #   * the client secret read back into vsp1o_mcp_kc_client_secret (never printed)
-# Logs in as the vsp1o-vm System Administration user through the product's own client.
+# Logs in as the vsp1o-vm System Administration user through the realm's admin-cli client: a token
+# from the product's own client (vsp-object-client) carries only the roles that client maps, not
+# Keycloak's realm-management roles, so the admin API answers 403 to it.
 # Skipped when vsp1o_mcp_client_secret is given or vsp1o_mcp_manage_keycloak is false.
 - name: Keycloak client
   when: vsp1o_mcp_manage_keycloak | bool and vsp1o_mcp_client_secret | length == 0
@@ -31,8 +33,7 @@
         body_format: form-urlencoded
         body:
           grant_type: password
-          client_id: vsp-object-client
-          client_secret: "{{ vsp1o_mcp_c.product_client_secret }}"
+          client_id: admin-cli
           username: "{{ vsp1o_mcp_c.kc_user }}"
           password: "{{ vsp1o_kc_password }}"
         status_code: [200, 400, 401]

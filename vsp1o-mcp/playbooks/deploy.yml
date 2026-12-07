@@ -7,7 +7,7 @@
 # platform key come from the vsp1o-vm cluster record on the KVM host.
 #   ansible-playbook playbooks/deploy.yml -e @../site-vars.yml --ask-vault-pass -K
 #   Only part of it:  --tags keycloak   |   --tags image,start   |   --tags dns   |   --tags verify
-- name: Cluster record, platform key and the product client's secret (KVM host)
+- name: Cluster record and platform key (KVM host)
   hosts: "{{ vsp1o_kvm_host | default('kvm.example.com') }}"
   become: true
   gather_facts: false
