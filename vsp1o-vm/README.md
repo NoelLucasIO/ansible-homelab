@@ -132,7 +132,7 @@ restarts two at once.
 
    | Field | Needed by |
    |---|---|
-   | Platform SSH private key | deploy (build, replace). Must match the SDT appliance key on the ISO |
+   | Platform SSH private key | deploy (build, replace). The install-time default key, which matches the SDT appliance key on the ISO. Lab clusters keep it; customer installs replace it after deployment, which vsp1o-vm does not do |
    | Keycloak user password | Keycloak user, certificate, backend bucket, storage |
    | NIOS WAPI password | deploy with DNS records mode `nios` |
    | Backend S3 access and secret keys | backend bucket, storage |
