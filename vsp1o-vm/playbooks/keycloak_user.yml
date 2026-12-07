@@ -40,7 +40,15 @@
           kc_last: "{{ vsp1o_kc_last }}"
           kc_email: "{{ vsp1o_kc_email if vsp1o_kc_email | length > 0 else vsp1o_kc_user ~ '@' ~ vsp1o_cfg.domain }}"
 
-    - name: Create or update the user
+    - name: Does the credential's password already log in?
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/kc_token.yml"
+      vars:
+        vsp1o_kc_login_user: "{{ vsp1o_kc_user }}"
+
+    # Keycloak refuses a password equal to any of the user's last 10, so an existing user whose
+    # password already matches is left alone instead of being reset to the same password.
+    - name: Create the user, or reset its password to the credential's
+      when: vsp1o_mapi_tok.status != 200
       ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/run_step.yml"
       vars:
         vsp1o_run_label: Keycloak user {{ vsp1o_kc_user }}
@@ -52,5 +60,8 @@
     - name: Done
       ansible.builtin.debug:
         msg:
-          - "{{ vsp1o_kc_user }} is in System Administration (realm vsp-object); password = the VSP1O secrets credential's."
+          - >-
+            {{ vsp1o_kc_user }}: {{ 'already logs in with the VSP1O secrets password; left as it is'
+               if vsp1o_mapi_tok.status == 200
+               else 'created or reset; in System Administration (realm vsp-object), password = the VSP1O secrets credential\'s' }}.
           - "Storage Manager: https://admin.{{ vsp1o_cfg.region }}.{{ vsp1o_cfg.access_domain }}/ui/osm/"

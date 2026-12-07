@@ -1,0 +1,38 @@
+---
+# Try the Keycloak password grant through vsp-object-client as the System Administration user,
+# as the builder's management API client does. Sets vsp1o_mapi_tok (status 200 = the password works;
+# 400/401 = no such user or another password).
+- name: SSH options for the nodes (the builder's keys)
+  ansible.builtin.set_fact:
+    vsp1o_node_ssh: >-
+      {{ ['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no',
+          '-o', 'UserKnownHostsFile=' ~ vsp1o_workdir ~ '/known_hosts', '-o', 'ConnectTimeout=10',
+          '-o', 'IdentitiesOnly=yes', '-o', 'LogLevel=ERROR',
+          '-i', vsp1o_workdir ~ '/keys/platform_key'] }}
+
+- name: Management API client secret (node 1)
+  ansible.builtin.command:
+    argv: >-
+      {{ vsp1o_node_ssh + ['root@' ~ vsp1o_cfg.ip1,
+         '/var/lib/rancher/rke2/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml -n vspo-gms '
+         ~ 'get secret keycloak-client-secret -o jsonpath={.data.client-secret}'] }}
+  register: vsp1o_mapi_cs
+  changed_when: false
+  no_log: true
+
+- name: Log in as {{ vsp1o_kc_login_user }}
+  ansible.builtin.uri:
+    url: "https://admin.gms.{{ vsp1o_cfg.access_domain }}/ui/auth/realms/vsp-object/protocol/openid-connect/token"
+    method: POST
+    body_format: form-urlencoded
+    body:
+      grant_type: password
+      client_id: vsp-object-client
+      client_secret: "{{ vsp1o_mapi_cs.stdout | trim | b64decode }}"
+      username: "{{ vsp1o_kc_login_user }}"
+      password: "{{ vsp1o_kc_password }}"
+    validate_certs: false
+    return_content: true
+    status_code: [200, 400, 401]
+  register: vsp1o_mapi_tok
+  no_log: true

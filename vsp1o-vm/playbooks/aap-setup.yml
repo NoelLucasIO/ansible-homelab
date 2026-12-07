@@ -74,8 +74,14 @@
           description: Secrets for vsp1o-vm (VSP One Object lab clusters). Every field is optional; each playbook checks what it needs.
           inputs:
             fields:
-              - {id: platform_key, label: Platform SSH private key (deploy), type: string, secret: true, multiline: true,
-                 help_text: "The install-time default platform key (matches the SDT appliance key on the ISO); root access to the nodes after deployment. Lab clusters keep it; customer installs replace it"}
+              - id: platform_key
+                label: Platform SSH private key (deploy)
+                type: string
+                secret: true
+                multiline: true
+                help_text: >-
+                  The install-time default platform key (matches the SDT appliance key on the ISO); root access to the
+                  nodes after deployment. Lab clusters keep it; customer installs replace it
               - {id: kc_user_password, label: Keycloak user password, type: string, secret: true,
                  help_text: "The System Administration user's password; set by the Keycloak user step, used by every management API step"}
               - {id: nios_password, label: NIOS WAPI password, type: string, secret: true, help_text: Only for DNS records mode nios}
