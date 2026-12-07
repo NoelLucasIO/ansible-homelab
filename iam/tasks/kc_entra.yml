@@ -1,0 +1,95 @@
+---
+# Realm {{ kc_lab_realm }} brokers sign-ins to the Entra ID tenant over OIDC: Keycloak sends the
+# browser to Microsoft, Entra signs the user in, and Keycloak trusts the token that comes back.
+# Entra never has to reach Keycloak (redirects go through the browser; Keycloak calls out to
+# Entra's token and userinfo endpoints), so sso.<domain> can stay LAN-only.
+#
+# The app registration lives in Entra (README, "Entra ID broker"); its tenant id, client id,
+# secret and the Entra group to map come from the AAP credential "IAM Entra" (CLI: the vault).
+- name: Entra values given (AAP credential "IAM Entra", or the vault)
+  ansible.builtin.assert:
+    that:
+      - entra_tenant_id | default('CHANGE_ME') != 'CHANGE_ME'
+      - entra_client_id | default('CHANGE_ME') != 'CHANGE_ME'
+      - entra_admin_group_id | default('CHANGE_ME') != 'CHANGE_ME'
+    fail_msg: >-
+      entra_tenant_id, entra_client_id and entra_admin_group_id are needed with entra_client_secret;
+      fill in every field of the "IAM Entra" credential.
+    quiet: true
+
+- name: Entra tenant answers OIDC discovery
+  ansible.builtin.uri:
+    url: "{{ entra_authority }}/v2.0/.well-known/openid-configuration"
+    return_content: true
+  register: entra_disc
+  failed_when: entra_disc.json.issuer | default('') != entra_authority ~ '/v2.0'
+
+- name: Entra identity provider in realm {{ kc_lab_realm }}
+  middleware_automation.keycloak.keycloak_identity_provider:
+    realm: "{{ kc_lab_realm }}"
+    alias: "{{ entra_alias }}"
+    display_name: "{{ entra_display_name }}"
+    provider_id: oidc
+    enabled: true
+    trust_email: true                 # single-tenant app: the tenant's own users only
+    store_token: false
+    link_only: false
+    hide_on_login: false
+    first_broker_login_flow_alias: first broker login   # an existing account is linked only after the user proves it's theirs
+    config:
+      issuer: "{{ entra_disc.json.issuer }}"
+      authorizationUrl: "{{ entra_disc.json.authorization_endpoint }}"
+      tokenUrl: "{{ entra_disc.json.token_endpoint }}"
+      logoutUrl: "{{ entra_disc.json.end_session_endpoint }}"
+      jwksUrl: "{{ entra_disc.json.jwks_uri }}"
+      userInfoUrl: "{{ entra_disc.json.userinfo_endpoint }}"   # email and names come from here
+      useJwksUrl: "true"
+      validateSignature: "true"
+      clientId: "{{ entra_client_id }}"
+      clientSecret: "{{ entra_client_secret }}"
+      clientAuthMethod: client_secret_post
+      defaultScope: openid profile email
+      pkceEnabled: "true"
+      pkceMethod: S256
+      syncMode: FORCE                 # names, email and the group follow Entra on every sign-in
+      guiOrder: "1"
+    mappers:
+      - name: username
+        identityProviderMapper: oidc-username-idp-mapper
+        config:
+          template: "${CLAIM.preferred_username}"   # the user's UPN, user@<tenant>.onmicrosoft.com
+          target: LOCAL
+          syncMode: INHERIT
+      # Entra puts group object ids, not names, in the "groups" claim (app registration →
+      # Token configuration → groups claim, security groups).
+      - name: "{{ entra_admin_group }} from Entra"
+        identityProviderMapper: oidc-advanced-group-idp-mapper
+        config:
+          claims: '[{"key":"groups","value":"{{ entra_admin_group_id }}"}]'
+          are.claim.values.regex: "false"
+          group: "/{{ entra_admin_group }}"
+          syncMode: INHERIT
+    state: present
+  no_log: true                        # the config holds the client secret
+  register: kc_entra
+
+- name: Client secret expiry
+  ansible.builtin.set_fact:
+    entra_secret_days: >-
+      {{ ((entra_client_secret_expires ~ ' 00:00:00') | to_datetime - now()).days
+         if entra_client_secret_expires | default('') | length > 0 else '' }}
+
+- name: Client secret still valid
+  ansible.builtin.assert:
+    that: entra_secret_days | string | length == 0 or entra_secret_days | int > 0
+    fail_msg: >-
+      The Entra client secret expired on {{ entra_client_secret_expires }}. Create a new one (app
+      registration → Certificates & secrets), update "IAM Entra" and rerun.
+    quiet: true
+
+- name: Renew the client secret soon
+  ansible.builtin.debug:
+    msg: >-
+      The Entra client secret expires on {{ entra_client_secret_expires }} ({{ entra_secret_days }} days).
+      Create a new one now and update "IAM Entra".
+  when: entra_secret_days | string | length > 0 and entra_secret_days | int <= entra_secret_warn_days

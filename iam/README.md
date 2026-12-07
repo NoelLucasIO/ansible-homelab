@@ -24,7 +24,7 @@ brokering, not federation: the two patterns clients actually use.
 | 2 | AD DC (Windows Server 2025 VM from ipam-vm, `microsoft.ad`), `ad.<domain>` forwarded to it by NIOS | `playbooks/ad-dc.yml` |
 | — | Keycloak as code: realm `lab`, the passkey browser flow, brute-force protection, events | `playbooks/keycloak-config.yml` |
 | 3a | Realm `lab` → AD: LDAPS federation (read-only, OU `Lab`), lab groups | `playbooks/keycloak-config.yml` (`tasks/kc_ldap.yml`) |
-| 3b | Keycloak → Entra ID (OIDC broker); SPNEGO | next |
+| 3b | Keycloak → Entra ID (OIDC broker) | `playbooks/keycloak-config.yml` (`tasks/kc_entra.yml`) |
 | 4 | Apps (OIDC/SAML clients); Linux hosts join AD (realmd/SSSD) | next |
 | 5 | Observability: events to Loki/Splunk, metrics to Prometheus, Grafana | next |
 | — | Maybe later: IdM with an AD trust, Authentik as a broker, SCIM | — |
@@ -113,6 +113,28 @@ LDAPS always checks the hostname, so the URL uses the DC's name from its certifi
 bind password goes out with the next real change to the federation (Keycloak never returns the
 stored one, so it can't be compared).
 
+**Entra ID broker (phase 3b):** realm `lab` gets a "Microsoft Entra ID" button. Keycloak sends
+the browser to the tenant, Entra signs the user in, and Keycloak trusts the token (OIDC,
+authorization code + PKCE). Entra never connects to Keycloak, so `sso.<domain>` can stay LAN-only.
+Names and email come from Entra's userinfo endpoint; members of one Entra group (by object id:
+the `groups` claim carries ids, not names) join `lab-admins`. Sign-ins re-apply both (sync mode
+FORCE). An Entra user whose email matches an existing account is linked only after signing in to
+that account (the default "first broker login" flow). The run checks the tenant's discovery
+document and warns 60 days before the client secret expires. Skipped until
+`entra_client_secret` is set.
+
+Entra side, by hand once (entra.microsoft.com, a tenant-native admin):
+
+1. App registrations → New: name `Keycloak lab`, single tenant, redirect URI (Web)
+   `https://sso.<domain>/realms/lab/broker/entra/endpoint`.
+2. Token configuration → Add groups claim → Security groups.
+3. Certificates & secrets → New client secret (24 months at most); note the Value and the expiry.
+4. Groups → a security group (e.g. `entra-lab-admins`); note its Object ID.
+5. Users: give each one an Email (Properties → Contact info).
+
+Then fill the AAP credential **IAM Entra** (tenant id, client id, secret, expiry, group object id)
+and rerun `aap-setup.yml` to attach it to **Keycloak config**.
+
 Users' passwords and passkeys are never touched. Register passkeys in the account console
 (`/realms/<realm>/account` → Signing in).
 
@@ -135,11 +157,11 @@ ansible-playbook playbooks/keycloak-config.yml -e @../site-vars.yml --ask-vault-
 ansible-playbook playbooks/aap-setup.yml -e @../hcp-vm/aap.local.yml -e @../site-vars.yml
 ```
 
-Syncs the project, creates the credential types **IAM AD secrets** and **IAM Keycloak automation**,
+Syncs the project, creates the credential types **IAM AD secrets**, **IAM Keycloak automation** and **IAM Entra**,
 and creates or updates the job templates **Keycloak deploy** and **AD DC deploy** (survey: the
 Podman/KVM host) and **Keycloak config** (no survey; runs on the controller) with `homelab-ssh`,
 `homelab-secrets` (NIOS and NPM logins) and `IAM secrets`; the DC template also gets `IAM AD secrets`
-and `homelab-windows`, Keycloak config gets `IAM Keycloak automation`, once those credentials exist
+and `homelab-windows`, Keycloak config gets `IAM Keycloak automation`, `IAM AD secrets` and `IAM Entra`, once those credentials exist
 (rerun to attach). `kc_owner` and `kc_ip` default to the inventory's `pki_owner` and `npm_ip`.
 
 ## Secrets

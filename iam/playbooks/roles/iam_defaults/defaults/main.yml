@@ -25,8 +25,18 @@ ad_ldaps_days: 365                        # LDAPS certificate from the lab CA (p
 ad_record_comment: "iam: managed by Ansible"
 
 # --- Entra ID (free tenant, Azure free account): brokered into Keycloak over OIDC -----
-entra_tenant_id: CHANGE_ME
-entra_client_id: CHANGE_ME                # app registration for Keycloak (secret in the vault)
+# Site values and the secret come from the AAP credential "IAM Entra" (CLI: the vault).
+# The broker is configured only once entra_client_secret is set.
+entra_tenant_id: CHANGE_ME                # Directory (tenant) id
+entra_client_id: CHANGE_ME                # Application (client) id of the "Keycloak lab" app registration
+entra_admin_group_id: CHANGE_ME           # object id of the Entra group whose members join entra_admin_group
+entra_client_secret_expires: ""           # YYYY-MM-DD; Keycloak config warns ahead of it
+entra_secret_warn_days: 60
+entra_authority: "https://login.microsoftonline.com/{{ entra_tenant_id }}"
+entra_alias: entra                        # redirect URI: https://<kc_fqdn>/realms/<kc_lab_realm>/broker/entra/endpoint
+entra_display_name: Microsoft Entra ID    # the button on the login page
+entra_admin_group: lab-admins             # Keycloak group (the AD group of the same name)
+kc_entra_enabled: "{{ entra_client_secret | default('CHANGE_ME') != 'CHANGE_ME' }}"
 
 # --- Keycloak on the Podman host -------------------------
 kc_host: fedora                           # inventory name of the Podman host

@@ -5,6 +5,7 @@
 #     homelab-secrets (NIOS and NPM logins), "IAM secrets" and, for the DC, "IAM AD secrets"
 #     and homelab-windows (ipam-vm's Windows VM secrets)
 #   * credential type "IAM Keycloak automation" and job template "Keycloak config"
+#   * credential type "IAM Entra" (Entra broker), attached to "Keycloak config"
 #
 #   ansible-playbook playbooks/aap-setup.yml -e @../hcp-vm/aap.local.yml -e @../site-vars.yml
 #   (aap.local.yml, git-ignored: aap_url and aap_token, or aap_user + aap_password)
@@ -36,11 +37,25 @@
       - {id: kc_automation_client_secret, label: Keycloak client secret (master realm client "ansible"), type: string, secret: true}
     iam_kc_injectors:
       kc_automation_client_secret: !unsafe "{{ kc_automation_client_secret }}"
+    iam_aap_entra_credential: IAM Entra              # Entra app registration for the Keycloak broker
+    iam_entra_fields:
+      - {id: entra_tenant_id, label: Directory (tenant) ID, type: string}
+      - {id: entra_client_id, label: Application (client) ID, type: string}
+      - {id: entra_client_secret, label: Client secret value, type: string, secret: true}
+      - {id: entra_client_secret_expires, label: Client secret expires (YYYY-MM-DD), type: string}
+      - {id: entra_admin_group_id, label: Object ID of the Entra group mapped to lab-admins, type: string}
+    iam_entra_injectors:
+      entra_tenant_id: !unsafe "{{ entra_tenant_id }}"
+      entra_client_id: !unsafe "{{ entra_client_id }}"
+      entra_client_secret: !unsafe "{{ entra_client_secret }}"
+      entra_client_secret_expires: !unsafe "{{ entra_client_secret_expires }}"
+      entra_admin_group_id: !unsafe "{{ entra_admin_group_id }}"
     aap_ee: ""                                       # execution environment name; blank = default
     aap_optional_credentials:
       - "{{ iam_aap_windows_credential }}"
       - "{{ iam_aap_ad_credential }}"
       - "{{ iam_aap_kc_credential }}"
+      - "{{ iam_aap_entra_credential }}"
   module_defaults:
     ansible.builtin.uri:
       headers: "{{ {'Authorization': 'Bearer ' ~ aap_token} if aap_token | default('') | length > 0 else omit }}"
@@ -159,6 +174,34 @@
           master-realm client "{{ kc_automation_client_id }}", then rerun this playbook to attach it.
       when: iam_kc_ct.json.count == 0
 
+    - name: Look up the Entra credential type
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credential_types/?name={{ iam_aap_entra_credential | urlencode }}"
+      register: iam_entra_ct
+
+    - name: Create the credential type "{{ iam_aap_entra_credential }}"
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credential_types/"
+        method: POST
+        body:
+          name: "{{ iam_aap_entra_credential }}"
+          kind: cloud
+          description: Entra ID app registration for the Keycloak broker (keycloak-config.yml)
+          inputs:
+            fields: "{{ iam_entra_fields }}"
+            required: [entra_tenant_id, entra_client_id, entra_client_secret, entra_client_secret_expires, entra_admin_group_id]
+          injectors:
+            extra_vars: "{{ iam_entra_injectors }}"
+      changed_when: true
+      when: iam_entra_ct.json.count == 0
+
+    - name: Reminder (Entra credential)
+      ansible.builtin.debug:
+        msg: >-
+          Create a credential named "{{ iam_aap_entra_credential }}" of that type with the app
+          registration's values, then rerun this playbook to attach it to "Keycloak config".
+      when: iam_entra_ct.json.count == 0
+
     - name: Execution environment id
       ansible.builtin.uri:
         url: "{{ aap_api }}/execution_environments/?name={{ aap_ee | urlencode }}"
@@ -182,9 +225,9 @@
           extra_credentials: ["{{ iam_aap_iam_credential }}", "{{ iam_aap_ad_credential }}", "{{ iam_aap_windows_credential }}"]
         - name: Keycloak config
           playbook: iam/playbooks/keycloak-config.yml
-          description: Keycloak as code at https://{{ kc_fqdn }}, realm {{ kc_lab_realm }} federating AD, passkey browser flow, events
+          description: Keycloak as code at https://{{ kc_fqdn }}, realm {{ kc_lab_realm }} federating AD and brokering Entra ID, passkey browser flow, events
           timeout: 600
-          extra_credentials: ["{{ iam_aap_kc_credential }}", "{{ iam_aap_ad_credential }}"]
+          extra_credentials: ["{{ iam_aap_kc_credential }}", "{{ iam_aap_ad_credential }}", "{{ iam_aap_entra_credential }}"]
       loop_control:
         loop_var: aap_jt
         label: "{{ aap_jt.name }}"

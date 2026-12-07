@@ -13,8 +13,12 @@ ad_admin_password: CHANGE_ME               # DSRM (Directory Services Restore Mo
 ad_kc_bind_password: CHANGE_ME             # svc-keycloak (LDAP federation bind)
 # ipam-vm's Windows baseline: baseline_windows_admin_password (AAP "Windows VM secrets")
 
-# Entra ID (next phase)
-entra_client_secret: CHANGE_ME             # Keycloak's app registration secret
+# Entra ID broker (keycloak-config.yml). AAP: credential "IAM Entra"
+entra_client_secret: CHANGE_ME             # app registration "Keycloak lab" → Certificates & secrets (the Value)
+entra_client_secret_expires: ""            # YYYY-MM-DD
+entra_tenant_id: CHANGE_ME                 # not secret, but site-specific
+entra_client_id: CHANGE_ME
+entra_admin_group_id: CHANGE_ME            # object id of the Entra group mapped to lab-admins
 
 # Keycloak
 kc_admin_password: CHANGE_ME               # temporary bootstrap admin (kc_bootstrap_admin)
