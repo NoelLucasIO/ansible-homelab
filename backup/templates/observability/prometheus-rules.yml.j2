@@ -52,6 +52,22 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "{% raw %}{{ $labels.vm_id }} in {{ $labels.datastore }}/{{ $labels.namespace }}: newest snapshot not verified OK for 30 h{% endraw %}"
+{% if pbs_job_status_enabled | bool %}
+      # PBS's own jobs (pbs-job-status.timer on the Prometheus host reads the task list).
+      - alert: PBSJobFailed
+        expr: pbs_job_last_ok == 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{% raw %}PBS {{ $labels.type }} on {{ $labels.datastore }}: last run failed{% endraw %}"
+          description: "{% raw %}PBS UI: Datastore > {{ $labels.datastore }}, or Administration > Tasks (newest {{ $labels.type }} task log).{% endraw %}"
+      - alert: PBSJobStatusStale
+        expr: time() - pbs_job_status_last_success_timestamp_seconds > 3600
+        for: 15m
+        labels: { severity: info }
+        annotations:
+          summary: "PBS job outcomes not read for over an hour (pbs-job-status.service on the Prometheus host)"
+{% endif %}
 {% if pbs_offsite_enabled | bool %}
       - alert: B2UsageStale
         expr: time() - b2_usage_last_success_timestamp_seconds > 26 * 3600

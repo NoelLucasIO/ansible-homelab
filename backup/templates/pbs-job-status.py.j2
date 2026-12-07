@@ -1,0 +1,83 @@
+#!/usr/bin/python3
+# {{ ansible_managed }} (backup/pbs-deploy)
+{% raw %}# Outcome of PBS's own datastore jobs (garbage collection, verify, sync, prune) for Prometheus
+# (node_exporter textfile collector). pbs-exporter has no task metrics, so a failed GC or offsite
+# verify was visible only in PBS's task log.
+# Reads the task list with the exporter's read-only (Audit) token: the same env file as
+# pbs-exporter (PBS_ENDPOINT, PBS_USERNAME, PBS_API_TOKEN_NAME, PBS_API_TOKEN, PBS_INSECURE).
+# Writes, per datastore and job type, the newest *finished* task:
+#   pbs_job_last_ok{datastore,type}             1 = OK or warnings, 0 = error
+#   pbs_job_last_warnings{datastore,type}       warning count of that run
+#   pbs_job_last_end_timestamp_seconds{...}     when it ended
+# and pbs_job_status_last_success_timestamp_seconds for this collector. Stdlib only.
+import json, os, re, ssl, sys, tempfile, time, urllib.request
+
+OUT = os.environ.get("PBS_JOB_TEXTFILE", "/var/lib/node_exporter/textfile_collector/pbs_jobs.prom")
+TYPES = {"garbage_collection": "gc", "verificationjob": "verify", "syncjob": "sync", "prunejob": "prune"}
+
+
+def datastore(wtype, wid):
+    # syncjob ids are "<remote>:<source store>:<target store>:<ns>:<job>"; the others start with the store
+    parts = (wid or "").split(":")
+    if wtype == "syncjob":
+        return parts[2] if len(parts) > 2 else ""
+    return parts[0]
+
+
+def main():
+    ctx = ssl.create_default_context()
+    if os.environ.get("PBS_INSECURE", "false").lower() == "true":
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    auth = "PBSAPIToken={}!{}:{}".format(os.environ["PBS_USERNAME"], os.environ["PBS_API_TOKEN_NAME"],
+                                         os.environ["PBS_API_TOKEN"])
+    req = urllib.request.Request(os.environ["PBS_ENDPOINT"].rstrip("/") + "/api2/json/nodes/localhost/tasks?limit=2000",
+                                 headers={"Authorization": auth})
+    with urllib.request.urlopen(req, timeout=60, context=ctx) as r:
+        tasks = json.load(r)["data"]
+
+    newest = {}
+    for t in tasks:
+        typ = TYPES.get(t.get("worker_type"))
+        if not typ or "endtime" not in t or t.get("status") is None:
+            continue  # other kinds of task, or still running
+        key = (datastore(t["worker_type"], t.get("worker_id")), typ)
+        if key[0] and (key not in newest or t["endtime"] > newest[key]["endtime"]):
+            newest[key] = t
+
+    lines = [
+        "# HELP pbs_job_last_ok Newest finished PBS datastore job: 1 = OK or warnings, 0 = error.",
+        "# TYPE pbs_job_last_ok gauge",
+    ]
+    rows = []
+    for (store, typ), t in sorted(newest.items()):
+        status = str(t["status"])
+        warn = re.match(r"WARNINGS: (\d+)", status)
+        ok = 1 if status == "OK" or warn else 0
+        lab = 'datastore="{}",type="{}"'.format(store, typ)
+        lines.append("pbs_job_last_ok{%s} %d" % (lab, ok))
+        rows.append((lab, int(warn.group(1)) if warn else 0, t["endtime"]))
+    lines += ["# HELP pbs_job_last_warnings Warnings in that run.", "# TYPE pbs_job_last_warnings gauge"]
+    lines += ["pbs_job_last_warnings{%s} %d" % (lab, w) for lab, w, _ in rows]
+    lines += ["# HELP pbs_job_last_end_timestamp_seconds When that run ended.",
+              "# TYPE pbs_job_last_end_timestamp_seconds gauge"]
+    lines += ["pbs_job_last_end_timestamp_seconds{%s} %d" % (lab, e) for lab, _, e in rows]
+    lines += ["# HELP pbs_job_status_last_success_timestamp_seconds Last successful read of the PBS task list.",
+              "# TYPE pbs_job_status_last_success_timestamp_seconds gauge",
+              "pbs_job_status_last_success_timestamp_seconds %d" % time.time()]
+
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(OUT), prefix=".pbs_jobs.")
+    with os.fdopen(fd, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, OUT)
+    print("pbs-job-status: %d job rows written to %s" % (len(rows), OUT))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:  # keep the old file; staleness alerts on the timestamp
+        print("pbs-job-status: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+        sys.exit(1)
+{% endraw %}

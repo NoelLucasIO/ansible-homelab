@@ -1,0 +1,11 @@
+# {{ ansible_managed }} (backup/pbs-deploy)
+[Unit]
+Description=PBS: job outcome metrics ({{ pbs_job_status_calendar }})
+
+[Timer]
+OnCalendar={{ pbs_job_status_calendar }}
+RandomizedDelaySec=60
+Persistent=true
+
+[Install]
+WantedBy=timers.target

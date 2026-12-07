@@ -57,6 +57,10 @@
   retries: 12
   delay: 5
 
+- name: Outcome of PBS GC, verify, sync and prune jobs
+  ansible.builtin.include_tasks: job_status.yml
+  when: pbs_job_status_enabled | bool
+
 - name: Offsite bucket size and cost
   ansible.builtin.include_tasks: offsite_usage.yml
   when: pbs_offsite_enabled | bool and pbs_offsite_usage_enabled | bool

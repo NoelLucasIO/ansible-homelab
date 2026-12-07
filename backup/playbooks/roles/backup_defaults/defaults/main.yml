@@ -88,6 +88,8 @@ pbs_offsite_verify_schedule: "*-*-01 09:00" # monthly (downloads data: counts ag
 pbs_offsite_reuse: false                   # true when the bucket already holds the datastore (rebuild / DR)
 pbs_offsite_usage_enabled: true            # bucket size + monthly cost metrics (timer on pbs_prom_host)
 pbs_offsite_usage_calendar: "*-*-* 02/6:20:00"   # every 6 h, clear of the 06:00 sync
+pbs_job_status_enabled: true               # GC/verify/sync/prune outcome metrics (timer on pbs_prom_host)
+pbs_job_status_calendar: "*:0/15"          # every 15 min
 pbs_offsite_price_tb_month: 6.95           # USD per TB (10^12 bytes) per 30 days, B2 pay-as-you-go (2026)
 pbs_offsite_free_bytes: 10000000000        # B2's always-free first 10 GB
 # Secrets: pbs_offsite_access_key (B2 keyID), pbs_offsite_secret_key (B2 applicationKey)

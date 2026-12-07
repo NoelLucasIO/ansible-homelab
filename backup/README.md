@@ -115,6 +115,8 @@ trend; PBS's own *Datastore used* for `b2-offsite` is only its local cache disk.
 | PBSDatastoreFilling | a datastore is over `pbs_store_full_pct` (85 %) |
 | PBSVerifyOverdue | a group's newest snapshot in the local store hasn't verified OK for 30 h (the nightly verify isn't running, or the snapshot fails it); the offsite store is verified monthly, not covered |
 | OffsiteBehind | the B2 copy of a group is more than 2 days behind the local one |
+| PBSJobFailed | the newest garbage collection, verify, sync or prune run on a datastore failed (`pbs-job-status.timer` reads PBS's task list every 15 min with the exporter's read-only token) |
+| PBSJobStatusStale | those job outcomes haven't been read for over an hour |
 | B2UsageStale | the bucket's size hasn't been read for over a day (`b2-usage.service`) |
 
 Job metrics (`pbs_backup_last_success_timestamp_seconds`, `_last_exit_code`, `_duration_seconds`,

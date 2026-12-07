@@ -1,0 +1,19 @@
+# {{ ansible_managed }} (backup/pbs-deploy)
+[Unit]
+Description=PBS: outcome of GC, verify, sync and prune jobs (textfile metrics)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# The exporter's read-only (Audit) token: one token for both readers.
+EnvironmentFile={{ pbs_exporter_conf_dir }}/env
+Environment=PBS_JOB_TEXTFILE={{ pbs_client_textfile_dir }}/pbs_jobs.prom
+ExecStart={{ pbs_client_lib_dir }}/pbs-job-status
+TimeoutStartSec=5min
+# Reads the PBS API and writes one file: nothing else.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths={{ pbs_client_textfile_dir }}

@@ -1,0 +1,41 @@
+---
+# Outcome of PBS's own datastore jobs (GC, verify, sync, prune) for Prometheus: a systemd timer on
+# the Prometheus host runs templates/pbs-job-status.py.j2 and writes textfile metrics
+# (pbs_job_last_ok, ...) for node_exporter there. It reuses the exporter's read-only token
+# ({{ pbs_exporter_conf_dir }}/env); alert rules PBSJobFailed / PBSJobStatusStale.
+- name: Directories (job status)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: ["{{ pbs_client_lib_dir }}", "{{ pbs_client_textfile_dir }}"]
+
+- name: Job status script
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/pbs-job-status.py.j2"
+    dest: "{{ pbs_client_lib_dir }}/pbs-job-status"
+    mode: "0755"
+  register: pbs_js_script
+
+- name: Job status units
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/systemd/{{ item }}.j2"
+    dest: /etc/systemd/system/{{ item }}
+    mode: "0644"
+  loop: [pbs-job-status.service, pbs-job-status.timer]
+  register: pbs_js_units
+
+- name: Job status timer on
+  ansible.builtin.systemd_service:
+    name: pbs-job-status.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ pbs_js_units is changed }}"
+
+- name: Read the job status now when anything changed (oneshot, so this waits)
+  ansible.builtin.systemd_service:
+    name: pbs-job-status.service
+    state: started
+  when: pbs_js_script is changed or pbs_js_units is changed
+  # PBS being down must not fail a deploy: the timer retries, and PBSJobStatusStale reports it.
+  failed_when: false
