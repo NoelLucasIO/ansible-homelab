@@ -65,6 +65,9 @@
       ansible.builtin.uri:
         url: "{{ aap_api }}/credential_types/{{ (aap_ct.json.results[0].id ~ '/') if aap_ct.json.count else '' }}"
         method: "{{ 'PATCH' if aap_ct.json.count else 'POST' }}"
+        # AAP refuses to change the inputs of a credential type a credential already uses (403):
+        # the existing type is kept and the playbook goes on, with a note at the end.
+        status_code: [200, 201, 403]
         body:
           name: VSP1O secrets
           kind: cloud
@@ -90,7 +93,8 @@
               vsp1o_sc_access_key: "{% raw %}{{ sc_access_key }}{% endraw %}"
               vsp1o_sc_secret_key: "{% raw %}{{ sc_secret_key }}{% endraw %}"
               vsp1o_sc_mgmt_password: "{% raw %}{{ sc_mgmt_password }}{% endraw %}"
-      changed_when: true
+      register: aap_ct_r
+      changed_when: aap_ct_r.status != 403
 
     # --- lookups ---------------------------------------------------------------------
     - name: Project and inventory ids
@@ -232,6 +236,9 @@
       ansible.builtin.debug:
         msg:
           - "VSP1O job templates, workflow and {{ (vsp1o_aap_schedules | length) * 2 }} schedule(s) are in place."
+          - >-
+            {{ 'Credential type VSP1O secrets is in use, so AAP kept its current fields and help texts.'
+               if aap_ct_r.status == 403 else 'Credential type VSP1O secrets is up to date.' }}
           - >-
             {{ 'Next: in AAP create the credential "' ~ aap_secrets_credential ~ '" (type VSP1O secrets) with the
                fields you need, then rerun this playbook to attach it to the templates.'
