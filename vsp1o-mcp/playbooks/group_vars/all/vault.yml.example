@@ -1,0 +1,22 @@
+---
+# CLI only: copy to vault.yml (git-ignored), fill in, then ansible-vault encrypt vault.yml
+# In AAP these come from the credentials "homelab-secrets", "VSP1O secrets" and "homelab-vsp1o-mcp"
+# (aap-setup.yml). Generate tokens with: python3 -c 'import secrets; print(secrets.token_urlsafe(32))'
+
+# Shared with cairn / pki / vigil / iam / hearth / hcp-mcp
+nios_api_password: CHANGE_ME
+npm_identity: CHANGE_ME                    # NPM login email
+npm_secret: CHANGE_ME
+
+# vsp1o-vm's System Administration user's password (the Keycloak step logs in with it)
+vsp1o_kc_password: CHANGE_ME
+
+# vsp1o-mcp: one bearer token per profile, 32+ characters, all different
+vsp1o_mcp_admin_token: CHANGE_ME
+vsp1o_mcp_data_token: CHANGE_ME
+vsp1o_mcp_ops_token: CHANGE_ME
+# The data profile's S3 user
+vsp1o_mcp_s3_access_key: CHANGE_ME
+vsp1o_mcp_s3_secret_key: CHANGE_ME
+# Only with vsp1o_mcp_manage_keycloak: false (a client you made yourself)
+# vsp1o_mcp_client_secret: CHANGE_ME

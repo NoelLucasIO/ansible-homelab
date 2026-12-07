@@ -1,0 +1,217 @@
+---
+# Brings AAP in line with vsp1o-mcp (controller API, built-in modules only). Idempotent.
+#   * inventory variables: vsp1o_mcp_* site values merged into "homelab" (other keys untouched)
+#   * credential type "VSP1O MCP secrets" + credential "homelab-vsp1o-mcp" (prompted; Enter skips)
+#   * job templates "VSP1O MCP deploy" and "VSP1O MCP remove", with surveys, the machine credential,
+#     homelab-secrets (NIOS and NPM logins), "VSP1O secrets" (the vsp1o-vm Keycloak user's password,
+#     for the Keycloak step) and homelab-vsp1o-mcp attached
+#
+#   ansible-playbook playbooks/aap-setup.yml -e @../vsp1o-vm/aap.local.yml -e @../site-vars.yml
+#   (aap.local.yml, git-ignored: aap_url and aap_token, or aap_user + aap_password)
+- name: AAP setup for vsp1o-mcp
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - vsp1o_mcp_defaults
+  vars_prompt:
+    - name: vsp1o_mcp_admin_token_in
+      prompt: "Bearer token for vsp1o-mcp-admin, 32+ characters (Enter to skip the credential)"
+      private: true
+      default: ""
+    - name: vsp1o_mcp_data_token_in
+      prompt: "Bearer token for vsp1o-mcp (data), 32+ characters, different"
+      private: true
+      default: ""
+    - name: vsp1o_mcp_ops_token_in
+      prompt: "Bearer token for vsp1o-mcp-ops, 32+ characters, different"
+      private: true
+      default: ""
+    - name: vsp1o_mcp_s3_access_key_in
+      prompt: "S3 access key of the data profile's user"
+      private: true
+      default: ""
+    - name: vsp1o_mcp_s3_secret_key_in
+      prompt: "S3 secret key of the data profile's user"
+      private: true
+      default: ""
+  vars:
+    aap_api: "{{ aap_url }}/api/controller/v2"
+    aap_project: ansible-homelab
+    aap_inventory: homelab
+    aap_machine_credential: homelab-ssh
+    vsp1o_mcp_aap_credentials: [homelab-secrets, VSP1O secrets, homelab-vsp1o-mcp]
+    aap_optional_credentials: [homelab-vsp1o-mcp]
+    vsp1o_mcp_secrets_type: VSP1O MCP secrets
+    vsp1o_mcp_aap_host: "{{ vsp1o_mcp_host }}"
+    # The KVM host as AAP's inventory names it (aap.local.yml's aap_kvm_hosts, as for vsp1o-vm)
+    vsp1o_mcp_aap_kvm_host: "{{ (aap_kvm_hosts | default([vsp1o_kvm_host]))[0] }}"
+    aap_ee: ""
+    vsp1o_mcp_site_keys: [vsp1o_mcp_owner, vsp1o_mcp_ip, vsp1o_mcp_domain, vsp1o_mcp_host, vsp1o_mcp_enabled,
+                          vsp1o_mcp_write_allowlist, vsp1o_mcp_lab, vsp1o_mcp_prom_config,
+                          vsp1o_mcp_grafana_provisioning, vsp1o_mcp_grafana_folder]
+    vsp1o_mcp_site: >-
+      {{ dict(vsp1o_mcp_site_keys | zip(query('ansible.builtin.vars', *vsp1o_mcp_site_keys))) }}
+  module_defaults:
+    ansible.builtin.uri:
+      headers: "{{ {'Authorization': 'Bearer ' ~ aap_token} if aap_token | default('') | length > 0 else omit }}"
+      user: "{{ omit if aap_token | default('') | length > 0 else aap_user }}"
+      password: "{{ omit if aap_token | default('') | length > 0 else aap_password }}"
+      force_basic_auth: "{{ aap_token | default('') | length == 0 }}"
+      validate_certs: "{{ aap_validate_certs | default(false) }}"
+      body_format: json
+      return_content: true
+      status_code: [200, 201, 202, 204]
+  tasks:
+    - name: Settings given
+      ansible.builtin.assert:
+        that:
+          - aap_url is defined
+          - aap_token | default('') | length > 0 or (aap_user is defined and aap_password is defined)
+          - vsp1o_mcp_owner != 'CHANGE_ME'
+        fail_msg: "Pass -e @../vsp1o-vm/aap.local.yml -e @../site-vars.yml (aap_url/aap_token, vsp1o_mcp_* site values)."
+        quiet: true
+
+    # aap.local.yml may quote the token; a quoted value would be sent with its quotes.
+    - name: Prompted tokens are complete (when given)
+      ansible.builtin.assert:
+        that:
+          - vsp1o_mcp_tokens | select('match', '^.{32,}$') | list | length == 3
+          - vsp1o_mcp_tokens | unique | length == 3
+        fail_msg: "Give three different tokens of 32+ characters (or press Enter at the first prompt to skip)."
+        quiet: true
+      vars:
+        vsp1o_mcp_tokens: ["{{ vsp1o_mcp_admin_token_in }}", "{{ vsp1o_mcp_data_token_in }}", "{{ vsp1o_mcp_ops_token_in }}"]
+      when: vsp1o_mcp_admin_token_in | length > 0
+      no_log: true
+
+    - name: Project and inventory ids
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/{{ item.kind }}/?name={{ item.name | urlencode }}"
+      loop:
+        - {kind: projects, name: "{{ aap_project }}"}
+        - {kind: inventories, name: "{{ aap_inventory }}"}
+      register: aap_ids
+
+    - name: Both found
+      ansible.builtin.assert:
+        that: aap_ids.results | map(attribute='json.count') | min > 0
+        fail_msg: "Project '{{ aap_project }}' or inventory '{{ aap_inventory }}' not found in AAP."
+        quiet: true
+
+    - name: Sync the project
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/projects/{{ aap_ids.results[0].json.results[0].id }}/update/"
+        method: POST
+      register: aap_sync
+      changed_when: true
+
+    - name: Wait for the sync
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/project_updates/{{ aap_sync.json.id }}/"
+      register: aap_sync_job
+      until: aap_sync_job.json.status in ['successful', 'failed', 'error', 'canceled']
+      retries: 60
+      delay: 5
+      failed_when: aap_sync_job.json.status != 'successful'
+
+    # --- Inventory variables ----------------------------------------------------------
+    - name: Merged inventory variables
+      vars:
+        vsp1o_mcp_current: "{{ (aap_ids.results[1].json.results[0].variables | default('', true) | from_yaml) or {} }}"
+      ansible.builtin.set_fact:
+        vsp1o_mcp_inv_merged: "{{ vsp1o_mcp_current | combine(vsp1o_mcp_site) }}"
+        vsp1o_mcp_inv_changed: "{{ vsp1o_mcp_current | combine(vsp1o_mcp_site) != vsp1o_mcp_current }}"
+
+    - name: Site values into inventory "{{ aap_inventory }}"
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/inventories/{{ aap_ids.results[1].json.results[0].id }}/"
+        method: PATCH
+        body:
+          variables: "{{ vsp1o_mcp_inv_merged | to_nice_yaml(indent=2, width=200) }}"
+      when: vsp1o_mcp_inv_changed | bool
+      changed_when: true
+
+    # --- Credential -----------------------------------------------------------------
+    - name: Credential type exists? {{ vsp1o_mcp_secrets_type }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credential_types/?name={{ vsp1o_mcp_secrets_type | urlencode }}"
+      register: vsp1o_mcp_ct_q
+
+    # Every field optional: the deploy checks what the enabled profiles need. The client secret is
+    # only for a Keycloak client you manage yourself (vsp1o_mcp_manage_keycloak: false).
+    - name: Create credential type {{ vsp1o_mcp_secrets_type }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credential_types/"
+        method: POST
+        body:
+          name: "{{ vsp1o_mcp_secrets_type }}"
+          description: vsp1o-mcp's bearer tokens, the data profile's S3 keys and an optional Keycloak client secret
+          kind: cloud
+          inputs:
+            fields:
+              - {id: admin_token, label: MCP bearer token (admin), type: string, secret: true}
+              - {id: data_token, label: MCP bearer token (data), type: string, secret: true}
+              - {id: ops_token, label: MCP bearer token (ops), type: string, secret: true}
+              - {id: s3_access_key, label: S3 access key (data profile user), type: string, secret: true}
+              - {id: s3_secret_key, label: S3 secret key (data profile user), type: string, secret: true}
+              - {id: client_secret, label: Keycloak client secret (only when not managed by the deploy), type: string, secret: true}
+            required: []
+          injectors:
+            extra_vars:
+              vsp1o_mcp_admin_token: !unsafe "{{ admin_token }}"
+              vsp1o_mcp_data_token: !unsafe "{{ data_token }}"
+              vsp1o_mcp_ops_token: !unsafe "{{ ops_token }}"
+              vsp1o_mcp_s3_access_key: !unsafe "{{ s3_access_key }}"
+              vsp1o_mcp_s3_secret_key: !unsafe "{{ s3_secret_key }}"
+              vsp1o_mcp_client_secret: !unsafe "{{ client_secret }}"
+      register: vsp1o_mcp_ct_new
+      when: vsp1o_mcp_ct_q.json.count == 0
+      changed_when: true
+
+    - name: Credential exists? homelab-vsp1o-mcp
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credentials/?name=homelab-vsp1o-mcp"
+      register: vsp1o_mcp_cred_q
+
+    - name: Create or update homelab-vsp1o-mcp
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credentials/{{ (vsp1o_mcp_cred_q.json.results[0].id ~ '/') if vsp1o_mcp_cred_q.json.count else '' }}"
+        method: "{{ 'PATCH' if vsp1o_mcp_cred_q.json.count else 'POST' }}"
+        body:
+          name: homelab-vsp1o-mcp
+          credential_type: "{{ (vsp1o_mcp_ct_new.json.id if vsp1o_mcp_ct_q.json.count == 0 else vsp1o_mcp_ct_q.json.results[0].id) | int }}"
+          organization: "{{ aap_ids.results[0].json.results[0].organization | int }}"
+          inputs:
+            admin_token: "{{ vsp1o_mcp_admin_token_in }}"
+            data_token: "{{ vsp1o_mcp_data_token_in }}"
+            ops_token: "{{ vsp1o_mcp_ops_token_in }}"
+            s3_access_key: "{{ vsp1o_mcp_s3_access_key_in }}"
+            s3_secret_key: "{{ vsp1o_mcp_s3_secret_key_in }}"
+      when: vsp1o_mcp_admin_token_in | length > 0
+      changed_when: true
+      no_log: true
+
+    # --- Job templates --------------------------------------------------------------
+    - name: Execution environment id
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/execution_environments/?name={{ aap_ee | urlencode }}"
+      register: aap_ee_q
+      when: aap_ee | length > 0
+
+    - name: Create or update the job templates
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/aap_job_template.yml"
+      loop:
+        - name: VSP1O MCP deploy
+          playbook: vsp1o-mcp/playbooks/deploy.yml
+          description: vsp1o-mcp MCP servers for VSP One Object (admin, data, ops), LAN-only, bearer tokens; manages the Keycloak client
+          timeout: 1800
+          survey: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-host.yml.j2') | from_yaml }}"
+        - name: VSP1O MCP remove
+          playbook: vsp1o-mcp/playbooks/remove.yml
+          description: Stop and remove the vsp1o-mcp servers (NPM hosts, DNS records and the Keycloak client stay)
+          timeout: 600
+          survey: "{{ (lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-host.yml.j2') | from_yaml)[:1] }}"
+      loop_control:
+        loop_var: aap_jt
+        label: "{{ aap_jt.name }}"

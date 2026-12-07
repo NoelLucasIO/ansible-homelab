@@ -1,0 +1,61 @@
+---
+- name: Quadlet directory
+  ansible.builtin.file:
+    path: "{{ vsp1o_mcp_quadlet_dir }}"
+    state: directory
+    owner: "{{ vsp1o_mcp_owner }}"
+    group: "{{ vsp1o_mcp_owner }}"
+    mode: "0755"
+
+- name: Container units
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/vsp1o-mcp.container.j2"
+    dest: "{{ vsp1o_mcp_quadlet_dir }}/{{ vsp1o_mcp_name }}-{{ p.name }}.container"
+    owner: "{{ vsp1o_mcp_owner }}"
+    group: "{{ vsp1o_mcp_owner }}"
+    mode: "0644"
+  loop: "{{ vsp1o_mcp_profiles }}"
+  loop_control: { loop_var: p, label: "{{ p.name }}" }
+  register: vsp1o_mcp_units
+
+# The dry run prints every Quadlet of the user, other services' settings included:
+# keep it out of the job log and report only the error lines.
+- name: Quadlet dry run (user)
+  ansible.builtin.command: /usr/libexec/podman/quadlet -dryrun -user
+  become: true
+  become_user: "{{ vsp1o_mcp_owner }}"
+  environment: "{{ vsp1o_mcp_user_env }}"
+  register: vsp1o_mcp_dryrun
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+# Same allowance as cairn/: a root-only /etc/containers/systemd makes the user generator exit 1
+# for every rootless Quadlet although it still generates them.
+- name: Quadlet generator accepts every unit
+  ansible.builtin.assert:
+    that:
+      - ('---' ~ vsp1o_mcp_name ~ '-' ~ p.name ~ '.service---') in vsp1o_mcp_dryrun.stdout
+      - vsp1o_mcp_dryrun_errors | length == 0
+    fail_msg: >-
+      Quadlet didn't generate {{ vsp1o_mcp_name }}-{{ p.name }}.service (rc {{ vsp1o_mcp_dryrun.rc }}):
+      {{ vsp1o_mcp_dryrun_errors if vsp1o_mcp_dryrun_errors | length else 'no error lines; unit missing from the output' }}
+    quiet: true
+  loop: "{{ vsp1o_mcp_profiles }}"
+  loop_control: { loop_var: p, label: "{{ p.name }}" }
+  vars:
+    vsp1o_mcp_dryrun_errors: >-
+      {{ vsp1o_mcp_dryrun.stderr_lines | select('search', 'rror')
+         | reject('search', '/etc/containers/systemd.*permission denied')
+         | reject('search', 'processing encountered some errors') | list }}
+
+- name: Reload the user's systemd (runs the Quadlet generator)
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    scope: user
+  become: true
+  become_user: "{{ vsp1o_mcp_owner }}"
+  environment: "{{ vsp1o_mcp_user_env }}"
+  when: >-
+    vsp1o_mcp_units is changed
+    or vsp1o_mcp_state.results | map(attribute='status.LoadState', default='not-found') | reject('equalto', 'loaded') | list | length > 0

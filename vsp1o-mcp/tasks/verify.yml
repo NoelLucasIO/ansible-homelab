@@ -1,0 +1,7 @@
+---
+# End to end through NPM, as Claude reaches it: no token is refused; the token gets an MCP
+# initialize and the tool list. Nothing here calls the cluster.
+- name: Verify each profile
+  ansible.builtin.include_tasks: verify_one.yml
+  loop: "{{ vsp1o_mcp_profiles }}"
+  loop_control: { loop_var: p, label: "{{ p.fqdn }}" }

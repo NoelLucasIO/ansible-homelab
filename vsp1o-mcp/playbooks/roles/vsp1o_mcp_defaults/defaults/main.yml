@@ -1,0 +1,105 @@
+---
+# Defaults only. Role defaults have the lowest precedence, so anything set in the
+# inventory (AAP inventory variables included) or with -e overrides them.
+# Addresses use the RFC 5737 documentation ranges and example.com: set real values
+# in your inventory (see inventory.example.yml).
+
+# --- Server source: NoelLucasIO/Utilities, vsp1o-mcp/ at a pinned ref ------------------
+vsp1o_mcp_src_repo: https://github.com/NoelLucasIO/Utilities.git
+vsp1o_mcp_src_version: CHANGE_ME           # a tag or full commit SHA, never a branch
+
+# --- Names ---------------------------------------------------------------------------
+vsp1o_mcp_domain: "{{ vm_domain | default('example.com') }}"
+vsp1o_mcp_name: vsp1o-mcp                  # unit / container / secret prefix: vsp1o-mcp-<profile>
+vsp1o_mcp_tz: America/New_York
+# One server per profile; each gets only its own credential and token. Leave a profile out of
+# vsp1o_mcp_enabled to skip it (and its secrets) entirely.
+vsp1o_mcp_enabled: [admin, data, ops]
+vsp1o_mcp_all_profiles:
+  - name: admin
+    fqdn: "vsp1o-mcp-admin.{{ vsp1o_mcp_domain }}"
+    port: 8721
+    expect_tool: overview
+  - name: data
+    fqdn: "vsp1o-mcp.{{ vsp1o_mcp_domain }}"
+    port: 8722
+    expect_tool: s3_compat_report
+  - name: ops
+    fqdn: "vsp1o-mcp-ops.{{ vsp1o_mcp_domain }}"
+    port: 8723
+    expect_tool: health_report
+vsp1o_mcp_profiles: "{{ vsp1o_mcp_all_profiles | selectattr('name', 'in', vsp1o_mcp_enabled) | list }}"
+
+# --- The VSP One Object cluster --------------------------------------------------------
+# Read from the vsp1o-vm cluster record (<disk dir>/<prefix>-build/config.json on the KVM host):
+# access domain, region, node addresses, and the platform key the ops profile logs in with.
+vsp1o_kvm_host: kvm.example.com            # inventory name of the hypervisor holding the record
+vsp1o_disk_dir: /data/VSP1O
+vsp1o_vm_prefix: VSPO-N
+vsp1o_mcp_cluster: lab                     # the cluster's name in the tools (cluster="lab")
+vsp1o_mcp_lab: true                        # enables the ops profile's lab-only fixes
+vsp1o_mcp_write_allowlist: [mcp-scratch]   # data profile: buckets the server may change
+vsp1o_mcp_verify_tls: true
+# The host's CA bundle, mounted read-only into the containers: it must trust the CA that signed
+# the region certificate (the lab CA here).
+vsp1o_mcp_ca_bundle: /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem
+
+# --- Keycloak (admin profile) ----------------------------------------------------------
+# The deploy makes the confidential client, its group and the service account's membership, then
+# reads the client secret itself, logging in as the vsp1o-vm System Administration user
+# (vsp1o_kc_user / vsp1o_kc_password, from the "VSP1O secrets" credential). Give
+# vsp1o_mcp_client_secret instead to skip that and use an existing client.
+vsp1o_mcp_manage_keycloak: true
+vsp1o_mcp_client_id: vsp1o-mcp
+vsp1o_mcp_kc_group: VSP1O MCP
+vsp1o_mcp_kc_scopes: [vsp-object-client-internal-roles, aud-vsp-object-client]
+# Realm roles the group gets: every mapi:* role except these (Hitachi-support only, not
+# implemented in 3.4.1, or GMS-side endpoints the server doesn't call).
+vsp1o_mcp_kc_role_exclude:
+  - mapi:client_object:lookup
+  - mapi:kmip:migrate_server
+  - mapi:cluster_info:upload
+  - mapi:cluster_info:download
+  - mapi:region:delete
+  - mapi:storage_fault_domain:delete
+  - mapi:user:revoke_tokens
+# The client's service account leaves this group if it is in it: it grants Keycloak realm-admin.
+vsp1o_mcp_kc_forbidden_group: System Administration
+vsp1o_mcp_client_secret: ""
+# What the admin server gets: the given secret, else the one the Keycloak step read.
+vsp1o_mcp_admin_secret: >-
+  {{ vsp1o_mcp_client_secret if vsp1o_mcp_client_secret | length > 0
+     else vsp1o_mcp_kc_client_secret | default('') }}
+
+# --- The Podman host (NPM, Prometheus and Grafana run there too) -----------------------
+vsp1o_mcp_host: fedora.example.com         # inventory name (FQDN)
+vsp1o_mcp_owner: CHANGE_ME                 # owner of the rootless Quadlets (lingering on)
+vsp1o_mcp_ip: 192.0.2.45                   # must equal npm_ip: NPM forwards to loopback
+vsp1o_mcp_bind: 127.0.0.1
+vsp1o_mcp_min_podman: "5.0"
+
+# --- Image, built on the host from the pinned source (no registry) ---------------------
+# Same digest pin as Utilities/vsp1o-mcp/Containerfile; bump both together.
+vsp1o_mcp_base_image: registry.access.redhat.com/ubi10/python-312-minimal@sha256:8029c17e3c39ab2ee2a4ac22538ea3f3dd361343ea279a8f39bb0637944955c1
+vsp1o_mcp_image_repo: localhost/vsp1o-mcp
+vsp1o_mcp_build_dir: "{{ vsp1o_mcp_home | default('/home/' ~ vsp1o_mcp_owner) }}/.local/share/vsp1o-mcp/src"
+
+# --- Observability -------------------------------------------------------------------
+vsp1o_mcp_prometheus: true                 # scrape each /metrics (bearer) + dashboard
+vsp1o_mcp_prom_config: /srv/prometheus/config   # mounted at /etc/prometheus in the prometheus container
+vsp1o_mcp_prom_url: http://127.0.0.1:9091
+vsp1o_mcp_prom_container: prometheus
+vsp1o_mcp_grafana_provisioning: /srv/grafana-provisioning   # mounted at /etc/grafana/provisioning
+vsp1o_mcp_grafana_unit: grafana.service
+vsp1o_mcp_grafana_folder: Infrastructure
+
+# --- Reverse proxy and DNS (same variables as cairn/pki/iam/hearth/hcp-mcp) -------------
+nios_ip: 192.0.2.25
+nios_wapi: "https://{{ nios_ip }}/wapi/v2.12"
+nios_api_user: aap-ipam                    # password: nios_api_password (secret)
+npm_api: http://192.0.2.45:81/api
+npm_ip: 192.0.2.45
+npm_cert_domain: "*.{{ vsp1o_mcp_domain }}"
+npm_access_list_name: "LAN-only"
+vsp1o_mcp_record_comment: "vsp1o-mcp: managed by Ansible"
+vsp1o_mcp_verify_https: true               # the wildcard certificate on NPM is publicly trusted

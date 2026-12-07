@@ -1,0 +1,97 @@
+---
+# Logs need nothing: rootless containers log to the user journal, which Alloy already ships.
+# Prometheus scrapes each /metrics with each profile's bearer token (read from a file).
+- name: Prometheus fragment and secrets directories
+  ansible.builtin.file:
+    path: "{{ vsp1o_mcp_prom_config }}/{{ item.dir }}"
+    state: directory
+    owner: "{{ vsp1o_mcp_owner }}"
+    group: "{{ vsp1o_mcp_owner }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {dir: scrape.d, mode: "0755"}
+    - {dir: secrets, mode: "0755"}
+
+- name: Prometheus loads scrape.d (existing entries are left alone)
+  ansible.builtin.lineinfile:
+    path: "{{ vsp1o_mcp_prom_config }}/prometheus.yml"
+    insertafter: "^scrape_config_files:"
+    line: "  - /etc/prometheus/scrape.d/*.yml"
+    backup: true
+  register: vsp1o_mcp_prom_main
+
+# The /metrics token is derived from each MCP token (sha256 of "<token>:metrics"): this file
+# can read metrics but can't call tools, so it may be world-readable on the host.
+- name: Metrics tokens for the scrape
+  ansible.builtin.copy:
+    dest: "{{ vsp1o_mcp_prom_config }}/secrets/{{ vsp1o_mcp_name }}-{{ item.name }}.token"
+    content: "{{ (lookup('vars', 'vsp1o_mcp_' ~ item.name ~ '_token') ~ ':metrics') | hash('sha256') }}"
+    owner: "{{ vsp1o_mcp_owner }}"
+    group: "{{ vsp1o_mcp_owner }}"
+    mode: "0644"   # Prometheus runs in a user namespace (same as cairn's Grafana password file)
+  loop: "{{ vsp1o_mcp_profiles }}"
+  loop_control: { label: "{{ item.name }}" }
+  register: vsp1o_mcp_prom_tokens
+  no_log: true
+
+- name: Scrape config
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/observability/prometheus-scrape.yml.j2"
+    dest: "{{ vsp1o_mcp_prom_config }}/scrape.d/{{ vsp1o_mcp_name }}.yml"
+    owner: "{{ vsp1o_mcp_owner }}"
+    group: "{{ vsp1o_mcp_owner }}"
+    mode: "0644"
+  register: vsp1o_mcp_prom_scrape
+
+- name: Prometheus config is valid
+  ansible.builtin.command:
+    cmd: podman exec {{ vsp1o_mcp_prom_container }} promtool check config /etc/prometheus/prometheus.yml
+    chdir: /
+  become: true
+  become_user: "{{ vsp1o_mcp_owner }}"
+  environment: "{{ vsp1o_mcp_user_env }}"
+  changed_when: false
+  when: vsp1o_mcp_prom_main is changed or vsp1o_mcp_prom_scrape is changed or vsp1o_mcp_prom_tokens is changed
+
+- name: Reload Prometheus
+  ansible.builtin.uri:
+    url: "{{ vsp1o_mcp_prom_url }}/-/reload"
+    method: POST
+    status_code: [200]
+  when: vsp1o_mcp_prom_main is changed or vsp1o_mcp_prom_scrape is changed or vsp1o_mcp_prom_tokens is changed
+
+- name: Grafana dashboard directory
+  ansible.builtin.file:
+    path: "{{ vsp1o_mcp_grafana_provisioning }}/dashboards/{{ vsp1o_mcp_name }}"
+    state: directory
+    owner: "{{ vsp1o_mcp_owner }}"
+    group: "{{ vsp1o_mcp_owner }}"
+    mode: "0755"
+
+- name: Dashboard provider
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/observability/grafana-dashboards.yaml.j2"
+    dest: "{{ vsp1o_mcp_grafana_provisioning }}/dashboards/{{ vsp1o_mcp_name }}.yaml"
+    owner: "{{ vsp1o_mcp_owner }}"
+    group: "{{ vsp1o_mcp_owner }}"
+    mode: "0644"
+  register: vsp1o_mcp_graf_cfg
+
+# Dashboard edits are picked up within 60 s; a new provider needs a restart.
+- name: Dashboard
+  ansible.builtin.copy:
+    src: "{{ playbook_dir | dirname }}/files/observability/vsp1o-mcp.json"
+    dest: "{{ vsp1o_mcp_grafana_provisioning }}/dashboards/{{ vsp1o_mcp_name }}/vsp1o-mcp.json"
+    owner: "{{ vsp1o_mcp_owner }}"
+    group: "{{ vsp1o_mcp_owner }}"
+    mode: "0644"
+
+- name: Restart Grafana to load the dashboard provider
+  ansible.builtin.systemd_service:
+    name: "{{ vsp1o_mcp_grafana_unit }}"
+    scope: user
+    state: restarted
+  become: true
+  become_user: "{{ vsp1o_mcp_owner }}"
+  environment: "{{ vsp1o_mcp_user_env }}"
+  when: vsp1o_mcp_graf_cfg is changed  # noqa: no-handler

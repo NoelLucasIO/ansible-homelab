@@ -1,0 +1,57 @@
+---
+# systemd-resolved caches a too-early lookup as "no such name" for the zone's negative TTL:
+# flush on each try until the host itself resolves the new record.
+- name: The host resolves {{ p.fqdn }}
+  ansible.builtin.shell: |
+    set -o pipefail
+    if command -v resolvectl >/dev/null; then resolvectl flush-caches || true; fi
+    getent hosts {{ p.fqdn | quote }} | awk '{print $1; exit}'
+  args:
+    executable: /bin/bash
+  register: vsp1o_mcp_resolved
+  until: vsp1o_mcp_resolved.rc == 0 and vsp1o_mcp_resolved.stdout == npm_ip
+  retries: 12
+  delay: 10
+  changed_when: false
+
+- name: Without the token, refused, {{ p.name }}
+  ansible.builtin.uri:
+    url: "https://{{ p.fqdn }}/mcp"
+    method: POST
+    body_format: json
+    body: {jsonrpc: "2.0", id: 0, method: ping}
+    validate_certs: "{{ vsp1o_mcp_verify_https }}"
+    status_code: [401]
+
+- name: MCP initialize and tools/list with the token, {{ p.name }}
+  ansible.builtin.uri:
+    url: "https://{{ p.fqdn }}/mcp"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ lookup('vars', 'vsp1o_mcp_' ~ p.name ~ '_token') }}"
+      Accept: application/json, text/event-stream
+      MCP-Protocol-Version: "2025-06-18"
+    body_format: json
+    body: "{{ item }}"
+    validate_certs: "{{ vsp1o_mcp_verify_https }}"
+    return_content: true
+  loop:
+    - {jsonrpc: "2.0", id: 1, method: initialize,
+       params: {protocolVersion: "2025-06-18", capabilities: {}, clientInfo: {name: ansible-verify, version: "1"}}}
+    - {jsonrpc: "2.0", id: 2, method: tools/list}
+  loop_control:
+    label: "{{ item.method }}"
+  register: vsp1o_mcp_mcp
+  no_log: true
+
+- name: The server answered with its name and tools, {{ p.name }}
+  ansible.builtin.assert:
+    that:
+      - vsp1o_mcp_mcp.results[0].json.result.serverInfo.name == 'vsp1o-' ~ p.name
+      - p.expect_tool in (vsp1o_mcp_mcp.results[1].json.result.tools | map(attribute='name'))
+    fail_msg: "Unexpected MCP answers from {{ p.fqdn }}: {{ vsp1o_mcp_mcp.results | map(attribute='json') | list }}"
+    quiet: true
+
+- name: Up
+  ansible.builtin.debug:
+    msg: "vsp1o-{{ p.name }} is up at https://{{ p.fqdn }}/mcp ({{ vsp1o_mcp_mcp.results[1].json.result.tools | length }} tools)."

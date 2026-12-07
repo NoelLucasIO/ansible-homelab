@@ -1,0 +1,219 @@
+---
+- name: Shared secrets are filled in (AAP credential homelab-secrets, or group_vars/all/vault.yml)
+  ansible.builtin.assert:
+    that: lookup('vars', item, default='CHANGE_ME') not in ['CHANGE_ME', '']
+    fail_msg: "{{ item }} is missing or CHANGE_ME. See playbooks/group_vars/all/vault.yml.example."
+    quiet: true
+  loop: [nios_api_password, npm_identity, npm_secret]
+  no_log: true
+
+- name: Each enabled profile has a bearer token of 32+ characters (credential homelab-vsp1o-mcp)
+  ansible.builtin.assert:
+    that: lookup('vars', 'vsp1o_mcp_' ~ item ~ '_token', default='') | length >= 32
+    fail_msg: "vsp1o_mcp_{{ item }}_token is missing or shorter than 32 characters."
+    quiet: true
+  loop: "{{ vsp1o_mcp_enabled }}"
+  no_log: true
+
+- name: The tokens differ per profile
+  ansible.builtin.assert:
+    that: query('ansible.builtin.vars', *vsp1o_mcp_token_vars) | unique | length == vsp1o_mcp_enabled | length
+    fail_msg: "Each profile needs its own bearer token."
+    quiet: true
+  vars:
+    vsp1o_mcp_token_vars: "{{ vsp1o_mcp_enabled | map('regex_replace', '^', 'vsp1o_mcp_') | map('regex_replace', '$', '_token') | list }}"
+  no_log: true
+
+- name: Profiles are known ones
+  ansible.builtin.assert:
+    that: vsp1o_mcp_enabled | difference(vsp1o_mcp_all_profiles | map(attribute='name')) | length == 0
+    fail_msg: "vsp1o_mcp_enabled may hold admin, data and ops only."
+    quiet: true
+
+- name: Admin profile has a way to its client secret
+  ansible.builtin.assert:
+    that: >-
+      vsp1o_mcp_client_secret | length > 0
+      or (vsp1o_mcp_manage_keycloak | bool and vsp1o_kc_password | default('') | length > 0
+          and vsp1o_mcp_c.product_client_secret | length > 0 and vsp1o_mcp_c.kc_user | length > 0)
+    fail_msg: >-
+      The admin profile needs vsp1o_mcp_client_secret, or the Keycloak step: vsp1o_kc_password
+      (credential "VSP1O secrets") and vsp1o_kc_user, the vsp1o-vm System Administration user.
+    quiet: true
+  when: "'admin' in vsp1o_mcp_enabled"
+  no_log: true
+
+- name: Data profile has the S3 user's keys
+  ansible.builtin.assert:
+    that:
+      - vsp1o_mcp_s3_access_key | default('') | length > 0
+      - vsp1o_mcp_s3_secret_key | default('') | length > 0
+      - vsp1o_mcp_write_allowlist | length > 0
+    fail_msg: "The data profile needs vsp1o_mcp_s3_access_key and vsp1o_mcp_s3_secret_key (credential homelab-vsp1o-mcp)."
+    quiet: true
+  when: "'data' in vsp1o_mcp_enabled"
+  no_log: true
+
+- name: Ops profile has the platform key (from the cluster record)
+  ansible.builtin.assert:
+    that: "'PRIVATE KEY' in vsp1o_mcp_c.platform_key"
+    fail_msg: "No platform key read from the cluster record on {{ vsp1o_kvm_host }}."
+    quiet: true
+  when: "'ops' in vsp1o_mcp_enabled"
+  no_log: true
+
+- name: Site values are filled in
+  ansible.builtin.assert:
+    that: lookup('vars', item) != 'CHANGE_ME'
+    fail_msg: "{{ item }} is CHANGE_ME: set it in the inventory or site-vars.yml."
+    quiet: true
+  loop: [vsp1o_mcp_owner, vsp1o_mcp_src_version]
+
+# A branch would make "the same deploy" build different code from one run to the next: a full SHA
+# is accepted as is, anything else must exist as a tag in the repository.
+- name: Is vsp1o_mcp_src_version a tag in the repository?  # noqa: command-instead-of-module
+  ansible.builtin.command:
+    argv: [git, ls-remote, --tags, "{{ vsp1o_mcp_src_repo }}", "refs/tags/{{ vsp1o_mcp_src_version }}"]
+  register: vsp1o_mcp_tag
+  changed_when: false
+  when: vsp1o_mcp_src_version is not match('^[0-9a-f]{40}$')
+
+- name: Source is pinned to a tag or full commit
+  ansible.builtin.assert:
+    that: vsp1o_mcp_src_version is match('^[0-9a-f]{40}$') or vsp1o_mcp_tag.stdout | trim | length > 0
+    fail_msg: >-
+      vsp1o_mcp_src_version '{{ vsp1o_mcp_src_version }}' is neither a full 40-character commit SHA nor a
+      tag in {{ vsp1o_mcp_src_repo }} (branches aren't allowed).
+    quiet: true
+
+# The env file writes values unquoted: whitespace at the ends, a newline, or whitespace before '#'
+# would change them.
+- name: Secrets survive the env file
+  ansible.builtin.assert:
+    that:
+      - item == item | trim
+      - item is not search('\s#')
+      - item is not search('[\r\n]')
+    fail_msg: "A client secret or S3 key has whitespace at an end, a newline, or whitespace before '#'."
+    quiet: true
+  loop: >-
+    {{ ([vsp1o_mcp_client_secret] if vsp1o_mcp_client_secret | length > 0 else [])
+       + ([vsp1o_mcp_s3_access_key | default(''), vsp1o_mcp_s3_secret_key | default('')]
+          if 'data' in vsp1o_mcp_enabled else []) }}
+  no_log: true
+
+- name: NPM runs on the vsp1o-mcp host
+  ansible.builtin.assert:
+    that: npm_ip == vsp1o_mcp_ip
+    fail_msg: "npm_ip ({{ npm_ip }}) != vsp1o_mcp_ip ({{ vsp1o_mcp_ip }}): NPM proxies to {{ vsp1o_mcp_bind }}."
+    quiet: true
+
+- name: CA bundle for the region certificate
+  ansible.builtin.stat:
+    path: "{{ vsp1o_mcp_ca_bundle }}"
+  register: vsp1o_mcp_ca_stat
+  when: vsp1o_mcp_ca_bundle | length > 0
+
+- name: CA bundle exists
+  ansible.builtin.assert:
+    that: vsp1o_mcp_ca_bundle | length == 0 or vsp1o_mcp_ca_stat.stat.exists
+    fail_msg: "vsp1o_mcp_ca_bundle {{ vsp1o_mcp_ca_bundle }} doesn't exist on {{ inventory_hostname }}."
+    quiet: true
+
+# A TLS handshake with each endpoint the servers use, trusting what the containers will trust.
+# No credentials are sent.
+- name: Cluster endpoints present a certificate the servers will accept
+  ansible.builtin.uri:
+    url: "https://{{ item }}.{{ vsp1o_mcp_c.access_domain }}/"
+    method: GET
+    validate_certs: "{{ vsp1o_mcp_verify_tls | bool }}"
+    ca_path: "{{ vsp1o_mcp_ca_bundle if vsp1o_mcp_ca_bundle | length > 0 else omit }}"
+    timeout: 10
+    follow_redirects: none
+    status_code: [200]                 # any HTTP status is fine: only -1 (no TLS) fails below
+  loop:
+    - "admin.{{ vsp1o_mcp_c.region }}"
+    - admin.gms
+    - "s3.{{ vsp1o_mcp_c.region }}"
+  register: vsp1o_mcp_tls
+  failed_when: false
+
+- name: TLS check passed
+  ansible.builtin.assert:
+    that: item.status | default(-1) > 0
+    fail_msg: >-
+      {{ item.item }}.{{ vsp1o_mcp_c.access_domain }}: {{ item.msg | default('no answer') }}. Check DNS, and
+      that the region certificate chains to {{ vsp1o_mcp_ca_bundle }}.
+    quiet: true
+  loop: "{{ vsp1o_mcp_tls.results }}"
+  loop_control: { label: "{{ item.item }}" }
+
+- name: Nodes answer on SSH (ops)
+  ansible.builtin.wait_for:
+    host: "{{ item }}"
+    port: 22
+    timeout: 10
+  loop: "{{ vsp1o_mcp_c.nodes }}"
+  when: "'ops' in vsp1o_mcp_enabled"
+
+- name: Podman version
+  ansible.builtin.command: podman version --format '{{ "{{" }}.Client.Version{{ "}}" }}'
+  register: vsp1o_mcp_podman_version
+  changed_when: false
+
+- name: Podman is new enough
+  ansible.builtin.assert:
+    that: vsp1o_mcp_podman_version.stdout is version(vsp1o_mcp_min_podman, '>=')
+    fail_msg: "Podman {{ vsp1o_mcp_podman_version.stdout }} < {{ vsp1o_mcp_min_podman }}"
+    quiet: true
+
+- name: Owner of the rootless Quadlets
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ vsp1o_mcp_owner }}"
+
+- name: Remember home, unit dir and the environment rootless Podman/systemd need
+  ansible.builtin.set_fact:
+    vsp1o_mcp_home: "{{ ansible_facts.getent_passwd[vsp1o_mcp_owner][4] }}"
+    vsp1o_mcp_quadlet_dir: "{{ ansible_facts.getent_passwd[vsp1o_mcp_owner][4] }}/.config/containers/systemd"
+    vsp1o_mcp_user_env:
+      XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[vsp1o_mcp_owner][1] }}"
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts.getent_passwd[vsp1o_mcp_owner][1] }}/bus"
+
+- name: Lingering is on (user services run without a login)
+  ansible.builtin.stat:
+    path: /var/lib/systemd/linger/{{ vsp1o_mcp_owner }}
+  register: vsp1o_mcp_linger
+
+- name: Lingering check
+  ansible.builtin.assert:
+    that: vsp1o_mcp_linger.stat.exists
+    fail_msg: "Run: loginctl enable-linger {{ vsp1o_mcp_owner }}"
+    quiet: true
+
+- name: Are the servers already running?
+  ansible.builtin.systemd_service:
+    name: "{{ vsp1o_mcp_name }}-{{ item.name }}.service"
+    scope: user
+  loop: "{{ vsp1o_mcp_profiles }}"
+  loop_control: { label: "{{ item.name }}" }
+  become: true
+  become_user: "{{ vsp1o_mcp_owner }}"
+  environment: "{{ vsp1o_mcp_user_env }}"
+  register: vsp1o_mcp_state
+  failed_when: false
+
+- name: Listening TCP ports
+  ansible.builtin.command: ss -Hltn
+  register: vsp1o_mcp_ss
+  changed_when: false
+
+- name: Each profile's port is free, or held by its own running server
+  ansible.builtin.assert:
+    that: (item.0.port | string) not in vsp1o_mcp_listening or item.1.status.ActiveState | default('') == 'active'
+    fail_msg: "Port {{ item.0.port }} is already in use on {{ inventory_hostname }}. Change vsp1o_mcp_all_profiles."
+    quiet: true
+  loop: "{{ vsp1o_mcp_profiles | zip(vsp1o_mcp_state.results) | list }}"
+  loop_control: { label: "{{ item.0.name }}:{{ item.0.port }}" }
+  vars:
+    vsp1o_mcp_listening: "{{ vsp1o_mcp_ss.stdout_lines | map('split') | map(attribute=3) | map('regex_replace', '^.*:', '') | list }}"

@@ -1,0 +1,41 @@
+# {{ ansible_managed }}
+[Unit]
+Description=vsp1o-mcp {{ p.name }} profile: MCP server for VSP One Object at https://{{ p.fqdn }}/mcp
+
+[Container]
+ContainerName={{ vsp1o_mcp_name }}-{{ p.name }}
+Image={{ vsp1o_mcp_image }}
+Network=host
+LogDriver=journald
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=ALL
+Environment=TZ={{ vsp1o_mcp_tz }}
+Environment=VSP1O_MCP_PROFILE={{ p.name }}
+Environment=VSP1O_MCP_BIND={{ vsp1o_mcp_bind }}
+Environment=VSP1O_MCP_PORT={{ p.port }}
+Environment=VSP1O_MCP_ALLOWED_HOSTS={{ p.fqdn }}
+Environment=VSP1O_MCP_CLUSTERS={{ vsp1o_mcp_cluster }}
+Environment=VSP1O_MCP_{{ vsp1o_mcp_cluster | upper | replace('-', '_') }}_ENV=/run/secrets/vsp1o-{{ vsp1o_mcp_cluster }}.env
+# The auth latch (and, for ops, the pinned node host keys) survive restarts here.
+Environment=VSP1O_MCP_STATE_DIR=/var/lib/vsp1o-mcp
+Volume={{ vsp1o_mcp_name }}-{{ p.name }}-state:/var/lib/vsp1o-mcp:U
+{% if vsp1o_mcp_ca_bundle | length > 0 %}
+Volume={{ vsp1o_mcp_ca_bundle }}:/etc/vsp1o-mcp/ca.pem:ro
+{% endif %}
+Secret={{ vsp1o_mcp_name }}-{{ p.name }}-token,type=env,target=VSP1O_MCP_TOKEN
+Secret={{ vsp1o_mcp_name }}-{{ p.name }}-env,type=mount,target=vsp1o-{{ vsp1o_mcp_cluster }}.env,mode=0400,uid=1001
+{% if p.name == 'ops' %}
+Secret={{ vsp1o_mcp_name }}-ops-platform-key,type=mount,target=vsp1o-platform-key,mode=0400,uid=1001
+{% endif %}
+HealthCmd=python3 -c "import urllib.request; urllib.request.urlopen('http://{{ vsp1o_mcp_bind }}:{{ p.port }}/health', timeout=4)"
+HealthInterval=60s
+HealthOnFailure=kill
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=120
+
+[Install]
+WantedBy=default.target

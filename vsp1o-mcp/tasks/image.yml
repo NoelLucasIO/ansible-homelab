@@ -1,0 +1,82 @@
+---
+# The server is checked out from NoelLucasIO/Utilities at vsp1o_mcp_src_version (tag or commit)
+# and the image is tagged with the resolved commit, so a new ref builds a new tag.
+- name: Source checkout directory
+  ansible.builtin.file:
+    path: "{{ vsp1o_mcp_build_dir | dirname }}"
+    state: directory
+    owner: "{{ vsp1o_mcp_owner }}"
+    group: "{{ vsp1o_mcp_owner }}"
+    mode: "0750"
+
+# Plain git rather than the git module (same reason as hcp-mcp: a re-run against a shallow tag
+# checkout fails in the module). Fetching the one ref works the same for a tag or a full SHA.
+- name: Check out Utilities at {{ vsp1o_mcp_src_version }}  # noqa: command-instead-of-module
+  ansible.builtin.shell: |
+    set -euo pipefail
+    d={{ vsp1o_mcp_build_dir | quote }}
+    [ -d "$d/.git" ] || git init -q "$d"
+    before=$(git -C "$d" rev-parse -q --verify HEAD || echo none)
+    git -C "$d" fetch -q --depth 1 --force {{ vsp1o_mcp_src_repo | quote }} {{ vsp1o_mcp_src_ref | quote }}
+    git -C "$d" checkout -q --force --detach FETCH_HEAD
+    git -C "$d" clean -q -f -d -x
+    echo "$before $(git -C "$d" rev-parse HEAD)"
+  args:
+    executable: /bin/bash
+    chdir: /
+  vars:
+    vsp1o_mcp_src_ref: >-
+      {{ vsp1o_mcp_src_version if vsp1o_mcp_src_version is match('^[0-9a-f]{40}$')
+         else 'refs/tags/' ~ vsp1o_mcp_src_version }}
+  become: true
+  become_user: "{{ vsp1o_mcp_owner }}"
+  register: vsp1o_mcp_src
+  changed_when: vsp1o_mcp_src.stdout.split()[0] != vsp1o_mcp_src.stdout.split()[1]
+
+- name: Image name
+  ansible.builtin.set_fact:
+    vsp1o_mcp_image: "{{ vsp1o_mcp_image_repo }}:{{ vsp1o_mcp_src.stdout.split()[1][:12] }}"
+
+- name: Build the image (rootless), {{ vsp1o_mcp_image }}
+  containers.podman.podman_image:
+    name: "{{ vsp1o_mcp_image }}"
+    path: "{{ vsp1o_mcp_build_dir }}/vsp1o-mcp"
+    build:
+      file: "{{ vsp1o_mcp_build_dir }}/vsp1o-mcp/Containerfile"
+      format: oci
+      extra_args: "--build-arg BASE={{ vsp1o_mcp_base_image }} --pull=newer"
+    state: build
+  become: true
+  become_user: "{{ vsp1o_mcp_owner }}"
+  environment: "{{ vsp1o_mcp_user_env }}"
+  register: vsp1o_mcp_image_build
+
+# Each profile gets only its own token, its own cluster file and (ops) the platform key, as
+# rootless Podman secrets. The cluster file holds only what that profile needs.
+- name: Podman secrets, tokens and cluster files
+  containers.podman.podman_secret:
+    name: "{{ vsp1o_mcp_name }}-{{ item.0 }}-{{ item.1 }}"
+    data: >-
+      {{ lookup('vars', 'vsp1o_mcp_' ~ item.0 ~ '_token') if item.1 == 'token'
+         else lookup('ansible.builtin.template', playbook_dir | dirname ~ '/templates/vsp1o.env.j2',
+                     template_vars={'p': item.0}) }}
+    state: present
+  loop: "{{ vsp1o_mcp_enabled | product(['token', 'env']) | list }}"
+  loop_control: { label: "{{ vsp1o_mcp_name }}-{{ item.0 }}-{{ item.1 }}" }
+  become: true
+  become_user: "{{ vsp1o_mcp_owner }}"
+  environment: "{{ vsp1o_mcp_user_env }}"
+  register: vsp1o_mcp_secrets
+  no_log: true
+
+- name: Podman secret, the platform key (ops)
+  containers.podman.podman_secret:
+    name: "{{ vsp1o_mcp_name }}-ops-platform-key"
+    data: "{{ vsp1o_mcp_c.platform_key | trim }}\n"
+    state: present
+  when: "'ops' in vsp1o_mcp_enabled"
+  become: true
+  become_user: "{{ vsp1o_mcp_owner }}"
+  environment: "{{ vsp1o_mcp_user_env }}"
+  register: vsp1o_mcp_key_secret
+  no_log: true

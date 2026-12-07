@@ -1,0 +1,25 @@
+---
+# Copy to inventory.yml (git-ignored) for CLI runs. In AAP, aap-setup.yml puts the vsp1o_mcp_*
+# values into the "homelab" inventory and the survey picks the hosts and the server version.
+all:
+  hosts:
+    fedora.example.com:
+      ansible_host: 192.0.2.45
+    kvm.example.com:
+      ansible_host: 192.0.2.50
+  vars:
+    vsp1o_mcp_host: fedora.example.com
+    vsp1o_mcp_owner: CHANGE_ME               # owner of the rootless Quadlets (lingering on)
+    vsp1o_mcp_domain: example.com
+    vsp1o_mcp_ip: 192.0.2.45
+    vsp1o_mcp_src_version: CHANGE_ME         # Utilities tag or full commit SHA
+    vsp1o_mcp_enabled: [admin, data, ops]
+    vsp1o_mcp_write_allowlist: [mcp-scratch]
+    # The vsp1o-vm cluster (same values as its deploy)
+    vsp1o_kvm_host: kvm.example.com
+    vsp1o_disk_dir: /data/VSP1O
+    vsp1o_vm_prefix: VSPO-N
+    vsp1o_kc_user: CHANGE_ME                 # vsp1o-vm System Administration user
+    nios_ip: 192.0.2.25
+    npm_api: http://192.0.2.45:81/api
+    npm_ip: 192.0.2.45

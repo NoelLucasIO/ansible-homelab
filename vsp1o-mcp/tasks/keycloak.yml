@@ -1,0 +1,187 @@
+---
+# The admin profile's Keycloak client (realm vsp-object), made and kept in shape here:
+#   * confidential client, service account on, browser and password flows off
+#   * default scopes vsp-object-client-internal-roles and aud-vsp-object-client (without them the
+#     token carries no roles and no audience)
+#   * group vsp1o_mcp_kc_group holding the mapi:* realm roles (minus the excluded ones); the service
+#     account in it and NOT in System Administration, which would make the client secret a
+#     Keycloak realm-admin credential
+#   * the client secret read back into vsp1o_mcp_kc_client_secret (never printed)
+# Logs in as the vsp1o-vm System Administration user through the product's own client.
+# Skipped when vsp1o_mcp_client_secret is given or vsp1o_mcp_manage_keycloak is false.
+- name: Keycloak client
+  when: vsp1o_mcp_manage_keycloak | bool and vsp1o_mcp_client_secret | length == 0
+  module_defaults:
+    ansible.builtin.uri:
+      validate_certs: "{{ vsp1o_mcp_verify_tls | bool }}"
+      ca_path: "{{ vsp1o_mcp_ca_bundle if vsp1o_mcp_ca_bundle | length > 0 else omit }}"
+      headers: {Authorization: "Bearer {{ vsp1o_mcp_kc_token | default('') }}"}
+      body_format: json
+      return_content: true
+      status_code: [200, 201, 204]
+  vars:
+    vsp1o_mcp_kc: "https://admin.gms.{{ vsp1o_mcp_c.access_domain }}/ui/auth"
+    vsp1o_mcp_kc_admin: "https://admin.gms.{{ vsp1o_mcp_c.access_domain }}/ui/auth/admin/realms/vsp-object"
+  block:
+    - name: Log in as {{ vsp1o_mcp_c.kc_user }}
+      ansible.builtin.uri:
+        url: "{{ vsp1o_mcp_kc }}/realms/vsp-object/protocol/openid-connect/token"
+        method: POST
+        headers: {}
+        body_format: form-urlencoded
+        body:
+          grant_type: password
+          client_id: vsp-object-client
+          client_secret: "{{ vsp1o_mcp_c.product_client_secret }}"
+          username: "{{ vsp1o_mcp_c.kc_user }}"
+          password: "{{ vsp1o_kc_password }}"
+        status_code: [200, 400, 401]
+      register: vsp1o_mcp_kc_login
+      no_log: true
+
+    - name: Login worked
+      ansible.builtin.assert:
+        that: vsp1o_mcp_kc_login.status == 200
+        fail_msg: >-
+          Keycloak refused {{ vsp1o_mcp_c.kc_user }} (HTTP {{ vsp1o_mcp_kc_login.status }}): check
+          vsp1o_kc_password (credential "VSP1O secrets"). That user must be in System Administration.
+        quiet: true
+
+    - name: Admin token
+      ansible.builtin.set_fact:
+        vsp1o_mcp_kc_token: "{{ vsp1o_mcp_kc_login.json.access_token }}"
+      no_log: true
+
+    - name: Client {{ vsp1o_mcp_client_id }}?
+      ansible.builtin.uri:
+        url: "{{ vsp1o_mcp_kc_admin }}/clients?clientId={{ vsp1o_mcp_client_id | urlencode }}"
+      register: vsp1o_mcp_kc_cl
+
+    - name: Create the client
+      ansible.builtin.uri:
+        url: "{{ vsp1o_mcp_kc_admin }}/clients"
+        method: POST
+        body:
+          clientId: "{{ vsp1o_mcp_client_id }}"
+          name: vsp1o-mcp
+          description: "vsp1o-mcp admin profile (management API); managed by Ansible"
+          protocol: openid-connect
+          publicClient: false
+          serviceAccountsEnabled: true
+          standardFlowEnabled: false
+          implicitFlowEnabled: false
+          directAccessGrantsEnabled: false
+        status_code: [201]
+      when: vsp1o_mcp_kc_cl.json | length == 0
+      changed_when: true
+
+    - name: Client id
+      ansible.builtin.uri:
+        url: "{{ vsp1o_mcp_kc_admin }}/clients?clientId={{ vsp1o_mcp_client_id | urlencode }}"
+      register: vsp1o_mcp_kc_cl2
+
+    - name: The client is confidential with a service account
+      ansible.builtin.assert:
+        that:
+          - not vsp1o_mcp_kc_cl2.json[0].publicClient
+          - vsp1o_mcp_kc_cl2.json[0].serviceAccountsEnabled
+        fail_msg: "Client {{ vsp1o_mcp_client_id }} exists but isn't confidential with a service account; fix it in Keycloak."
+        quiet: true
+
+    - name: Client scopes
+      ansible.builtin.uri:
+        url: "{{ vsp1o_mcp_kc_admin }}/client-scopes"
+      register: vsp1o_mcp_kc_scopes_all
+
+    - name: Scopes the client has by default
+      ansible.builtin.uri:
+        url: "{{ vsp1o_mcp_kc_admin }}/clients/{{ vsp1o_mcp_kc_cl2.json[0].id }}/default-client-scopes"
+      register: vsp1o_mcp_kc_scopes_on
+
+    - name: Add the default scopes
+      ansible.builtin.uri:
+        url: "{{ vsp1o_mcp_kc_admin }}/clients/{{ vsp1o_mcp_kc_cl2.json[0].id }}/default-client-scopes/{{ vsp1o_mcp_scope_id }}"
+        method: PUT
+      loop: "{{ vsp1o_mcp_kc_scopes | difference(vsp1o_mcp_kc_scopes_on.json | map(attribute='name')) }}"
+      vars:
+        vsp1o_mcp_scope_id: "{{ (vsp1o_mcp_kc_scopes_all.json | selectattr('name', 'equalto', item) | first).id }}"
+      changed_when: true
+
+    - name: Group {{ vsp1o_mcp_kc_group }}?
+      ansible.builtin.uri:
+        url: "{{ vsp1o_mcp_kc_admin }}/groups?search={{ vsp1o_mcp_kc_group | urlencode }}&exact=true"
+      register: vsp1o_mcp_kc_g
+
+    - name: Create the group
+      ansible.builtin.uri:
+        url: "{{ vsp1o_mcp_kc_admin }}/groups"
+        method: POST
+        body: {name: "{{ vsp1o_mcp_kc_group }}"}
+        status_code: [201]
+      when: vsp1o_mcp_kc_g.json | selectattr('name', 'equalto', vsp1o_mcp_kc_group) | list | length == 0
+      changed_when: true
+
+    - name: Group id
+      ansible.builtin.uri:
+        url: "{{ vsp1o_mcp_kc_admin }}/groups?search={{ vsp1o_mcp_kc_group | urlencode }}&exact=true"
+      register: vsp1o_mcp_kc_g2
+
+    - name: Realm roles, and the group's
+      ansible.builtin.uri:
+        url: "{{ item }}"
+      loop:
+        - "{{ vsp1o_mcp_kc_admin }}/roles?max=2000"
+        - "{{ vsp1o_mcp_kc_admin }}/groups/{{ (vsp1o_mcp_kc_g2.json | selectattr('name', 'equalto', vsp1o_mcp_kc_group) | first).id }}/role-mappings/realm"
+      register: vsp1o_mcp_kc_roles
+
+    - name: Give the group the management API roles
+      vars:
+        vsp1o_mcp_want: >-
+          {{ vsp1o_mcp_kc_roles.results[0].json | selectattr('name', 'match', '^mapi:')
+             | rejectattr('name', 'in', vsp1o_mcp_kc_role_exclude)
+             | rejectattr('name', 'in', vsp1o_mcp_kc_roles.results[1].json | map(attribute='name') | list) | list }}
+      ansible.builtin.uri:
+        url: "{{ vsp1o_mcp_kc_roles.results[1].url }}"
+        method: POST
+        body: "{{ vsp1o_mcp_want }}"
+      when: vsp1o_mcp_want | length > 0
+      changed_when: true
+
+    - name: Service account and its groups
+      ansible.builtin.uri:
+        url: "{{ vsp1o_mcp_kc_admin }}/clients/{{ vsp1o_mcp_kc_cl2.json[0].id }}/service-account-user"
+      register: vsp1o_mcp_kc_sa
+
+    - name: Its groups
+      ansible.builtin.uri:
+        url: "{{ vsp1o_mcp_kc_admin }}/users/{{ vsp1o_mcp_kc_sa.json.id }}/groups"
+      register: vsp1o_mcp_kc_sag
+
+    - name: Join {{ vsp1o_mcp_kc_group }}
+      ansible.builtin.uri:
+        url: "{{ vsp1o_mcp_kc_admin }}/users/{{ vsp1o_mcp_kc_sa.json.id }}/groups/{{ vsp1o_mcp_gid }}"
+        method: PUT
+      vars:
+        vsp1o_mcp_gid: "{{ (vsp1o_mcp_kc_g2.json | selectattr('name', 'equalto', vsp1o_mcp_kc_group) | first).id }}"
+      when: vsp1o_mcp_kc_group not in vsp1o_mcp_kc_sag.json | map(attribute='name')
+      changed_when: true
+
+    - name: Leave the realm-admin group, {{ vsp1o_mcp_kc_forbidden_group }}
+      ansible.builtin.uri:
+        url: "{{ vsp1o_mcp_kc_admin }}/users/{{ vsp1o_mcp_kc_sa.json.id }}/groups/{{ item.id }}"
+        method: DELETE
+      loop: "{{ vsp1o_mcp_kc_sag.json | selectattr('name', 'equalto', vsp1o_mcp_kc_forbidden_group) | list }}"
+      loop_control: { label: "{{ item.name }}" }
+      changed_when: true
+
+    - name: Client secret
+      ansible.builtin.uri:
+        url: "{{ vsp1o_mcp_kc_admin }}/clients/{{ vsp1o_mcp_kc_cl2.json[0].id }}/client-secret"
+      register: vsp1o_mcp_kc_secret
+      no_log: true
+
+    # A new name: an extra var (AAP credential) can't be overridden by set_fact.
+    - name: Use it
+      ansible.builtin.set_fact:
+        vsp1o_mcp_kc_client_secret: "{{ vsp1o_mcp_kc_secret.json.value }}"
+      no_log: true

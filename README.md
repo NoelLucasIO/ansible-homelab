@@ -108,6 +108,7 @@ Every directory has its own README with the details: surveys, variables and the 
 | [`hearth/`](hearth/README.md) | Publishes a local llama.cpp OpenAI-compatible server on the LAN at `llm.<domain>` |
 | [`cairn/`](cairn/README.md) | MCP server holding project state for Claude: tasks, decisions, session handoffs |
 | [`hcp-mcp/`](hcp-mcp/README.md) | Deploys the [hcp-mcp](https://github.com/NoelLucasIO/Utilities/tree/main/hcp-mcp) MCP servers for Hitachi Content Platform: data and admin profiles, LAN-only |
+| [`vsp1o-mcp/`](vsp1o-mcp/README.md) | Deploys the [vsp1o-mcp](https://github.com/NoelLucasIO/Utilities/tree/main/vsp1o-mcp) MCP servers for VSP One Object: admin, data and ops profiles, LAN-only; makes its Keycloak client and least-privilege group |
 | [`kb-sync/`](kb-sync/README.md) | *Not Ansible:* mirrors a git working copy into Trilium over ETAPI, with a post-commit hook |
 
 ### 📦 Build

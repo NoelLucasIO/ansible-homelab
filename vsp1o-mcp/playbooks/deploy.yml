@@ -1,0 +1,66 @@
+---
+# Deploy (or update) vsp1o-mcp: MCP servers for Hitachi VSP One Object, one per profile
+# (admin: management API through a Keycloak client; data: S3 as one user; ops: the nodes over SSH),
+# as rootless Quadlets on the Podman host, published by NPM at https://vsp1o-mcp-admin.<domain>/mcp,
+# https://vsp1o-mcp.<domain>/mcp and https://vsp1o-mcp-ops.<domain>/mcp (LAN-only, bearer token).
+# The server code comes from NoelLucasIO/Utilities at a pinned ref; the cluster's settings and
+# platform key come from the vsp1o-vm cluster record on the KVM host.
+#   ansible-playbook playbooks/deploy.yml -e @../site-vars.yml --ask-vault-pass -K
+#   Only part of it:  --tags keycloak   |   --tags image,start   |   --tags dns   |   --tags verify
+- name: Cluster record, platform key and the product client's secret (KVM host)
+  hosts: "{{ vsp1o_kvm_host | default('kvm.example.com') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - vsp1o_mcp_defaults
+  tasks:
+    - name: Read the cluster
+      ansible.builtin.import_tasks: ../tasks/cluster.yml
+      tags: always
+
+- name: Deploy vsp1o-mcp
+  hosts: "{{ vsp1o_mcp_host | default('fedora.example.com') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - vsp1o_mcp_defaults
+  pre_tasks:
+    - name: The cluster, as read from its record
+      ansible.builtin.set_fact:
+        vsp1o_mcp_c: "{{ hostvars[vsp1o_kvm_host].vsp1o_mcp_c }}"
+      no_log: true
+      tags: always
+
+    - name: 0. Preflight
+      ansible.builtin.import_tasks: ../tasks/preflight.yml
+      tags: always
+  tasks:
+    - name: 1. Keycloak client, group and secret (admin profile)
+      ansible.builtin.import_tasks: ../tasks/keycloak.yml
+      when: "'admin' in vsp1o_mcp_enabled"
+      tags: [keycloak, image, start]
+
+    - name: 2. Source (pinned), image (built on the host) and Podman secrets
+      ansible.builtin.import_tasks: ../tasks/image.yml
+      tags: [image, start]
+
+    - name: 3. Quadlets
+      ansible.builtin.import_tasks: ../tasks/quadlet.yml
+      tags: [quadlet, start]
+
+    - name: 4. Start and wait for /health
+      ansible.builtin.import_tasks: ../tasks/start.yml
+      tags: [start]
+
+    - name: 5. Prometheus scrape and Grafana dashboard
+      ansible.builtin.import_tasks: ../tasks/observability.yml
+      when: vsp1o_mcp_prometheus | bool
+      tags: [observability]
+
+    - name: 6. NPM proxy hosts and NIOS records
+      ansible.builtin.import_tasks: ../tasks/proxy_dns.yml
+      tags: [dns]
+
+    - name: 7. Verify through NPM (MCP initialize and tools/list with each token)
+      ansible.builtin.import_tasks: ../tasks/verify.yml
+      tags: [verify]

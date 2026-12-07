@@ -1,0 +1,50 @@
+- question_name: Host
+  question_description: Inventory host (FQDN) that runs NPM, Prometheus and Grafana (vsp1o-mcp runs beside them)
+  variable: vsp1o_mcp_host
+  type: text
+  required: true
+  default: {{ vsp1o_mcp_aap_host | string | to_json }}
+  min: 1
+  max: 253
+- question_name: Server version
+  question_description: NoelLucasIO/Utilities tag or full commit SHA to build vsp1o-mcp from
+  variable: vsp1o_mcp_src_version
+  type: text
+  required: true
+{% if vsp1o_mcp_src_version | default('CHANGE_ME') != 'CHANGE_ME' %}
+  default: {{ vsp1o_mcp_src_version | string | to_json }}
+{% endif %}
+  min: 1
+  max: 64
+- question_name: KVM host
+  question_description: Inventory host holding the vsp1o-vm cluster record (and the platform key)
+  variable: vsp1o_kvm_host
+  type: text
+  required: true
+  default: {{ vsp1o_mcp_aap_kvm_host | string | to_json }}
+  min: 1
+  max: 253
+- question_name: Disk directory
+  question_description: vsp1o_disk_dir the cluster was built with (its record is <dir>/<prefix>-build)
+  variable: vsp1o_disk_dir
+  type: text
+  required: true
+  default: {{ vsp1o_disk_dir | string | to_json }}
+  min: 1
+  max: 255
+- question_name: VM prefix
+  question_description: vsp1o_vm_prefix the cluster was built with
+  variable: vsp1o_vm_prefix
+  type: text
+  required: true
+  default: {{ vsp1o_vm_prefix | string | to_json }}
+  min: 1
+  max: 32
+- question_name: Keycloak user
+  question_description: The vsp1o-vm System Administration user the Keycloak step logs in as (its password is in "VSP1O secrets")
+  variable: vsp1o_kc_user
+  type: text
+  required: true
+  default: {{ vsp1o_kc_user | default('') | string | to_json }}
+  min: 1
+  max: 64
