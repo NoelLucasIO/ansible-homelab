@@ -68,8 +68,16 @@ CLI instead of AAP: copy `playbooks/group_vars/all/vault.yml.example` to `vault.
 - **DNS-01**, for wildcard and multi-name certificates: *Settings > DNS*. There is no Infoblox
   provider; use **RFC2136** (TSIG-signed dynamic updates, the mechanism Kea DDNS already uses
   against NIOS) or **Custom Script** (two hooks that create and delete the `_acme-challenge` TXT
-  record through your DNS server's API). With RFC2136, CertMate's *domain alias* mode lets the
-  TSIG key be confined to one dedicated challenge zone.
+  record through your DNS server's API). The tested setup with NIOS confines the key to a
+  challenge zone:
+  1. **On NIOS:** an authoritative zone, e.g. `acme.example.com`, whose *Allow updates* lists only
+     a TSIG key for CertMate (HMAC-SHA256 works). The main zone does not accept that key.
+  2. **In CertMate:** an RFC2136 account with the grid member as nameserver, the key name, the
+     secret and the algorithm.
+  3. **Per certificate name:** a CNAME `_acme-challenge.<name>` → `_acme-challenge.acme.example.com`
+     in the main zone, and the certificate created with **Domain alias** `acme.example.com`.
+     CertMate stores the alias with the certificate, so renewals reuse it; without it CertMate
+     writes to the main zone and NIOS refuses.
 - **Deploy hooks:** *Settings > Deploy*. A hook is a shell command run inside the container, which
   has only `sh`, `bash`, `curl` and `openssl`: use `curl` to launch an AAP job template that installs
   the certificate (set `certmate_allow_internal_webhooks: true` first if the target is on the LAN).
@@ -102,7 +110,10 @@ namespace. It is read-only on CertMate, and local users of the host can read it.
   to 5. Both ports on loopback only; the lab CA's ACME directory answers through the stored root and
   the account is saved as default; Prometheus target up with all six rules loaded. A second run
   changed nothing.
-- **Not run yet:** step 6 (NPM and NIOS) and step 7, `aap-setup.yml` (syntax-checked only), and
-  `remove.yml` (syntax-checked only).
-- **Not tested:** issuing a certificate. It needs a DNS-01 provider (or HTTP-01 routed to CertMate),
-  which is configured after the deploy.
+- **Published and verified** (2026-12-08): steps 6 and 7. Through NPM, `/health` answers 200, the
+  API without a token 401, `/metrics` 404; the NIOS A record points at NPM.
+- **Issuance tested** (2026-12-08): a single-name certificate from step-ca over DNS-01, RFC2136
+  to NIOS with the challenge-zone setup above, about 2 minutes end to end (mostly CertMate's DNS
+  propagation wait). The challenge TXT was removed afterwards. Checked: an unsigned update and the
+  same key against the main zone are both refused.
+- **Not tested yet:** a renewal, a deploy hook, and `remove.yml` (syntax-checked only).
