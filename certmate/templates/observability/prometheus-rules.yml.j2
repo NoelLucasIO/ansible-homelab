@@ -1,0 +1,54 @@
+# {{ ansible_managed }} (certmate/deploy)
+# Metric names are CertMate's own (its monitoring/prometheus-alerts.yml uses the same ones).
+groups:
+  - name: {{ certmate_name }}
+    rules:
+      - alert: CertMateDown
+        expr: up{job="{{ certmate_name }}"} == 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "CertMate ({{ certmate_fqdn }}) is not answering /metrics"
+          description: "journalctl --user -u {{ certmate_name }} on {{ certmate_host }}. Nothing it manages is renewed while it is down."
+
+      - alert: CertMateCertificateExpiringSoon
+        expr: >-
+          (min by (domain) (certmate_certificate_expiry_days{job="{{ certmate_name }}"}) < {{ certmate_expiry_warn_days }})
+          and (min by (domain) (certmate_certificate_expiry_days{job="{{ certmate_name }}"}) > {{ certmate_expiry_crit_days }})
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: "{% raw %}{{ $labels.domain }}{% endraw %} expires in {% raw %}{{ $value | humanize }}{% endraw %} days"
+          description: "CertMate should have renewed it by now. Check the certificate's history in the UI."
+
+      - alert: CertMateCertificateExpiringCritical
+        expr: min by (domain) (certmate_certificate_expiry_days{job="{{ certmate_name }}"}) <= {{ certmate_expiry_crit_days }}
+        for: 15m
+        labels: {severity: critical}
+        annotations:
+          summary: "{% raw %}{{ $labels.domain }}{% endraw %} expires within {{ certmate_expiry_crit_days }} days (or has expired)"
+          description: "Renew it by hand in the UI now, then find out why the renewal didn't run."
+
+      - alert: CertMateRenewalsFailing
+        expr: sum(increase(certmate_certificate_renewals_total{job="{{ certmate_name }}",status="failure"}[6h])) > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "CertMate renewals failed in the last 6 hours"
+          description: "{% raw %}{{ $value | humanize }}{% endraw %} failed renewal(s). The CA, DNS-01 or a deploy hook is the usual cause: see Activity in the UI."
+
+      - alert: CertMateIssuanceFailing
+        expr: sum(increase(certmate_certificate_requests_total{job="{{ certmate_name }}",status="failure"}[1h])) > 3
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "CertMate issuance keeps failing"
+          description: "{% raw %}{{ $value | humanize }}{% endraw %} failed request(s) in an hour."
+
+      - alert: CertMateACMEErrors
+        expr: sum by (error_type) (increase(certmate_acme_errors_total{job="{{ certmate_name }}"}[1h])) > 5
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "ACME errors from the CA: {% raw %}{{ $labels.error_type }}{% endraw %}"
+          description: "{% raw %}{{ $value | humanize }}{% endraw %} in an hour. Is the CA up and does its directory still answer?"

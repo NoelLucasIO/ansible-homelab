@@ -97,6 +97,7 @@ Every directory has its own README with the details: surveys, variables and the 
 | Path | What it does |
 |---|---|
 | [`pki/`](pki/README.md) | step-ca lab CA (ACME, CRL), YubiKey root ceremony, AAP-renewed intermediate; `pki_trust` role for every host |
+| [`certmate/`](certmate/README.md) | [CertMate](https://github.com/fabriziosalmi/certmate) over the lab CA: certificate inventory, ACME issuance and renewal, web UI, Prometheus alerts |
 | [`iam/`](iam/README.md) | Keycloak + Windows Server 2025 AD DC (LDAPS), AD user federation and Entra ID brokering (OIDC); next: OIDC/SAML app clients, Linux hosts joined to AD |
 | [`vigil/`](vigil/README.md) | Security-scanning pod: Greenbone, DefectDojo, Nuclei/ZAP, Semgrep/Checkov, Falco |
 | [`crowdsec/`](crowdsec/README.md) | CrowdSec agent on NPM logs, reporting to OPNsense so the firewall blocks attackers for every site |

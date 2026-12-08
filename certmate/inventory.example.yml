@@ -1,0 +1,20 @@
+---
+# Copy to inventory.yml (git-ignored) for CLI runs. In AAP, aap-setup.yml puts the certmate_*
+# values into the "homelab" inventory and the survey picks the host.
+all:
+  hosts:
+    fedora:
+      ansible_host: 192.0.2.45
+  vars:
+    certmate_owner: CHANGE_ME                 # owner of the rootless npm/prometheus Quadlets
+    certmate_domain: example.com
+    certmate_ip: 192.0.2.45
+    certmate_data_dir: /srv/certmate
+    certmate_prom_config: /srv/prometheus/config
+    certmate_prom_url: http://127.0.0.1:9090
+    certmate_acme_url: https://ca.example.com:9443/acme/acme/directory   # pki/'s step-ca; blank skips the CA step
+    certmate_ca_cert_file: /srv/pki/certs/root_ca.crt
+    certmate_email: admin@example.com
+    nios_ip: 192.0.2.25
+    npm_api: http://192.0.2.45:81/api
+    npm_ip: 192.0.2.45

@@ -1,0 +1,86 @@
+---
+# Same layout as netbox/, backup/ and pki/: a scrape file in scrape.d/ and rules in rules.d/ under
+# the Prometheus Quadlet's config mount, checked with promtool, then a reload. /metrics needs the
+# viewer role, so the scrape presents its own viewer API key, kept in secrets/ (like hcp-mcp/).
+- name: Prometheus directories
+  ansible.builtin.file:
+    path: "{{ certmate_prom_config }}/{{ item }}"
+    state: directory
+    owner: "{{ certmate_owner }}"
+    group: "{{ certmate_owner }}"
+    mode: "0755"
+  loop: [scrape.d, rules.d, secrets]
+
+- name: Scrape key on disk
+  ansible.builtin.slurp:
+    src: "{{ certmate_prom_config }}/secrets/{{ certmate_name }}.token"
+  register: certmate_prom_key
+  failed_when: false
+  no_log: true
+
+- name: Does CertMate still accept it?
+  ansible.builtin.uri:
+    url: "http://{{ certmate_bind }}:{{ certmate_port }}/metrics"
+    headers: { Authorization: "Bearer {{ certmate_prom_key.content | default('') | b64decode | trim }}" }
+    status_code: [200, 401, 403]
+  register: certmate_prom_key_ok
+  when: certmate_prom_key.content is defined
+  no_log: true
+
+- name: New viewer API key for the scrape
+  ansible.builtin.uri:
+    url: "http://{{ certmate_bind }}:{{ certmate_port }}/api/keys"
+    method: POST
+    headers: { Authorization: "Bearer {{ certmate_api_token }}" }
+    body_format: json
+    body: { name: "{{ certmate_prom_key_name }}", role: viewer }
+    status_code: [200, 201]
+    return_content: true
+  register: certmate_prom_key_new
+  changed_when: true
+  when: certmate_prom_key.content is not defined or certmate_prom_key_ok.status | default(401) != 200
+  no_log: true
+
+# Read-only on CertMate (viewer). Mode 0644 because Prometheus runs in a user namespace and
+# could not read an owner-only file; local users of this host can read it too.
+- name: Scrape key file
+  ansible.builtin.copy:
+    dest: "{{ certmate_prom_config }}/secrets/{{ certmate_name }}.token"
+    content: "{{ certmate_prom_key_new.json.token }}"
+    owner: "{{ certmate_owner }}"
+    group: "{{ certmate_owner }}"
+    mode: "0644"
+  when: certmate_prom_key_new is changed  # noqa: no-handler
+  no_log: true
+
+- name: Prometheus scrape config and alert rules
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/observability/{{ item.src }}"
+    dest: "{{ certmate_prom_config }}/{{ item.dest }}"
+    owner: "{{ certmate_owner }}"
+    group: "{{ certmate_owner }}"
+    mode: "0644"
+  loop:
+    - {src: prometheus-scrape.yml.j2, dest: "scrape.d/{{ certmate_name }}.yml"}
+    - {src: prometheus-rules.yml.j2, dest: "rules.d/{{ certmate_name }}.yml"}
+  loop_control: { label: "{{ item.dest }}" }
+  register: certmate_prom_files
+
+- name: Prometheus config and rules are valid
+  ansible.builtin.command:
+    cmd: >-
+      podman exec {{ certmate_prom_container }} sh -c
+      'promtool check config /etc/prometheus/prometheus.yml && promtool check rules /etc/prometheus/rules.d/{{ certmate_name }}.yml'
+    chdir: /
+  become: true
+  become_user: "{{ certmate_owner }}"
+  environment: "{{ certmate_user_env }}"
+  changed_when: false
+  when: certmate_prom_files is changed  # noqa: no-handler
+
+- name: Reload Prometheus
+  ansible.builtin.uri:
+    url: "{{ certmate_prom_url }}/-/reload"
+    method: POST
+    status_code: [200]
+  when: certmate_prom_files is changed  # noqa: no-handler

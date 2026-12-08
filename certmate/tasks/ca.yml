@@ -1,0 +1,64 @@
+---
+# The lab CA as a "Private CA" account: an ACME directory URL, the root that signed the CA's own
+# TLS certificate, and a contact. GET /api/settings doesn't return CA accounts, so what is stored
+# is read from settings.json (owned by certmate_owner) and written through the API only when it
+# differs: a rerun changes nothing.
+- name: The CA's root on the host
+  ansible.builtin.slurp:
+    src: "{{ certmate_ca_cert_file }}"
+  register: certmate_ca_pem
+
+- name: Stored settings
+  ansible.builtin.slurp:
+    src: "{{ certmate_data_dir }}/data/settings.json"
+  register: certmate_settings_raw
+  no_log: true
+
+- name: Wanted and stored CA account
+  ansible.builtin.set_fact:
+    certmate_ca_want:
+      name: "{{ certmate_ca_account }}"
+      acme_url: "{{ certmate_acme_url }}"
+      ca_cert: "{{ certmate_ca_pem.content | b64decode }}"
+      email: "{{ certmate_email }}"
+    certmate_ca_have: >-
+      {{ (certmate_settings_raw.content | b64decode | from_json).get('ca_providers', {}).get('private_ca', {})
+         .get('accounts', {}).get(certmate_ca_account, {}) }}
+    certmate_ca_default_have: >-
+      {{ (certmate_settings_raw.content | b64decode | from_json).get('default_ca', '') == 'private_ca'
+         and (certmate_settings_raw.content | b64decode | from_json).get('default_ca_accounts', {}).get('private_ca', '')
+             == certmate_ca_account }}
+  no_log: true
+
+- name: The CA's ACME directory answers CertMate (with that root)
+  ansible.builtin.uri:
+    url: "http://{{ certmate_bind }}:{{ certmate_port }}/api/settings/test-ca-provider"
+    method: POST
+    headers: { Authorization: "Bearer {{ certmate_api_token }}" }
+    body_format: json
+    body:
+      ca_provider: private_ca
+      config: "{{ certmate_ca_want }}"
+    return_content: true
+  register: certmate_ca_test
+  failed_when: not (certmate_ca_test.json.success | default(false))
+  no_log: true
+
+- name: Save the CA account, {{ certmate_ca_account ~ ' at ' ~ certmate_acme_url }}
+  ansible.builtin.uri:
+    url: "http://{{ certmate_bind }}:{{ certmate_port }}/api/settings"
+    method: POST
+    headers: { Authorization: "Bearer {{ certmate_api_token }}" }
+    body_format: json
+    body: >-
+      {{ {'ca_providers': {'private_ca': {'accounts': {certmate_ca_account: certmate_ca_want}}}, 'email': certmate_email}
+         | combine({'default_ca': 'private_ca', 'default_ca_accounts': {'private_ca': certmate_ca_account}}
+                   if certmate_ca_default | bool else {}) }}
+    return_content: true
+  changed_when: true
+  no_log: true
+  when: >-
+    certmate_ca_want | dict2items | rejectattr('key', 'in', ['ca_cert']) | items2dict
+      != certmate_ca_have | dict2items | selectattr('key', 'in', ['name', 'acme_url', 'email']) | items2dict
+    or (certmate_ca_have.ca_cert | default('') | trim) != (certmate_ca_want.ca_cert | trim)
+    or (certmate_ca_default | bool and not certmate_ca_default_have | bool)

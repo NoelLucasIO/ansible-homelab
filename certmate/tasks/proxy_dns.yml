@@ -1,0 +1,115 @@
+---
+# https://certmate.<domain> -> http://127.0.0.1:<port>: wildcard certificate, LAN-only access list,
+# no buffering (the UI holds server-sent event streams), /metrics not served through the proxy.
+- name: NIOS and NPM logins are filled in (AAP credential homelab-secrets, or group_vars/all/vault.yml)
+  ansible.builtin.assert:
+    that: lookup('vars', item, default='CHANGE_ME') != 'CHANGE_ME'
+    fail_msg: "{{ item }} is missing or CHANGE_ME. See playbooks/group_vars/all/vault.yml.example."
+    quiet: true
+  loop: [nios_api_password, npm_identity, npm_secret]
+  no_log: true
+
+- name: NPM proxy host
+  ansible.builtin.include_tasks: npm_login.yml
+
+- name: Certificates and access lists
+  ansible.builtin.uri:
+    url: "{{ npm_api }}/nginx/{{ item }}"
+    headers: "{{ npm_headers }}"
+    return_content: true
+  loop: [certificates, access-lists]
+  register: npm_lookup
+
+- name: Pick the wildcard certificate (newest) and the LAN-only list
+  ansible.builtin.set_fact:
+    npm_cert_id: "{{ (npm_lookup.results[0].json | selectattr('domain_names', 'contains', npm_cert_domain)
+                      | sort(attribute='expires_on') | last).id }}"
+    npm_acl_id: "{{ (npm_lookup.results[1].json | selectattr('name', 'equalto', npm_access_list_name) | first).id }}"
+    certmate_npm_existing: "{{ npm_hosts.json | selectattr('domain_names', 'contains', certmate_fqdn) | list }}"
+
+- name: Proxy host settings
+  ansible.builtin.set_fact:
+    certmate_npm_body:
+      domain_names: ["{{ certmate_fqdn }}"]
+      forward_scheme: http
+      forward_host: "{{ certmate_bind }}"
+      forward_port: "{{ certmate_port | int }}"
+      certificate_id: "{{ npm_cert_id | int }}"
+      access_list_id: "{{ npm_acl_id | int }}"
+      ssl_forced: true
+      http2_support: true
+      block_exploits: true
+      allow_websocket_upgrade: false
+      caching_enabled: false
+      hsts_enabled: false
+      hsts_subdomains: false
+      advanced_config: |
+        proxy_buffering off;
+        proxy_read_timeout 960s;
+        client_max_body_size 64m;
+        location = /metrics { return 404; }
+      locations: []
+      meta: { letsencrypt_agree: false, dns_challenge: false }
+
+- name: Create the proxy host, forwarding to {{ certmate_bind ~ ':' ~ certmate_port }}
+  ansible.builtin.uri:
+    url: "{{ npm_api }}/nginx/proxy-hosts"
+    method: POST
+    headers: "{{ npm_headers }}"
+    body_format: json
+    status_code: [200, 201]
+    body: "{{ certmate_npm_body }}"
+  changed_when: true
+  when: certmate_npm_existing | length == 0
+
+- name: Update the proxy host, forwarding to {{ certmate_bind ~ ':' ~ certmate_port }}
+  ansible.builtin.uri:
+    url: "{{ npm_api }}/nginx/proxy-hosts/{{ certmate_npm_existing[0].id }}"
+    method: PUT
+    headers: "{{ npm_headers }}"
+    body_format: json
+    status_code: [200]
+    body: "{{ certmate_npm_body }}"
+  changed_when: true
+  when:
+    - certmate_npm_existing | length > 0
+    - (certmate_npm_existing[0].forward_host != certmate_bind
+       or certmate_npm_existing[0].forward_port | int != certmate_port | int
+       or certmate_npm_existing[0].advanced_config | trim != certmate_npm_body.advanced_config | trim
+       or certmate_npm_existing[0].access_list_id | int != npm_acl_id | int)
+
+- name: NIOS A record
+  module_defaults:
+    ansible.builtin.uri:
+      user: "{{ nios_api_user }}"
+      password: "{{ nios_api_password }}"
+      force_basic_auth: true
+      validate_certs: false
+      body_format: json
+      return_content: true
+      status_code: [200, 201]
+      timeout: 60
+  block:
+    - name: Existing record
+      ansible.builtin.uri:
+        url: "{{ nios_wapi }}/record:a?name={{ certmate_fqdn }}"
+      register: certmate_a
+
+    - name: A record -> {{ npm_ip }}
+      ansible.builtin.uri:
+        url: "{{ nios_wapi }}/record:a"
+        method: POST
+        status_code: [201]
+        body:
+          name: "{{ certmate_fqdn }}"
+          ipv4addr: "{{ npm_ip }}"
+          view: default
+          comment: "{{ certmate_record_comment }}"
+      changed_when: true
+      when: certmate_a.json | length == 0
+
+    - name: Existing record points elsewhere
+      ansible.builtin.assert:
+        that: certmate_a.json | length == 0 or (certmate_a.json | map(attribute='ipv4addr') | list) == [npm_ip]
+        fail_msg: "{{ certmate_fqdn }} already exists in NIOS with {{ certmate_a.json | map(attribute='ipv4addr') | list }}; expected {{ npm_ip }}."
+        quiet: true

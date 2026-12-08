@@ -1,0 +1,66 @@
+---
+# Defaults only. Role defaults have the lowest precedence, so anything set in the
+# inventory (AAP inventory variables included) or with -e overrides them.
+# Addresses use the RFC 5737 documentation ranges and example.com: set real values
+# in your inventory (see inventory.example.yml).
+
+# --- Names -------------------------------------------------------------------------
+certmate_domain: "{{ vm_domain | default('example.com') }}"   # shares ipam-vm's domain when set
+certmate_fqdn: "certmate.{{ certmate_domain }}"   # web UI and API: https://<this>
+certmate_name: certmate                    # container / unit / podman secret prefix
+certmate_tz: America/New_York
+
+# --- The Podman host (NPM and Prometheus run there too) -------------------------------
+certmate_host: fedora                      # inventory name
+certmate_owner: CHANGE_ME                  # owner of the rootless npm/prometheus Quadlets (lingering on)
+certmate_ip: 192.0.2.45                    # must equal npm_ip: NPM forwards to loopback
+certmate_bind: 127.0.0.1
+certmate_port: 8595                        # web UI and API
+certmate_health_port: 8596                 # /health apart from the request threads
+certmate_min_podman: "5.0"
+
+# --- Image and data -------------------------------------------------------------------
+# Pinned on purpose: upstream releases several times a week, and settings.json is migrated
+# forward on start (a newer file is refused by an older build). Read the release notes, bump.
+certmate_image: docker.io/fabriziosalmi/certmate:2.63.0
+certmate_uid: 1000                         # the image's "certmate" user; mapped to certmate_owner
+certmate_gid: 1000
+certmate_data_dir: /srv/certmate           # certificates/ data/ logs/ backups/ (private keys live here)
+certmate_memory: 512m
+certmate_gunicorn_threads: 8
+certmate_gunicorn_timeout: 300             # DNS-01 can hold a request for minutes
+
+# --- Behaviour ------------------------------------------------------------------------
+certmate_probe_allow_private: true         # deployment probes may connect to RFC 1918 addresses (a LAN CA's targets)
+certmate_allow_internal_webhooks: false    # webhooks to private addresses (an AAP job template on the LAN needs true)
+certmate_session_hours: 8
+
+# --- The CA it issues from: an ACME directory, e.g. pki/'s step-ca ---------------------
+# Blank certmate_acme_url skips this step; add CA accounts in the UI instead.
+certmate_acme_url: ""                      # https://ca.example.com:9443/acme/acme/directory
+certmate_ca_account: lab                   # account name under "Private CA"
+certmate_ca_cert_file: ""                  # on the host: PEM of the root that signed the CA's own TLS certificate
+certmate_email: ""                         # ACME account contact; required with certmate_acme_url
+certmate_ca_default: true                  # make it the default CA for new certificates
+
+# --- Monitoring (Prometheus Quadlet on the same host) ---------------------------------
+certmate_monitoring: true
+certmate_prom_config: /srv/prometheus/config   # host side of /etc/prometheus (scrape.d/, rules.d/, secrets/)
+certmate_prom_url: http://127.0.0.1:9090
+certmate_prom_container: prometheus
+certmate_prom_key_name: prometheus         # viewer-role API key the scrape uses
+certmate_expiry_warn_days: 14
+certmate_expiry_crit_days: 2
+
+# --- Reverse proxy and DNS (same variables as pki/ipam-vm/vigil/iam/hearth/cairn) ------
+nios_ip: 192.0.2.25
+nios_wapi: "https://{{ nios_ip }}/wapi/v2.12"
+nios_api_user: aap-ipam                    # password: nios_api_password (secret)
+npm_api: http://192.0.2.45:81/api
+npm_ip: 192.0.2.45
+npm_cert_domain: "*.{{ certmate_domain }}"
+npm_access_list_name: "LAN-only"
+certmate_record_comment: "certmate: managed by Ansible"
+
+# --- Verify ---------------------------------------------------------------------------
+certmate_verify_tls: true                  # the wildcard certificate on NPM is publicly trusted

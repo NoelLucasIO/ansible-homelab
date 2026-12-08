@@ -1,0 +1,55 @@
+# {{ ansible_managed }}
+[Unit]
+Description=CertMate: TLS certificate inventory, issuance and renewal at https://{{ certmate_fqdn }}, on {{ certmate_bind }}:{{ certmate_port }}
+After=network-online.target
+
+[Container]
+ContainerName={{ certmate_name }}
+Image={{ certmate_image }}
+Network=host
+LogDriver=journald
+# The image's user ({{ certmate_uid }}) is {{ certmate_owner }} on the host: files under {{ certmate_data_dir }} stay readable for backups.
+UserNS=keep-id:uid={{ certmate_uid }},gid={{ certmate_gid }}
+NoNewPrivileges=true
+DropCapability=ALL
+PodmanArgs=--memory={{ certmate_memory }}
+Environment=TZ={{ certmate_tz }}
+Environment=PORT={{ certmate_port }}
+Environment=HEALTH_PORT={{ certmate_health_port }}
+Environment=HEALTH_HOST={{ certmate_bind }}
+Environment=GUNICORN_THREADS={{ certmate_gunicorn_threads }}
+Environment=GUNICORN_TIMEOUT={{ certmate_gunicorn_timeout }}
+Environment=FLASK_ENV=production
+# One reverse proxy hop (NPM) terminates TLS in front.
+Environment=BEHIND_PROXY=true
+Environment=PREFERRED_URL_SCHEME=https
+Environment=SESSION_TIMEOUT_HOURS={{ certmate_session_hours }}
+Environment=CERTMATE_PROBE_ALLOW_PRIVATE={{ certmate_probe_allow_private | bool | lower }}
+Environment=CERTMATE_ALLOW_INTERNAL_WEBHOOKS={{ certmate_allow_internal_webhooks | bool | lower }}
+Environment=API_BEARER_TOKEN_FILE=/run/secrets/api-token
+Environment=SECRET_KEY_FILE=/run/secrets/secret-key
+Secret={{ certmate_name }}-api-token,type=mount,target=api-token,mode=0400,uid={{ certmate_uid }}
+Secret={{ certmate_name }}-secret-key,type=mount,target=secret-key,mode=0400,uid={{ certmate_uid }}
+Secret={{ certmate_name }}-backup-passphrase,type=env,target=CERTMATE_BACKUP_PASSPHRASE
+Volume={{ certmate_data_dir }}/certificates:/app/certificates
+Volume={{ certmate_data_dir }}/data:/app/data
+Volume={{ certmate_data_dir }}/logs:/app/logs
+Volume={{ certmate_data_dir }}/backups:/app/backups
+# The image starts gunicorn on 0.0.0.0, which with Network=host is every interface of the
+# host. Same command, bound to {{ certmate_bind }}: NPM is the only way in.
+# One worker by design: the renewal scheduler runs inside it.
+Exec=gunicorn --bind {{ certmate_bind }}:{{ certmate_port }} --workers 1 --threads {{ certmate_gunicorn_threads }} --timeout {{ certmate_gunicorn_timeout }} --access-logfile - --error-logfile - --log-level info app:app
+HealthCmd=curl -fsS -m 8 http://{{ certmate_bind }}:{{ certmate_health_port }}/health
+HealthInterval=30s
+HealthTimeout=10s
+HealthRetries=3
+HealthStartPeriod=40s
+HealthOnFailure=kill
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=180
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,58 @@
+---
+- name: Quadlet directory
+  ansible.builtin.file:
+    path: "{{ certmate_quadlet_dir }}"
+    state: directory
+    owner: "{{ certmate_owner }}"
+    group: "{{ certmate_owner }}"
+    mode: "0755"
+
+- name: Container unit
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/certmate.container.j2"
+    dest: "{{ certmate_quadlet_dir }}/{{ certmate_name }}.container"
+    owner: "{{ certmate_owner }}"
+    group: "{{ certmate_owner }}"
+    mode: "0644"
+  register: certmate_unit
+
+# The dry run prints every Quadlet of the user, other services' settings included:
+# keep it out of the job log and report only the error lines.
+- name: Quadlet dry run (user)
+  ansible.builtin.command: /usr/libexec/podman/quadlet -dryrun -user
+  become: true
+  become_user: "{{ certmate_owner }}"
+  environment: "{{ certmate_user_env }}"
+  register: certmate_dryrun
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+# On a host where /etc/containers/systemd is root-only (0750), the user generator can't read
+# the system-wide drop-in dirs and exits 1 for every rootless Quadlet, although it still
+# generates them. So: our unit must be in the output, and the only errors allowed are those.
+- name: Quadlet generator accepts the unit
+  ansible.builtin.assert:
+    that:
+      - ('---' ~ certmate_name ~ '.service---') in certmate_dryrun.stdout
+      - certmate_dryrun_errors | length == 0
+    fail_msg: >-
+      Quadlet didn't generate {{ certmate_name }}.service (rc {{ certmate_dryrun.rc }}):
+      {{ certmate_dryrun_errors if certmate_dryrun_errors | length else 'no error lines; unit missing from the output' }}
+    quiet: true
+  vars:
+    certmate_dryrun_errors: >-
+      {{ certmate_dryrun.stderr_lines | select('search', 'rror')
+         | reject('search', '/etc/containers/systemd.*permission denied')
+         | reject('search', 'processing encountered some errors') | list }}
+
+- name: Reload the user's systemd (runs the Quadlet generator)
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    scope: user
+  become: true
+  become_user: "{{ certmate_owner }}"
+  environment: "{{ certmate_user_env }}"
+  # Also when systemd doesn't know the unit yet: a run that wrote the file but stopped before
+  # this reload leaves it unchanged next time, and the start would find no certmate.service.
+  when: certmate_unit is changed or certmate_state.status.LoadState | default('not-found') != 'loaded'  # noqa: no-handler

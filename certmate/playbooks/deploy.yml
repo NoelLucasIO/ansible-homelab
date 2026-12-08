@@ -1,0 +1,47 @@
+---
+# Deploy (or update) CertMate (https://github.com/fabriziosalmi/certmate, MIT): one inventory of
+# TLS certificates, issuance and renewal from the lab CA over ACME, as a rootless Quadlet on the
+# Podman host, published by NPM at https://certmate.<domain> (LAN-only), metrics and alerts in
+# Prometheus. Safe to rerun.
+#   ansible-playbook playbooks/deploy.yml -e @../site-vars.yml --ask-vault-pass -K
+#   Only part of it:  --tags start   |   --tags ca   |   --tags monitoring   |   --tags dns   |   --tags verify
+- name: Deploy CertMate
+  hosts: "{{ certmate_host | default('fedora') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - certmate_defaults
+  pre_tasks:
+    - name: 0. Preflight
+      ansible.builtin.import_tasks: ../tasks/preflight.yml
+      tags: always
+  tasks:
+    - name: 1. Data directories, image and Podman secrets
+      ansible.builtin.import_tasks: ../tasks/prepare.yml
+      tags: [quadlet, start]
+
+    - name: 2. Quadlet
+      ansible.builtin.import_tasks: ../tasks/quadlet.yml
+      tags: [quadlet, start]
+
+    - name: 3. Start, wait for /health, check it listens on loopback only
+      ansible.builtin.import_tasks: ../tasks/start.yml
+      tags: [start]
+
+    - name: 4. The lab CA as a Private CA account
+      ansible.builtin.import_tasks: ../tasks/ca.yml
+      when: certmate_acme_url | length > 0
+      tags: [ca]
+
+    - name: 5. Prometheus scrape (viewer API key) and alert rules
+      ansible.builtin.import_tasks: ../tasks/monitoring.yml
+      when: certmate_monitoring | bool
+      tags: [monitoring]
+
+    - name: 6. NPM proxy host and NIOS record
+      ansible.builtin.import_tasks: ../tasks/proxy_dns.yml
+      tags: [dns]
+
+    - name: 7. Verify through NPM (UI, API with and without the token, /metrics blocked, scrape up)
+      ansible.builtin.import_tasks: ../tasks/verify.yml
+      tags: [verify]

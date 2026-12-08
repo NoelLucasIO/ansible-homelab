@@ -1,0 +1,78 @@
+---
+# Stop and remove CertMate: unit, Podman secrets, Prometheus scrape, rules and scrape key.
+# The data stays (certificates, their private keys, settings, audit chain, backups) unless
+# certmate_delete_data=true; the image, the NPM proxy host and the NIOS record stay too.
+#   ansible-playbook playbooks/remove.yml -e @../site-vars.yml -K
+#   ... -e certmate_delete_data=true    also deletes certmate_data_dir (irreversible)
+- name: Remove CertMate
+  hosts: "{{ certmate_host | default('fedora') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - certmate_defaults
+  vars:
+    certmate_delete_data: false
+  tasks:
+    - name: Owner of the rootless Quadlets
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ certmate_owner }}"
+
+    - name: Paths and environment
+      ansible.builtin.set_fact:
+        certmate_quadlet_dir: "{{ ansible_facts.getent_passwd[certmate_owner][4] }}/.config/containers/systemd"
+        certmate_user_env:
+          XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[certmate_owner][1] }}"
+          DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts.getent_passwd[certmate_owner][1] }}/bus"
+
+    - name: Stop CertMate
+      ansible.builtin.systemd_service:
+        name: "{{ certmate_name }}.service"
+        scope: user
+        state: stopped
+      become: true
+      become_user: "{{ certmate_owner }}"
+      environment: "{{ certmate_user_env }}"
+      failed_when: false
+
+    - name: Remove the unit and the Prometheus files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ certmate_quadlet_dir }}/{{ certmate_name }}.container"
+        - "{{ certmate_prom_config }}/scrape.d/{{ certmate_name }}.yml"
+        - "{{ certmate_prom_config }}/rules.d/{{ certmate_name }}.yml"
+        - "{{ certmate_prom_config }}/secrets/{{ certmate_name }}.token"
+      register: certmate_removed
+
+    - name: Reload the user's systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+        scope: user
+      become: true
+      become_user: "{{ certmate_owner }}"
+      environment: "{{ certmate_user_env }}"
+
+    - name: Reload Prometheus (scrape and rules gone)
+      ansible.builtin.uri:
+        url: "{{ certmate_prom_url }}/-/reload"
+        method: POST
+        status_code: [200]
+      when: certmate_removed is changed  # noqa: no-handler
+      failed_when: false
+
+    - name: Podman secrets
+      containers.podman.podman_secret:
+        name: "{{ certmate_name }}-{{ item }}"
+        state: absent
+      loop: [api-token, secret-key, backup-passphrase]
+      become: true
+      become_user: "{{ certmate_owner }}"
+      environment: "{{ certmate_user_env }}"
+
+    - name: Delete the data, private keys and audit chain included (certmate_delete_data=true)
+      ansible.builtin.file:
+        path: "{{ certmate_data_dir }}"
+        state: absent
+      when: certmate_delete_data | bool

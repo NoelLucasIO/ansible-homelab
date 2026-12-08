@@ -1,0 +1,45 @@
+---
+# Created only when missing: a rerun must not touch the owner or mode of a directory a running
+# container writes to. Private keys live under certificates/ and data/, so nothing is world-readable.
+- name: Which data directories exist
+  ansible.builtin.stat:
+    path: "{{ certmate_data_dir }}{{ item }}"
+  loop: ["", /certificates, /data, /logs, /backups]
+  register: certmate_dirs
+
+- name: Data directories
+  ansible.builtin.file:
+    path: "{{ certmate_data_dir }}{{ item.item }}"
+    state: directory
+    owner: "{{ certmate_owner }}"
+    group: "{{ certmate_owner }}"
+    mode: "0750"
+  loop: "{{ certmate_dirs.results | rejectattr('stat.exists') | list }}"
+  loop_control: { label: "{{ certmate_data_dir }}{{ item.item }}" }
+
+- name: Image, {{ certmate_image }}
+  containers.podman.podman_image:
+    name: "{{ certmate_image }}"
+    state: present
+  become: true
+  become_user: "{{ certmate_owner }}"
+  environment: "{{ certmate_user_env }}"
+  register: certmate_image_pull
+
+# Rootless Podman secrets: the API token and session key are mounted as files (the app reads
+# *_FILE), the backup passphrase is an environment variable. Never in the unit file.
+- name: Podman secrets
+  containers.podman.podman_secret:
+    name: "{{ item.name }}"
+    data: "{{ item.value }}"
+    state: present
+  loop:
+    - { name: "{{ certmate_name }}-api-token", value: "{{ certmate_api_token }}" }
+    - { name: "{{ certmate_name }}-secret-key", value: "{{ certmate_secret_key }}" }
+    - { name: "{{ certmate_name }}-backup-passphrase", value: "{{ certmate_backup_passphrase }}" }
+  loop_control: { label: "{{ item.name }}" }
+  become: true
+  become_user: "{{ certmate_owner }}"
+  environment: "{{ certmate_user_env }}"
+  register: certmate_secrets
+  no_log: true

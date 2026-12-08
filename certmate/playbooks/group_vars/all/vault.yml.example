@@ -1,0 +1,15 @@
+---
+# CLI only: copy to vault.yml (git-ignored), fill in, then ansible-vault encrypt vault.yml
+# In AAP these come from the credentials "homelab-secrets" and "homelab-certmate" (aap-setup.yml).
+# Generate random values with: python3 -c 'import secrets; print(secrets.token_hex(32))'
+
+# Shared with ipam-vm / pki / vigil / iam / hearth / cairn (only the NPM and NIOS step needs them)
+nios_api_password: CHANGE_ME
+npm_identity: CHANGE_ME                    # NPM login email
+npm_secret: CHANGE_ME
+
+# CertMate, 32+ characters each. Keep them: changing the session key signs everyone out, and
+# without the backup passphrase a backup can't be restored.
+certmate_api_token: CHANGE_ME              # API bearer token: full admin, and the first-run login
+certmate_secret_key: CHANGE_ME             # session signing key
+certmate_backup_passphrase: CHANGE_ME      # encrypts the backups under <data dir>/backups

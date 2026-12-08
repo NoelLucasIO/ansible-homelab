@@ -1,0 +1,196 @@
+---
+# Brings AAP in line with CertMate (controller API, built-in modules only). Idempotent.
+#   * inventory variables: certmate_* site values merged into "homelab" (other keys untouched)
+#   * credential type "CertMate secrets" + credential "homelab-certmate" (prompted; Enter skips)
+#   * job templates "CertMate deploy" and "CertMate remove", with surveys, the machine credential,
+#     homelab-secrets (NIOS and NPM logins) and homelab-certmate attached
+#
+#   ansible-playbook playbooks/aap-setup.yml -e @../hcp-vm/aap.local.yml -e @../site-vars.yml
+#   (aap.local.yml, git-ignored: aap_url and aap_token, or aap_user + aap_password)
+- name: AAP setup for CertMate
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - certmate_defaults
+  vars_prompt:
+    - name: certmate_token_in
+      prompt: "API bearer token: full admin on CertMate's API, 32+ characters (Enter to skip the credential)"
+      private: true
+      default: ""
+    - name: certmate_secret_key_in
+      prompt: "Session signing key, 32+ characters"
+      private: true
+      default: ""
+    - name: certmate_backup_pw_in
+      prompt: "Backup passphrase, 32+ characters (without it a backup can't be restored)"
+      private: true
+      default: ""
+  vars:
+    aap_api: "{{ aap_url }}/api/controller/v2"
+    aap_project: ansible-homelab
+    aap_inventory: homelab
+    aap_machine_credential: homelab-ssh
+    certmate_aap_credentials: [homelab-secrets, homelab-certmate]   # NIOS/NPM logins; CertMate's own secrets
+    certmate_secrets_type: CertMate secrets
+    certmate_aap_host: "{{ certmate_host }}"                 # survey default
+    aap_ee: ""                                               # execution environment name; blank = default
+    # Site values copied into the inventory (from -e @../site-vars.yml); everything else
+    # keeps its role default, so later default changes in the repo still apply.
+    certmate_site_keys: [certmate_owner, certmate_ip, certmate_domain, certmate_data_dir, certmate_prom_config,
+                         certmate_prom_url, certmate_acme_url, certmate_ca_cert_file, certmate_email]
+    certmate_site: >-
+      {{ dict(certmate_site_keys | zip(query('ansible.builtin.vars', *certmate_site_keys))) }}
+  module_defaults:
+    ansible.builtin.uri:
+      headers: "{{ {'Authorization': 'Bearer ' ~ aap_token} if aap_token | default('') | length > 0 else omit }}"
+      user: "{{ omit if aap_token | default('') | length > 0 else aap_user }}"
+      password: "{{ omit if aap_token | default('') | length > 0 else aap_password }}"
+      force_basic_auth: "{{ aap_token | default('') | length == 0 }}"
+      validate_certs: "{{ aap_validate_certs | default(false) }}"
+      body_format: json
+      return_content: true
+      status_code: [200, 201, 202, 204]
+  tasks:
+    - name: Settings given
+      ansible.builtin.assert:
+        that:
+          - aap_url is defined
+          - aap_token | default('') | length > 0 or (aap_user is defined and aap_password is defined)
+          - certmate_owner != 'CHANGE_ME'
+        fail_msg: "Pass -e @../hcp-vm/aap.local.yml -e @../site-vars.yml (aap_url/aap_token, certmate_* site values)."
+        quiet: true
+
+    - name: Prompted secrets are long enough (when given)
+      ansible.builtin.assert:
+        that:
+          - certmate_token_in | length >= 32
+          - certmate_secret_key_in | length >= 32
+          - certmate_backup_pw_in | length >= 32
+        fail_msg: "All three need 32+ characters."
+        quiet: true
+      when: certmate_token_in | length > 0
+      no_log: true
+
+    - name: Project and inventory ids
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/{{ item.kind }}/?name={{ item.name | urlencode }}"
+      loop:
+        - {kind: projects, name: "{{ aap_project }}"}
+        - {kind: inventories, name: "{{ aap_inventory }}"}
+      register: aap_ids
+
+    - name: Both found
+      ansible.builtin.assert:
+        that: aap_ids.results | map(attribute='json.count') | min > 0
+        fail_msg: "Project '{{ aap_project }}' or inventory '{{ aap_inventory }}' not found in AAP."
+        quiet: true
+
+    - name: Sync the project
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/projects/{{ aap_ids.results[0].json.results[0].id }}/update/"
+        method: POST
+      register: aap_sync
+      changed_when: true
+
+    - name: Wait for the sync
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/project_updates/{{ aap_sync.json.id }}/"
+      register: aap_sync_job
+      until: aap_sync_job.json.status in ['successful', 'failed', 'error', 'canceled']
+      retries: 60
+      delay: 5
+      failed_when: aap_sync_job.json.status != 'successful'
+
+    # --- Inventory variables ----------------------------------------------------------
+    - name: Merged inventory variables
+      vars:
+        certmate_current: "{{ (aap_ids.results[1].json.results[0].variables | default('', true) | from_yaml) or {} }}"
+      ansible.builtin.set_fact:
+        certmate_inv_merged: "{{ certmate_current | combine(certmate_site) }}"
+        certmate_inv_changed: "{{ certmate_current | combine(certmate_site) != certmate_current }}"
+
+    - name: Site values into inventory "{{ aap_inventory }}"
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/inventories/{{ aap_ids.results[1].json.results[0].id }}/"
+        method: PATCH
+        body:
+          variables: "{{ certmate_inv_merged | to_nice_yaml(indent=2, width=200) }}"
+      when: certmate_inv_changed | bool
+      changed_when: true
+
+    # --- Credentials ----------------------------------------------------------------
+    - name: Credential type exists? {{ certmate_secrets_type }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credential_types/?name={{ certmate_secrets_type | urlencode }}"
+      register: certmate_ct_q
+
+    - name: Create credential type {{ certmate_secrets_type }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credential_types/"
+        method: POST
+        body:
+          name: "{{ certmate_secrets_type }}"
+          description: CertMate's API bearer token, session signing key and backup passphrase
+          kind: cloud
+          inputs:
+            fields:
+              - {id: certmate_api_token, label: API bearer token, type: string, secret: true}
+              - {id: certmate_secret_key, label: Session signing key, type: string, secret: true}
+              - {id: certmate_backup_passphrase, label: Backup passphrase, type: string, secret: true}
+            required: [certmate_api_token, certmate_secret_key, certmate_backup_passphrase]
+          injectors:
+            extra_vars:
+              certmate_api_token: !unsafe "{{ certmate_api_token }}"
+              certmate_secret_key: !unsafe "{{ certmate_secret_key }}"
+              certmate_backup_passphrase: !unsafe "{{ certmate_backup_passphrase }}"
+      register: certmate_ct_new
+      when: certmate_ct_q.json.count == 0
+      changed_when: true
+
+    - name: Credential exists? homelab-certmate
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credentials/?name=homelab-certmate"
+      register: certmate_cred_q
+
+    - name: Create or update homelab-certmate
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credentials/{{ (certmate_cred_q.json.results[0].id ~ '/') if certmate_cred_q.json.count else '' }}"
+        method: "{{ 'PATCH' if certmate_cred_q.json.count else 'POST' }}"
+        body:
+          name: homelab-certmate
+          credential_type: "{{ (certmate_ct_new.json.id if certmate_ct_q.json.count == 0 else certmate_ct_q.json.results[0].id) | int }}"
+          organization: "{{ aap_ids.results[0].json.results[0].organization | int }}"
+          inputs:
+            certmate_api_token: "{{ certmate_token_in }}"
+            certmate_secret_key: "{{ certmate_secret_key_in }}"
+            certmate_backup_passphrase: "{{ certmate_backup_pw_in }}"
+      when: certmate_token_in | length > 0
+      changed_when: true
+      no_log: true
+
+    # --- Job templates --------------------------------------------------------------
+    - name: Execution environment id
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/execution_environments/?name={{ aap_ee | urlencode }}"
+      register: aap_ee_q
+      when: aap_ee | length > 0
+
+    - name: Create or update the job templates
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/aap_job_template.yml"
+      loop:
+        - name: CertMate deploy
+          playbook: certmate/playbooks/deploy.yml
+          description: CertMate (TLS certificate inventory, issuance, renewal) at https://{{ certmate_fqdn }}, LAN-only
+          timeout: 1800
+          survey: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-host.yml.j2') | from_yaml }}"
+        - name: CertMate remove
+          playbook: certmate/playbooks/remove.yml
+          description: Stop and remove CertMate (certificates, keys and settings stay unless asked)
+          timeout: 600
+          survey: >-
+            {{ (lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-host.yml.j2') | from_yaml)
+               + (lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-remove.yml.j2') | from_yaml) }}
+      loop_control:
+        loop_var: aap_jt
+        label: "{{ aap_jt.name }}"

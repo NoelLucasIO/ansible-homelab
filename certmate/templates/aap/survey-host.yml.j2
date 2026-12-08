@@ -1,0 +1,8 @@
+- question_name: Host
+  question_description: Inventory host that runs NPM and Prometheus (CertMate runs beside them)
+  variable: certmate_host
+  type: text
+  required: true
+  default: {{ certmate_aap_host }}
+  min: 1
+  max: 253

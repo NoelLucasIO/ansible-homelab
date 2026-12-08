@@ -1,0 +1,47 @@
+---
+# Quadlet units are generated, so they can't be "enabled": [Install] WantedBy= does that.
+- name: Start CertMate, or restart it when the unit, image or secrets changed
+  ansible.builtin.systemd_service:
+    name: "{{ certmate_name }}.service"
+    scope: user
+    state: >-
+      {{ 'restarted' if (certmate_state.status.ActiveState | default('') == 'active'
+                         and (certmate_unit is changed or certmate_image_pull is changed or certmate_secrets is changed))
+         else 'started' }}
+  become: true
+  become_user: "{{ certmate_owner }}"
+  environment: "{{ certmate_user_env }}"
+
+# /health on its own port answers even when every request thread is busy; 503 means the
+# scheduler or certbot isn't ready yet.
+- name: Wait for /health
+  ansible.builtin.uri:
+    url: "http://{{ certmate_bind }}:{{ certmate_health_port }}/health"
+    return_content: true
+    status_code: [200, 503]
+  register: certmate_health
+  until: certmate_health.status == 200
+  retries: 30
+  delay: 4
+
+- name: Health
+  ansible.builtin.debug:
+    msg: "CertMate {{ certmate_health.json.version }} (API contract {{ certmate_health.json.api_contract_version }}): {{ certmate_health.json.checks }}"
+
+# With Network=host a wrong bind would publish the UI on every address of the host.
+- name: Listening sockets
+  ansible.builtin.command: ss -Hltn
+  register: certmate_ss_after
+  changed_when: false
+
+- name: Both ports listen only on {{ certmate_bind }}
+  ansible.builtin.assert:
+    that:
+      - certmate_socks | length == 2
+      - certmate_socks | map('regex_replace', ':[0-9]+$', '') | unique | list == [certmate_bind]
+    fail_msg: "Expected {{ certmate_bind }}:{{ certmate_port }} and :{{ certmate_health_port }} only, found {{ certmate_socks }}."
+    quiet: true
+  vars:
+    certmate_socks: >-
+      {{ certmate_ss_after.stdout_lines | map('split') | map(attribute=3)
+         | select('search', ':(' ~ certmate_port ~ '|' ~ certmate_health_port ~ ')$') | unique | list }}

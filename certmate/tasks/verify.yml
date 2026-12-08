@@ -1,0 +1,69 @@
+---
+# End to end through NPM, as a browser reaches it. Runs from the CertMate host (on the LAN, inside
+# the access list). A lookup made before the new record reached every DNS server is cached as "no
+# such name" by systemd-resolved for the zone's negative TTL, far longer than the retries below:
+# flush the stub cache on each try until the host itself resolves the name.
+- name: The host resolves {{ certmate_fqdn }}
+  ansible.builtin.shell: |
+    set -o pipefail
+    if command -v resolvectl >/dev/null; then resolvectl flush-caches || true; fi
+    getent hosts {{ certmate_fqdn | quote }} | awk '{print $1; exit}'
+  args:
+    executable: /bin/bash
+  register: certmate_resolved
+  until: certmate_resolved.rc == 0 and certmate_resolved.stdout == npm_ip
+  retries: 12
+  delay: 10
+  changed_when: false
+
+- name: The UI answers through NPM
+  ansible.builtin.uri:
+    url: "https://{{ certmate_fqdn }}/health"
+    validate_certs: "{{ certmate_verify_tls }}"
+    return_content: true
+  register: certmate_via_npm
+
+- name: Without the token the API refuses, and /metrics is not published
+  ansible.builtin.uri:
+    url: "https://{{ certmate_fqdn }}{{ item.path }}"
+    validate_certs: "{{ certmate_verify_tls }}"
+    status_code: "{{ item.status }}"
+  loop:
+    - {path: /api/settings, status: [401]}
+    - {path: /metrics, status: [404]}
+  loop_control: { label: "{{ item.path }}" }
+
+- name: With the token the API answers
+  ansible.builtin.uri:
+    url: "https://{{ certmate_fqdn }}/api/keys"
+    headers: { Authorization: "Bearer {{ certmate_api_token }}" }
+    validate_certs: "{{ certmate_verify_tls }}"
+    return_content: true
+  register: certmate_api
+  no_log: true
+
+- name: Prometheus scrapes it
+  ansible.builtin.uri:
+    url: "{{ certmate_prom_url }}/api/v1/query?query={{ ('up{job=\"' ~ certmate_name ~ '\"}') | urlencode }}"
+    return_content: true
+  register: certmate_up
+  until: certmate_up.json.data.result | length > 0 and certmate_up.json.data.result[0].value[1] == '1'
+  retries: 9
+  delay: 10
+  when: certmate_monitoring | bool
+
+- name: Is there an administrator yet?
+  ansible.builtin.uri:
+    url: "http://{{ certmate_bind }}:{{ certmate_port }}/api/auth/config"
+    headers: { Authorization: "Bearer {{ certmate_api_token }}" }
+    return_content: true
+  register: certmate_auth
+  no_log: true
+
+- name: Next
+  ansible.builtin.debug:
+    msg: >-
+      CertMate {{ certmate_via_npm.json.version }} is up at https://{{ certmate_fqdn }}
+      ({{ certmate_api.json['keys'] | length }} API key(s)).
+      {{ 'Sign in with your administrator account.' if certmate_auth.json.has_users
+         else 'Open it, paste the API token once and create the administrator: until then the token is the only login.' }}

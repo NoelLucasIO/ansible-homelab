@@ -1,0 +1,15 @@
+# {{ ansible_managed }} (certmate/deploy)
+# CertMate's own metrics, straight from gunicorn on loopback (NPM blocks /metrics), with a
+# viewer-role API key read from a file.
+scrape_configs:
+  - job_name: {{ certmate_name }}
+    scrape_interval: 60s
+    scrape_timeout: 20s
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/secrets/{{ certmate_name }}.token
+    static_configs:
+      - targets: ['{{ certmate_bind }}:{{ certmate_port }}']
+        labels:
+          instance: {{ certmate_fqdn }}
