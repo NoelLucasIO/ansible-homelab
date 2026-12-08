@@ -105,7 +105,7 @@ community.general):
 
 **AD federation (phase 3a):** realm `lab` reads users from OU `Lab` over
 `ldaps://dc01.ad.<domain>` as `svc-keycloak` (UPN bind), read-only: AD stays the source of truth
-and checks the passwords. `svc-*` accounts are filtered out; the group mapper brings in only
+and checks the passwords. `svc-*` accounts are filtered out; AD's email addresses are trusted (marked verified, which some apps require); the group mapper brings in only
 `ad_groups` (`lab-admins`, `lab-users`). Changed users sync every 15 minutes, everything daily;
 each run tests the LDAPS bind and syncs. Keycloak trusts the lab root because the Keycloak deploy
 puts `pki_root_ca_pem` in its `conf/truststores` (rerun **Keycloak deploy** once after adding it).

@@ -47,7 +47,7 @@
       krbPrincipalAttribute: userPrincipalName
       pagination: true
       connectionPooling: true
-      trustEmail: false
+      trustEmail: true                    # AD is the source of truth: its emails count as verified
       validatePasswordPolicy: false
       allowKerberosAuthentication: false
       useKerberosForPasswordAuthentication: false
