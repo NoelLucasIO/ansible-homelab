@@ -182,13 +182,33 @@ its own roles.
 ansible-playbook playbooks/sso-grafana.yml -e @../site-vars.yml --ask-vault-pass -K
 ```
 
+**Forgejo** (`playbooks/sso-forgejo.yml`, AAP **SSO Forgejo**):
+
+- Keycloak: confidential client `forgejo`, redirect `https://git.<domain>/user/oauth2/Keycloak/callback`
+  (the client part is shared with Grafana: `tasks/kc_oidc_client.yml`).
+- Forgejo's Quadlet isn't managed here; the play adds `forgejo.container.d/40-sso.conf`:
+  accounts are created on first SSO sign-in (username = AD `sAMAccountName`), the local sign-up
+  form stays off (`ALLOW_ONLY_EXTERNAL_REGISTRATION`), an existing account with the same name or
+  email is linked only after signing in to it. Restarts Forgejo only when the drop-in changes.
+- The authentication source **Keycloak** (OIDC discovery, PKCE-capable, skips Forgejo's own 2FA
+  since Keycloak does it) is added or updated with `forgejo admin auth` only when its settings or
+  the client secret change: a fingerprint in `~/.config/forgejo-sso.sha256` on the host remembers them.
+- Groups: **`lab-users` is required to sign in at all** (Forgejo's required claim takes one value),
+  so put admins in `lab-users` too; `lab-admins` also become site admins. Anyone else is refused.
+- Local accounts keep working (break-glass). An SSO account is separate from an existing local
+  one unless you link them (Settings → Security → Manage linked accounts, signed in locally).
+
+```bash
+ansible-playbook playbooks/sso-forgejo.yml -e @../site-vars.yml --ask-vault-pass -K
+```
+
 ## AAP
 
 ```bash
 ansible-playbook playbooks/aap-setup.yml -e @../hcp-vm/aap.local.yml -e @../site-vars.yml
 ```
 
-Syncs the project, creates the credential types **IAM AD secrets**, **IAM Keycloak automation** and **IAM Entra**, the job template **SSO Grafana** (survey: the Podman host; `IAM Keycloak automation`),
+Syncs the project, creates the credential types **IAM AD secrets**, **IAM Keycloak automation** and **IAM Entra**, the job templates **SSO Grafana** and **SSO Forgejo** (survey: the Podman host; `IAM Keycloak automation`),
 and creates or updates the job templates **Keycloak deploy** and **AD DC deploy** (survey: the
 Podman/KVM host) and **Keycloak config** (no survey; runs on the controller) with `homelab-ssh`,
 `homelab-secrets` (NIOS and NPM logins) and `IAM secrets`; the DC template also gets `IAM AD secrets`

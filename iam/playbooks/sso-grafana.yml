@@ -32,7 +32,14 @@
         quiet: true
 
     - name: Grafana client in realm {{ kc_lab_realm }}
-      ansible.builtin.import_tasks: ../tasks/sso_grafana_client.yml
+      ansible.builtin.import_tasks: ../tasks/kc_oidc_client.yml
+      vars:
+        sso_app:
+          client_id: "{{ grafana_kc_client_id }}"
+          name: Grafana
+          url: "{{ grafana_url }}"
+          redirect_uris: ["{{ grafana_url }}/login/generic_oauth"]
+          post_logout: "{{ grafana_url }}/login"
 
 - name: Grafana signs in through Keycloak
   hosts: "{{ kc_host | default('fedora') }}"
@@ -41,7 +48,7 @@
   roles:
     - iam_defaults
   vars:
-    grafana_oidc_secret: "{{ hostvars['localhost']['grafana_kc_secret'] }}"
+    grafana_oidc_secret: "{{ hostvars['localhost']['sso_client_secret'] }}"
   tasks:
     - name: Grafana drop-in, secret, restart, verify
       ansible.builtin.import_tasks: ../tasks/sso_grafana_host.yml

@@ -1,0 +1,55 @@
+---
+# Forgejo signs in through Keycloak (realm kc_lab_realm, OIDC). Phase 4, second app.
+#   * Keycloak: confidential client "forgejo" (code flow + PKCE) with a "groups" claim
+#   * Forgejo: a drop-in for its existing Quadlet (forgejo.container.d/40-sso.conf): accounts
+#     are created on first SSO sign-in, the local sign-up form stays off
+#   * the authentication source "Keycloak", added or updated with `forgejo admin auth` only when
+#     its settings or the client secret change (a fingerprint file on the host remembers them)
+#   * groups: lab-users may sign in (required claim), lab-admins also become site admins;
+#     anyone else is refused. The admin flag follows AD at every sign-in
+# The local admin account (nlucas) stays as break-glass. Keycloak generates the client secret;
+# the play reads it and hands it to Forgejo, so nobody handles it. Idempotent.
+#
+#   ansible-playbook playbooks/sso-forgejo.yml -e @../site-vars.yml --ask-vault-pass -K
+- name: Keycloak client for Forgejo
+  hosts: localhost
+  connection: local
+  become: false   # API calls from the controller; overrides AAP's privilege escalation
+  gather_facts: false
+  roles:
+    - iam_defaults
+  module_defaults:
+    group/middleware_automation.keycloak.keycloak:
+      auth_keycloak_url: "{{ kc_url }}"
+      auth_realm: master
+      auth_client_id: "{{ kc_automation_client_id }}"
+      auth_client_secret: "{{ kc_automation_client_secret }}"
+      validate_certs: "{{ kc_validate_certs }}"
+  tasks:
+    - name: Automation client secret given (AAP credential "IAM Keycloak automation", or the vault)
+      ansible.builtin.assert:
+        that: kc_automation_client_secret | default('CHANGE_ME') != 'CHANGE_ME'
+        fail_msg: kc_automation_client_secret is missing; attach "IAM Keycloak automation" to this job template.
+        quiet: true
+
+    - name: Forgejo client in realm {{ kc_lab_realm }}
+      ansible.builtin.import_tasks: ../tasks/kc_oidc_client.yml
+      vars:
+        sso_app:
+          client_id: "{{ forgejo_kc_client_id }}"
+          name: Forgejo
+          url: "{{ forgejo_url }}"
+          redirect_uris: ["{{ forgejo_url }}/user/oauth2/{{ forgejo_sso_name }}/callback"]
+          post_logout: "{{ forgejo_url }}/"
+
+- name: Forgejo signs in through Keycloak
+  hosts: "{{ kc_host | default('fedora') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - iam_defaults
+  vars:
+    forgejo_oidc_secret: "{{ hostvars['localhost']['sso_client_secret'] }}"
+  tasks:
+    - name: Forgejo drop-in, authentication source, verify
+      ansible.builtin.import_tasks: ../tasks/sso_forgejo_host.yml

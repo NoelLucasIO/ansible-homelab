@@ -1,0 +1,74 @@
+---
+# One confidential OIDC client in realm kc_lab_realm for an app (code flow + PKCE), with a
+# "groups" claim (group names, AD groups included), then its secret read back from the admin
+# API into sso_client_secret. Keycloak generates the secret; nobody handles it.
+# Input: sso_app = {client_id, name, url, redirect_uris, post_logout}
+- name: OIDC client {{ sso_app.client_id }}
+  middleware_automation.keycloak.keycloak_client:
+    realm: "{{ kc_lab_realm }}"
+    client_id: "{{ sso_app.client_id }}"
+    name: "{{ sso_app.name }}"
+    description: "{{ sso_app.url }} (managed by Ansible, iam/playbooks/sso-{{ sso_app.client_id }}.yml)"
+    protocol: openid-connect
+    enabled: true
+    public_client: false
+    client_authenticator_type: client-secret
+    standard_flow_enabled: true
+    implicit_flow_enabled: false
+    direct_access_grants_enabled: false
+    service_accounts_enabled: false
+    frontchannel_logout: true
+    full_scope_allowed: true
+    root_url: "{{ sso_app.url }}"
+    base_url: /
+    redirect_uris: "{{ sso_app.redirect_uris }}"
+    web_origins: ["{{ sso_app.url }}"]
+    attributes:
+      pkce.code.challenge.method: S256
+      post.logout.redirect.uris: "{{ sso_app.post_logout }}"
+    protocol_mappers:
+      - name: groups
+        protocol: openid-connect
+        protocolMapper: oidc-group-membership-mapper
+        config:
+          claim.name: groups
+          full.path: "false"
+          id.token.claim: "true"
+          access.token.claim: "true"
+          userinfo.token.claim: "true"
+          introspection.token.claim: "true"
+    state: present
+
+- name: Admin API token ({{ sso_app.client_id }})
+  ansible.builtin.uri:
+    url: "{{ kc_url }}/realms/master/protocol/openid-connect/token"
+    method: POST
+    body_format: form-urlencoded
+    body:
+      grant_type: client_credentials
+      client_id: "{{ kc_automation_client_id }}"
+      client_secret: "{{ kc_automation_client_secret }}"
+    validate_certs: "{{ kc_validate_certs }}"
+  register: sso_kc_tok
+  no_log: true
+
+- name: Client id of {{ sso_app.client_id }}
+  ansible.builtin.uri:
+    url: "{{ kc_url }}/admin/realms/{{ kc_lab_realm }}/clients?clientId={{ sso_app.client_id }}"
+    headers: {Authorization: "Bearer {{ sso_kc_tok.json.access_token }}"}
+    validate_certs: "{{ kc_validate_certs }}"
+  register: sso_kc_client
+  failed_when: sso_kc_client.json | length != 1
+
+- name: Client secret of {{ sso_app.client_id }}
+  ansible.builtin.uri:
+    url: "{{ kc_url }}/admin/realms/{{ kc_lab_realm }}/clients/{{ sso_kc_client.json[0].id }}/client-secret"
+    headers: {Authorization: "Bearer {{ sso_kc_tok.json.access_token }}"}
+    validate_certs: "{{ kc_validate_certs }}"
+  register: sso_kc_secret_q
+  no_log: true
+
+- name: Remember it for the app host
+  ansible.builtin.set_fact:
+    sso_client_secret: "{{ sso_kc_secret_q.json.value }}"
+  no_log: true

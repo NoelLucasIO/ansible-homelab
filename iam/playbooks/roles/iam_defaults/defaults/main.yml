@@ -52,6 +52,20 @@ grafana_sso_name: Lab SSO                 # "Sign in with Lab SSO"
 grafana_admin_group: lab-admins           # Grafana server admin + org Admin
 grafana_viewer_group: lab-users           # Viewer; anyone in neither group is refused
 
+# Forgejo (sso-forgejo.yml): same idea; its Quadlet on kc_host gets a drop-in, the
+# authentication source is managed with `forgejo admin auth` inside the container.
+forgejo_fqdn: "git.{{ iam_domain }}"
+forgejo_url: "https://{{ forgejo_fqdn }}"
+forgejo_local_url: http://127.0.0.1:3300
+forgejo_unit: forgejo                     # forgejo.container / forgejo.service / container name
+forgejo_dropin: 40-sso.conf
+forgejo_kc_client_id: forgejo
+forgejo_sso_name: Keycloak                # authentication source name ("Sign in with Keycloak"); no spaces: it is part of the callback URL
+forgejo_user_group: lab-users             # required to sign in at all (admins belong to it too)
+forgejo_admin_group: lab-admins           # site admins
+forgejo_db_container: postgres            # Forgejo's database (to look up the source)
+forgejo_db: forgejo
+
 # --- Keycloak on the Podman host -------------------------
 kc_host: fedora                           # inventory name of the Podman host
 kc_owner: "{{ pki_owner | default('CHANGE_ME') }}"   # owner of the rootless postgres Quadlet (lingering on); same as pki's

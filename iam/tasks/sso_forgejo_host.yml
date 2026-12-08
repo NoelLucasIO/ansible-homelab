@@ -1,0 +1,162 @@
+---
+- name: Owner of the rootless Quadlets
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ kc_owner }}"
+
+- name: Remember the unit dir and the environment rootless Podman/systemd need
+  ansible.builtin.set_fact:
+    forgejo_dropin_dir: "{{ ansible_facts.getent_passwd[kc_owner][4] }}/.config/containers/systemd/{{ forgejo_unit }}.container.d"
+    forgejo_marker: "{{ ansible_facts.getent_passwd[kc_owner][4] }}/.config/{{ forgejo_unit }}-sso.sha256"
+    forgejo_user_env:
+      XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[kc_owner][1] }}"
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts.getent_passwd[kc_owner][1] }}/bus"
+
+# Forgejo's Quadlet is not managed here; this play only adds a drop-in.
+- name: Forgejo's Quadlet exists
+  ansible.builtin.stat:
+    path: "{{ forgejo_dropin_dir | dirname }}/{{ forgejo_unit }}.container"
+  register: forgejo_unit_file
+
+- name: Forgejo's Quadlet check
+  ansible.builtin.assert:
+    that: forgejo_unit_file.stat.exists
+    fail_msg: "{{ forgejo_dropin_dir | dirname }}/{{ forgejo_unit }}.container not found on {{ inventory_hostname }}."
+    quiet: true
+
+- name: Drop-in directory
+  ansible.builtin.file:
+    path: "{{ forgejo_dropin_dir }}"
+    state: directory
+    owner: "{{ kc_owner }}"
+    group: "{{ kc_owner }}"
+    mode: "0755"
+
+- name: SSO drop-in (registration through SSO only)
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/forgejo/sso.conf.j2"
+    dest: "{{ forgejo_dropin_dir }}/{{ forgejo_dropin }}"
+    owner: "{{ kc_owner }}"
+    group: "{{ kc_owner }}"
+    mode: "0644"
+  register: forgejo_dropin_file
+
+- name: Reload the user's systemd (Quadlet generator)
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    scope: user
+  become: true
+  become_user: "{{ kc_owner }}"
+  environment: "{{ forgejo_user_env }}"
+  when: forgejo_dropin_file is changed  # noqa: no-handler
+
+- name: Restart Forgejo
+  ansible.builtin.systemd_service:
+    name: "{{ forgejo_unit }}.service"
+    state: restarted
+    scope: user
+  become: true
+  become_user: "{{ kc_owner }}"
+  environment: "{{ forgejo_user_env }}"
+  when: forgejo_dropin_file is changed  # noqa: no-handler
+
+- name: Forgejo is healthy
+  ansible.builtin.uri:
+    url: "{{ forgejo_local_url }}/api/healthz"
+  register: forgejo_health
+  until: forgejo_health.status == 200
+  retries: 30
+  delay: 5
+
+# The source lives in Forgejo's database and the CLI can't show its secret, so a fingerprint of
+# the wanted settings (secret included) decides whether to add or update it.
+- name: Wanted settings of the authentication source
+  ansible.builtin.set_fact:
+    forgejo_auth_args:
+      - --name
+      - "{{ forgejo_sso_name }}"
+      - --provider
+      - openidConnect
+      - --key
+      - "{{ forgejo_kc_client_id }}"
+      - --secret
+      - "{{ forgejo_oidc_secret }}"
+      - --auto-discover-url
+      - "{{ kc_url }}/realms/{{ kc_lab_realm }}/.well-known/openid-configuration"
+      - --scopes
+      - openid
+      - --scopes
+      - profile
+      - --scopes
+      - email
+      - --skip-local-2fa
+      - --group-claim-name
+      - groups
+      - --admin-group
+      - "{{ forgejo_admin_group }}"
+      - --required-claim-name
+      - groups
+      - --required-claim-value
+      - "{{ forgejo_user_group }}"
+  no_log: true
+
+- name: Fingerprint of those settings
+  ansible.builtin.set_fact:
+    forgejo_auth_sha: "{{ forgejo_auth_args | join('\n') | hash('sha256') }}"
+
+- name: Recorded fingerprint
+  ansible.builtin.slurp:
+    src: "{{ forgejo_marker }}"
+  register: forgejo_marker_file
+  failed_when: false
+
+- name: Existing source "{{ forgejo_sso_name }}"
+  ansible.builtin.command:
+    argv: [podman, exec, "{{ forgejo_db_container }}", psql, -U, postgres, -d, "{{ forgejo_db }}", -Atc,
+           "select id from login_source where name = '{{ forgejo_sso_name }}'"]
+  become: true
+  become_user: "{{ kc_owner }}"
+  environment: "{{ forgejo_user_env }}"
+  register: forgejo_src
+  changed_when: false
+
+- name: Add or update the source
+  ansible.builtin.command:
+    argv: "{{ ['podman', 'exec', forgejo_unit, 'forgejo', 'admin', 'auth']
+              + (['update-oauth', '--id', forgejo_src.stdout] if forgejo_src.stdout | length else ['add-oauth'])
+              + forgejo_auth_args }}"
+  become: true
+  become_user: "{{ kc_owner }}"
+  environment: "{{ forgejo_user_env }}"
+  when: >-
+    forgejo_src.stdout | length == 0
+    or (forgejo_marker_file.content | default('') | b64decode | trim) != forgejo_auth_sha
+  changed_when: true
+  no_log: true                  # the arguments hold the client secret
+
+- name: Record the fingerprint
+  ansible.builtin.copy:
+    content: "{{ forgejo_auth_sha }}\n"
+    dest: "{{ forgejo_marker }}"
+    owner: "{{ kc_owner }}"
+    group: "{{ kc_owner }}"
+    mode: "0600"
+
+# The SSO button's endpoint must send the browser to Keycloak's authorize URL for this client.
+- name: Sign-in redirects to Keycloak
+  ansible.builtin.uri:
+    url: "{{ forgejo_local_url }}/user/oauth2/{{ forgejo_sso_name }}"
+    follow_redirects: none
+    status_code: [302, 307]
+  register: forgejo_sso
+  failed_when: >-
+    forgejo_sso.status not in [302, 307]
+    or not forgejo_sso.location | default('') is search('^' ~ (kc_url ~ '/realms/' ~ kc_lab_realm ~ '/protocol/openid-connect/auth') | regex_escape)
+    or ('client_id=' ~ forgejo_kc_client_id) not in forgejo_sso.location | default('')
+
+- name: Done
+  ansible.builtin.debug:
+    msg: >-
+      {{ forgejo_url }} offers "Sign in with {{ forgejo_sso_name }}" (realm {{ kc_lab_realm }}):
+      {{ forgejo_user_group }} may sign in (accounts are created on first sign-in), {{ forgejo_admin_group }}
+      also become site admins, everyone else is refused. Local accounts still work (break-glass).
