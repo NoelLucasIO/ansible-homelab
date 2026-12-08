@@ -9,3 +9,7 @@ updates:
     directory: /ci
     schedule:
       interval: weekly
+    ignore:
+      # ansible-core 2.22 needs Python >= 3.13 and ci.yml runs 3.12. Drop this when CI moves up.
+      - dependency-name: ansible-core
+        versions: [">=2.22"]
