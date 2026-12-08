@@ -38,18 +38,22 @@ Volume={{ certmate_data_dir }}/backups:/app/backups
 # The image starts gunicorn on 0.0.0.0, which with Network=host is every interface of the
 # host. Same command, bound to {{ certmate_bind }}: NPM is the only way in.
 # One worker by design: the renewal scheduler runs inside it.
-Exec=gunicorn --bind {{ certmate_bind }}:{{ certmate_port }} --workers 1 --threads {{ certmate_gunicorn_threads }} --timeout {{ certmate_gunicorn_timeout }} --access-logfile - --error-logfile - --log-level info app:app
+Exec=gunicorn --bind {{ certmate_bind }}:{{ certmate_port }} --workers 1 --threads {{ certmate_gunicorn_threads }} --timeout {{ certmate_gunicorn_timeout }} --graceful-timeout 30 --access-logfile - --error-logfile - --log-level info app:app
 HealthCmd=curl -fsS -m 8 http://{{ certmate_bind }}:{{ certmate_health_port }}/health
 HealthInterval=30s
 HealthTimeout=10s
 HealthRetries=3
 HealthStartPeriod=40s
 HealthOnFailure=kill
+# gunicorn drains for up to 30 s on SIGTERM (a renewal may be mid-flight); podman's
+# default 10 s would SIGKILL it (exit 137). Keep: graceful 30 < StopTimeout 45 < TimeoutStopSec 60.
+StopTimeout=45
 
 [Service]
 Restart=always
 RestartSec=10
 TimeoutStartSec=180
+TimeoutStopSec=60
 
 [Install]
 WantedBy=default.target

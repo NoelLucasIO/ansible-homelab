@@ -27,6 +27,34 @@
   when: certmate_prom_key.content is defined
   no_log: true
 
+- name: Is a new scrape key needed?
+  ansible.builtin.set_fact:
+    certmate_prom_key_needed: "{{ certmate_prom_key.content is not defined or certmate_prom_key_ok.status | default(401) != 200 }}"
+
+# A key whose file is gone (remove.yml deletes it) or no longer works is useless: revoke the
+# older keys of that name before making the new one, so remove/deploy cycles leave none behind.
+- name: API keys CertMate holds
+  ansible.builtin.uri:
+    url: "http://{{ certmate_bind }}:{{ certmate_port }}/api/keys"
+    headers: { Authorization: "Bearer {{ certmate_api_token }}" }
+    return_content: true
+  register: certmate_keys
+  when: certmate_prom_key_needed | bool
+  no_log: true
+
+- name: Revoke older scrape keys named {{ certmate_prom_key_name }}
+  ansible.builtin.uri:
+    url: "http://{{ certmate_bind }}:{{ certmate_port }}/api/keys/{{ item }}"
+    method: DELETE
+    headers: { Authorization: "Bearer {{ certmate_api_token }}" }
+    status_code: [200, 204]
+  loop: >-
+    {{ certmate_keys.json['keys'] | default({}) | dict2items
+       | selectattr('value.name', 'equalto', certmate_prom_key_name)
+       | rejectattr('value.revoked', 'true') | map(attribute='key') | list }}
+  changed_when: true
+  when: certmate_prom_key_needed | bool
+
 - name: New viewer API key for the scrape
   ansible.builtin.uri:
     url: "http://{{ certmate_bind }}:{{ certmate_port }}/api/keys"
@@ -38,7 +66,7 @@
     return_content: true
   register: certmate_prom_key_new
   changed_when: true
-  when: certmate_prom_key.content is not defined or certmate_prom_key_ok.status | default(401) != 200
+  when: certmate_prom_key_needed | bool
   no_log: true
 
 # Read-only on CertMate (viewer). Mode 0644 because Prometheus runs in a user namespace and

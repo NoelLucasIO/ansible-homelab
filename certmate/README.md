@@ -116,4 +116,19 @@ namespace. It is read-only on CertMate, and local users of the host can read it.
   to NIOS with the challenge-zone setup above, about 2 minutes end to end (mostly CertMate's DNS
   propagation wait). The challenge TXT was removed afterwards. Checked: an unsigned update and the
   same key against the main zone are both refused.
-- **Not tested yet:** a renewal, a deploy hook, and `remove.yml` (syntax-checked only).
+- **From AAP** (2026-12-08): `aap-setup.yml`, then the deploy job template; same result as the CLI.
+- **Renewal tested** (2026-12-08): a forced renewal issued a new serial over the same alias
+  (`domain_alias` is kept in the certificate's metadata). The failure path was hit first by
+  accident: with the alias CNAME missing, step-ca reported a DNS error, CertMate logged
+  `RENEWAL_FAILED` and kept serving the old certificate. Delete the CNAME only after the
+  certificate is gone.
+- **Deploy hook tested** (2026-12-08): a domain hook ran from the dry-run button and again on the
+  `renewed` event, with `$CERTMATE_CERT_PATH` pointing at the new certificate; both are in
+  `/api/deploy/history`.
+- **`remove.yml` tested** (2026-12-08): it stops the unit and removes the unit, the Podman secrets
+  and the Prometheus files, and leaves the data. A redeploy brought back the admin, the CA and DNS
+  accounts, the certificates and the hooks; the old scrape key was revoked and a new one issued. A
+  second run changed nothing.
+- **Stop timeout** (2026-12-08): the first stop ended in SIGKILL (exit 137) after Podman's default
+  10 s, while gunicorn was still draining. The unit now uses gunicorn `--graceful-timeout 30`,
+  `StopTimeout=45` and `TimeoutStopSec=60`, so a renewal in flight gets to finish.
