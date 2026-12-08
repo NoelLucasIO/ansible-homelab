@@ -1,0 +1,9 @@
+{
+  "name": "certmate-mcp-image",
+  "private": true,
+  "description": "Pins certmate-mcp-server and its dependencies for the local Podman image (see README.md).",
+  "license": "MIT",
+  "dependencies": {
+    "certmate-mcp-server": "1.2.0"
+  }
+}

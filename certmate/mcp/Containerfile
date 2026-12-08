@@ -1,0 +1,18 @@
+# CertMate MCP server (upstream certmate-mcp-server from npm), stdio only, run by the MCP client.
+# Build: podman build -t localhost/certmate-mcp certmate/mcp/   (from the repo root)
+# Pinned: base by digest (ubi10/nodejs-24-minimal as of 2026-12-08), npm tree by package-lock.json.
+# Bump deliberately: change the version in package.json, `npm install --package-lock-only
+# --ignore-scripts`, review the lockfile diff, rebuild.
+ARG BASE=registry.access.redhat.com/ubi10/nodejs-24-minimal@sha256:5b57e7c21c0bc05aa91c17c0029b38a95becde7b8db853e18e78dbfb21847102
+FROM ${BASE}
+
+# Installed as root so the code is read-only to the user it runs as.
+USER 0
+WORKDIR /opt/certmate-mcp
+COPY --chmod=0644 package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund --cache /tmp/npm-cache \
+ && rm -rf /tmp/npm-cache
+
+USER 1001
+ENV NODE_ENV=production CERTMATE_AGENT_ID=certmate-mcp-p620
+ENTRYPOINT ["node", "/opt/certmate-mcp/node_modules/certmate-mcp-server/index.js"]

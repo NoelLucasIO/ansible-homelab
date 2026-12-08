@@ -104,6 +104,33 @@ namespace. It is read-only on CertMate, and local users of the host can read it.
 - **One instance only.** The renewal scheduler runs inside the web process; a second copy would
   renew the same certificates twice.
 
+## MCP server (for Claude or another MCP client)
+
+Upstream's MCP server (`certmate-mcp-server` on npm, MIT) speaks stdio only: the MCP client starts
+it as a child process and it calls CertMate's REST API. It therefore runs on the workstation, not
+on the CertMate host, and needs no Node there: [`mcp/`](mcp/) builds it into a local image instead.
+
+- **Pinned:** the base by digest, the npm tree by `mcp/package-lock.json` (certmate-mcp-server 1.2.0).
+  Upstream's own examples run `npx -y certmate-mcp-server`, which fetches whatever is newest on each start.
+- **Build:** `podman build -t localhost/certmate-mcp certmate/mcp/` from the repo root.
+- **Key:** in CertMate, *Settings > API Keys*, create a key with role **operator** and **AI agent
+  key** ticked, so the audit trail records its actions as `agent`. Operator covers listing,
+  details, issuing, renewing and job polling. Deleting certificates, running deploy hooks, listing
+  DNS accounts and diagnostics need admin; the server refuses them with a 403 for this key.
+- **Client config** (Claude Desktop, `mcpServers`):
+
+  ```json
+  "certmate": {
+    "command": "podman",
+    "args": ["run", "-i", "--rm", "--pull=never", "-e", "CERTMATE_URL", "-e", "CERTMATE_TOKEN",
+             "localhost/certmate-mcp"],
+    "env": {
+      "CERTMATE_URL": "https://certmate.example.com",
+      "CERTMATE_TOKEN": "<operator agent key>"
+    }
+  }
+  ```
+
 ## Status
 
 - **Tested from the CLI** against the Podman host (2026-12-07, CertMate 2.63.0, Podman 6.2): steps 0
@@ -132,3 +159,5 @@ namespace. It is read-only on CertMate, and local users of the host can read it.
 - **Stop timeout** (2026-12-08): the first stop ended in SIGKILL (exit 137) after Podman's default
   10 s, while gunicorn was still draining. The unit now uses gunicorn `--graceful-timeout 30`,
   `StopTimeout=45` and `TimeoutStopSec=60`, so a renewal in flight gets to finish.
+- **MCP image tested** (2026-12-08): over stdio with a viewer key, it listed 16 tools and the
+  certificates; the admin-only DNS-account call was refused with a 403.
