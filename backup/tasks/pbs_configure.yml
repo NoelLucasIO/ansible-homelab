@@ -223,6 +223,8 @@
             path-style: "{{ pbs_offsite_path_style | bool }}"
             provider-quirks: "{{ pbs_offsite_quirks }}"
             rate-out: "{{ pbs_offsite_rate_out }}"
+            limit-active-requests: "{{ pbs_offsite_limit_active_requests | int }}"
+            limit-passive-requests: "{{ pbs_offsite_limit_passive_requests | int }}"
 
     - name: Datastores now
       ansible.builtin.uri:

@@ -77,8 +77,14 @@ pbs_offsite_bucket: ""                     # must already exist; private, "keep 
 pbs_offsite_region: us-east-005
 pbs_offsite_endpoint: !unsafe "{{bucket}}.s3.{{region}}.backblazeb2.com"   # literal: PBS fills in bucket and region
 pbs_offsite_path_style: false
-pbs_offsite_quirks: [skip-if-none-match-header]   # B2 rejects If-None-Match on PUT
+# B2: rejects If-None-Match on PUT; counts every object in a DeleteObjects batch against the request
+# rate (GC sweeps got 503 SlowDown within seconds, Dec 2026), so delete one object per request.
+pbs_offsite_quirks: [skip-if-none-match-header, delete-objects-via-delete-object]
 pbs_offsite_rate_out: 12500KB              # 100 Mbit/s (half the 200 Mbit/s uplink); KB = 1000 bytes
+# Request-rate limits (#/s, PBS 4.2.15+). B2 answered GC sweeps with 503 SlowDown (2026-12); these are
+# Backblaze support's suggested starting values. active = PUT/POST/DELETE, passive = GET/HEAD.
+pbs_offsite_limit_active_requests: 10
+pbs_offsite_limit_passive_requests: 20
 pbs_offsite_sync_schedule: "06:00"
 pbs_offsite_encrypted_only: true           # only client-encrypted snapshots leave the house
 pbs_offsite_keep: {keep-daily: 7, keep-weekly: 8, keep-monthly: 24, keep-yearly: 3}
