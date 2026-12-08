@@ -36,7 +36,21 @@ entra_authority: "https://login.microsoftonline.com/{{ entra_tenant_id }}"
 entra_alias: entra                        # redirect URI: https://<kc_fqdn>/realms/<kc_lab_realm>/broker/entra/endpoint
 entra_display_name: Microsoft Entra ID    # the button on the login page
 entra_admin_group: lab-admins             # Keycloak group (the AD group of the same name)
-kc_entra_enabled: "{{ entra_client_secret | default('CHANGE_ME') != 'CHANGE_ME' }}"
+kc_entra_enabled: "{{ entra_client_secret | default('CHANGE_ME') != 'CHANGE_ME' }}"   # configure the broker at all
+entra_broker_enabled: false               # show the Entra button / accept Entra sign-ins (off: AD only, settings kept)
+
+# --- Phase 4: apps sign in through Keycloak (realm kc_lab_realm, users from AD) --------
+# Grafana (sso-grafana.yml): its Quadlet on kc_host is not managed here; the play adds a
+# drop-in and a Podman secret, both owned by kc_owner.
+grafana_fqdn: "grafana.{{ iam_domain }}"
+grafana_url: "https://{{ grafana_fqdn }}"
+grafana_local_url: http://127.0.0.1:3001   # health and redirect checks on the host
+grafana_unit: grafana                     # grafana.container / grafana.service / Podman secret prefix
+grafana_dropin: 40-sso.conf
+grafana_kc_client_id: grafana
+grafana_sso_name: Lab SSO                 # "Sign in with Lab SSO"
+grafana_admin_group: lab-admins           # Grafana server admin + org Admin
+grafana_viewer_group: lab-users           # Viewer; anyone in neither group is refused
 
 # --- Keycloak on the Podman host -------------------------
 kc_host: fedora                           # inventory name of the Podman host

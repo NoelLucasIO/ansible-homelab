@@ -1,0 +1,98 @@
+---
+- name: Owner of the rootless Quadlets
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ kc_owner }}"
+
+- name: Remember the unit dir and the environment rootless Podman/systemd need
+  ansible.builtin.set_fact:
+    grafana_dropin_dir: "{{ ansible_facts.getent_passwd[kc_owner][4] }}/.config/containers/systemd/{{ grafana_unit }}.container.d"
+    grafana_user_env:
+      XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[kc_owner][1] }}"
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts.getent_passwd[kc_owner][1] }}/bus"
+
+# Grafana's Quadlet is not managed here; this play only adds a drop-in.
+- name: Grafana's Quadlet exists
+  ansible.builtin.stat:
+    path: "{{ grafana_dropin_dir | dirname }}/{{ grafana_unit }}.container"
+  register: grafana_unit_file
+
+- name: Grafana's Quadlet check
+  ansible.builtin.assert:
+    that: grafana_unit_file.stat.exists
+    fail_msg: "{{ grafana_dropin_dir | dirname }}/{{ grafana_unit }}.container not found on {{ inventory_hostname }}."
+    quiet: true
+
+- name: Client secret as a Podman secret
+  containers.podman.podman_secret:
+    name: "{{ grafana_unit }}-oidc-secret"
+    data: "{{ grafana_oidc_secret }}"
+    state: present
+  become: true
+  become_user: "{{ kc_owner }}"
+  environment: "{{ grafana_user_env }}"
+  register: grafana_secret
+  no_log: true
+
+- name: Drop-in directory
+  ansible.builtin.file:
+    path: "{{ grafana_dropin_dir }}"
+    state: directory
+    owner: "{{ kc_owner }}"
+    group: "{{ kc_owner }}"
+    mode: "0755"
+
+- name: SSO drop-in
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/grafana/sso.conf.j2"
+    dest: "{{ grafana_dropin_dir }}/{{ grafana_dropin }}"
+    owner: "{{ kc_owner }}"
+    group: "{{ kc_owner }}"
+    mode: "0644"
+  register: grafana_dropin_file
+
+- name: Reload the user's systemd (Quadlet generator)
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    scope: user
+  become: true
+  become_user: "{{ kc_owner }}"
+  environment: "{{ grafana_user_env }}"
+  when: grafana_dropin_file is changed  # noqa: no-handler
+
+- name: Restart Grafana
+  ansible.builtin.systemd_service:
+    name: "{{ grafana_unit }}.service"
+    state: restarted
+    scope: user
+  become: true
+  become_user: "{{ kc_owner }}"
+  environment: "{{ grafana_user_env }}"
+  when: grafana_dropin_file is changed or grafana_secret is changed  # noqa: no-handler
+
+- name: Grafana is healthy
+  ansible.builtin.uri:
+    url: "{{ grafana_local_url }}/api/health"
+  register: grafana_health
+  until: grafana_health.status == 200
+  retries: 30
+  delay: 5
+
+# The SSO button's endpoint must send the browser to Keycloak's authorize URL for this client.
+- name: Sign-in redirects to Keycloak
+  ansible.builtin.uri:
+    url: "{{ grafana_local_url }}/login/generic_oauth"
+    follow_redirects: none
+    status_code: [302]
+  register: grafana_sso
+  failed_when: >-
+    grafana_sso.status != 302
+    or not grafana_sso.location | default('') is search('^' ~ (kc_url ~ '/realms/' ~ kc_lab_realm ~ '/protocol/openid-connect/auth') | regex_escape)
+    or ('client_id=' ~ grafana_kc_client_id) not in grafana_sso.location | default('')
+
+- name: Done
+  ansible.builtin.debug:
+    msg: >-
+      {{ grafana_url }} offers "Sign in with {{ grafana_sso_name }}" (realm {{ kc_lab_realm }}):
+      {{ grafana_admin_group }} -> Grafana Admin, {{ grafana_viewer_group }} -> Viewer, everyone else refused.
+      The local admin login still works (break-glass).

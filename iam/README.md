@@ -25,7 +25,7 @@ brokering, not federation: the two patterns clients actually use.
 | — | Keycloak as code: realm `lab`, the passkey browser flow, brute-force protection, events | `playbooks/keycloak-config.yml` |
 | 3a | Realm `lab` → AD: LDAPS federation (read-only, OU `Lab`), lab groups | `playbooks/keycloak-config.yml` (`tasks/kc_ldap.yml`) |
 | 3b | Keycloak → Entra ID (OIDC broker) | `playbooks/keycloak-config.yml` (`tasks/kc_entra.yml`) |
-| 4 | Apps (OIDC/SAML clients); Linux hosts join AD (realmd/SSSD) | next |
+| 4 | Apps sign in through Keycloak (realm `lab`, AD users): Grafana first; more OIDC/SAML clients; Linux hosts join AD | `playbooks/sso-grafana.yml`; next |
 | 5 | Observability: events to Loki/Splunk, metrics to Prometheus, Grafana | next |
 | — | Maybe later: IdM with an AD trust, Authentik as a broker, SCIM | — |
 
@@ -140,6 +140,10 @@ expiry date** in IAM Entra, and run Keycloak config. Keycloak never returns a st
 the play sends it only when the provider is new or the expiry date differs from the one it
 recorded; same date means the old secret stays.
 
+The broker is **off** for now (`entra_broker_enabled: false`): its settings stay in Keycloak, but the
+login page shows no Entra button and Entra sign-ins are refused, so apps see AD users only. Set
+it to `true` and rerun Keycloak config to bring it back.
+
 Users' passwords and passkeys are never touched. Register passkeys in the account console
 (`/realms/<realm>/account` → Signing in).
 
@@ -156,13 +160,35 @@ the vault) and rerun `aap-setup.yml` to attach it.
 ansible-playbook playbooks/keycloak-config.yml -e @../site-vars.yml --ask-vault-pass
 ```
 
+## Phase 4: apps sign in through Keycloak
+
+Users come from AD (realm `lab`); each app is an OIDC client there and maps the AD groups to
+its own roles.
+
+**Grafana** (`playbooks/sso-grafana.yml`, AAP **SSO Grafana**):
+
+- Keycloak: confidential client `grafana` (code flow + PKCE), redirect
+  `https://grafana.<domain>/login/generic_oauth`, a `groups` claim with group names.
+- Grafana's Quadlet isn't managed here (it predates this project); the play adds
+  `grafana.container.d/40-sso.conf` and the Podman secret `grafana-oidc-secret` (the client
+  secret, read from Keycloak's API: nobody handles it), and restarts Grafana only when either
+  changes. Then it checks that the sign-in button redirects to Keycloak.
+- Roles: `lab-admins` → Grafana server admin + org Admin, `lab-users` → Viewer, anyone else is
+  refused (`role_attribute_strict`). Roles follow AD on every sign-in.
+- The local `admin` login stays (break-glass): the login form isn't disabled. Sign-out also ends
+  the Keycloak session.
+
+```bash
+ansible-playbook playbooks/sso-grafana.yml -e @../site-vars.yml --ask-vault-pass -K
+```
+
 ## AAP
 
 ```bash
 ansible-playbook playbooks/aap-setup.yml -e @../hcp-vm/aap.local.yml -e @../site-vars.yml
 ```
 
-Syncs the project, creates the credential types **IAM AD secrets**, **IAM Keycloak automation** and **IAM Entra**,
+Syncs the project, creates the credential types **IAM AD secrets**, **IAM Keycloak automation** and **IAM Entra**, the job template **SSO Grafana** (survey: the Podman host; `IAM Keycloak automation`),
 and creates or updates the job templates **Keycloak deploy** and **AD DC deploy** (survey: the
 Podman/KVM host) and **Keycloak config** (no survey; runs on the controller) with `homelab-ssh`,
 `homelab-secrets` (NIOS and NPM logins) and `IAM secrets`; the DC template also gets `IAM AD secrets`

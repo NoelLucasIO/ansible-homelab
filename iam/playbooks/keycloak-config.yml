@@ -118,5 +118,5 @@
         msg: >-
           Realm {{ kc_lab_realm }} is at {{ kc_url }}/realms/{{ kc_lab_realm }}/account; its users come
           from AD (OU {{ ad_ou }}, read-only, {{ ad_groups | join(', ') }}){{ (' and from Entra ID ("'
-          ~ entra_display_name ~ '" on the login page)') if kc_entra_enabled | bool else '' }}. Both realms
+          ~ entra_display_name ~ '" on the login page)') if kc_entra_enabled | bool and entra_broker_enabled | bool else '' }}. Both realms
           use {{ kc_browser_flow }}, brute-force protection and 30-day events.

@@ -62,7 +62,7 @@
     alias: "{{ entra_alias }}"
     display_name: "{{ entra_display_name }}"
     provider_id: oidc
-    enabled: true
+    enabled: "{{ entra_broker_enabled | bool }}"   # off: settings kept, no button, no Entra sign-ins
     trust_email: true                 # single-tenant app: the tenant's own users only
     store_token: false
     link_only: false

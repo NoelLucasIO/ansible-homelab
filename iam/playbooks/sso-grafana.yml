@@ -1,0 +1,47 @@
+---
+# Grafana signs in through Keycloak (realm kc_lab_realm, OIDC). Phase 4, first app.
+#   * Keycloak: confidential client "grafana" (code flow + PKCE) with a "groups" claim
+#   * Grafana: a drop-in for its existing Quadlet (grafana.container.d/40-sso.conf) and the
+#     client secret as a rootless Podman secret; Grafana restarts only when either changes
+#   * roles from the AD groups: lab-admins -> Grafana server admin + org Admin,
+#     lab-users -> Viewer, anyone else is refused (role_attribute_strict)
+# The local "admin" login stays as the break-glass account (the login form stays enabled).
+# Keycloak generates the client secret; the play copies it to the Podman host, so no one
+# handles it. Idempotent.
+#
+#   ansible-playbook playbooks/sso-grafana.yml -e @../site-vars.yml --ask-vault-pass -K
+- name: Keycloak client for Grafana
+  hosts: localhost
+  connection: local
+  become: false   # API calls from the controller; overrides AAP's privilege escalation
+  gather_facts: false
+  roles:
+    - iam_defaults
+  module_defaults:
+    group/middleware_automation.keycloak.keycloak:
+      auth_keycloak_url: "{{ kc_url }}"
+      auth_realm: master
+      auth_client_id: "{{ kc_automation_client_id }}"
+      auth_client_secret: "{{ kc_automation_client_secret }}"
+      validate_certs: "{{ kc_validate_certs }}"
+  tasks:
+    - name: Automation client secret given (AAP credential "IAM Keycloak automation", or the vault)
+      ansible.builtin.assert:
+        that: kc_automation_client_secret | default('CHANGE_ME') != 'CHANGE_ME'
+        fail_msg: kc_automation_client_secret is missing; attach "IAM Keycloak automation" to this job template.
+        quiet: true
+
+    - name: Grafana client in realm {{ kc_lab_realm }}
+      ansible.builtin.import_tasks: ../tasks/sso_grafana_client.yml
+
+- name: Grafana signs in through Keycloak
+  hosts: "{{ kc_host | default('fedora') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - iam_defaults
+  vars:
+    grafana_oidc_secret: "{{ hostvars['localhost']['grafana_kc_secret'] }}"
+  tasks:
+    - name: Grafana drop-in, secret, restart, verify
+      ansible.builtin.import_tasks: ../tasks/sso_grafana_host.yml

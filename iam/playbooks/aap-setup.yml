@@ -6,6 +6,7 @@
 #     and homelab-windows (ipam-vm's Windows VM secrets)
 #   * credential type "IAM Keycloak automation" and job template "Keycloak config"
 #   * credential type "IAM Entra" (Entra broker), attached to "Keycloak config"
+#   * job template "SSO Grafana" (phase 4: Grafana signs in through Keycloak)
 #
 #   ansible-playbook playbooks/aap-setup.yml -e @../hcp-vm/aap.local.yml -e @../site-vars.yml
 #   (aap.local.yml, git-ignored: aap_url and aap_token, or aap_user + aap_password)
@@ -228,6 +229,12 @@
           description: Keycloak as code at https://{{ kc_fqdn }}, realm {{ kc_lab_realm }} federating AD and brokering Entra ID, passkey browser flow, events
           timeout: 600
           extra_credentials: ["{{ iam_aap_kc_credential }}", "{{ iam_aap_ad_credential }}", "{{ iam_aap_entra_credential }}"]
+        - name: SSO Grafana
+          playbook: iam/playbooks/sso-grafana.yml
+          description: Grafana at https://{{ grafana_fqdn }} signs in through Keycloak (realm {{ kc_lab_realm }}, AD groups → roles)
+          timeout: 600
+          survey: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-keycloak.yml.j2') | from_yaml }}"
+          extra_credentials: ["{{ iam_aap_kc_credential }}"]
       loop_control:
         loop_var: aap_jt
         label: "{{ aap_jt.name }}"
