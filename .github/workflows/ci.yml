@@ -30,7 +30,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
-      - run: pip install ansible-core ansible-lint
+      - run: pip install --require-hashes -r ci/requirements.txt
       # Galaxy sometimes returns a malformed version list ("Missing expected 'results' in
       # ansible-galaxy cache"). Skip the response cache and retry once before failing.
       - name: Install collections
