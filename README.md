@@ -6,6 +6,7 @@ load balancing, IPAM, security scanning and observability, and every piece repor
 Loki and Grafana.
 
 [![ci](https://github.com/NoelLucasIO/ansible-homelab/actions/workflows/ci.yml/badge.svg)](https://github.com/NoelLucasIO/ansible-homelab/actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/NoelLucasIO/ansible-homelab/badge)](https://scorecard.dev/viewer/?uri=github.com/NoelLucasIO/ansible-homelab)
 ![AAP 2.7](https://img.shields.io/badge/AAP-2.7-EE0000?logo=redhat&logoColor=white)
 ![ansible-core 2.20](https://img.shields.io/badge/ansible--core-2.20-EE0000?logo=ansible&logoColor=white)
 ![Podman Quadlets](https://img.shields.io/badge/Podman-Quadlets-892CA0?logo=podman&logoColor=white)
