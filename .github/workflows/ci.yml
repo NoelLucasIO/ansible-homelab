@@ -31,13 +31,26 @@ jobs:
         with:
           python-version: "3.14"
       - run: pip install --require-hashes -r ci/requirements.txt
-      # Galaxy sometimes returns a malformed version list ("Missing expected 'results' in
-      # ansible-galaxy cache"), and sometimes just stalls (its own --timeout is per request and
-      # already 60s, which doesn't stop a slow crawl). Skip the response cache, cap each attempt
-      # at 3 minutes so a stall counts as a failure, and retry once before failing.
+      # Galaxy is slow: a full install takes ~2.5 min on a good day and stalls on a bad one.
+      # Cache the installed collections, keyed on the requirement files plus the month, so most
+      # runs never touch Galaxy and the unpinned collections still refresh monthly.
+      - name: Cache key month
+        id: month
+        run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - name: Cache collections
+        id: collections
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.ansible/collections
+          key: collections-${{ runner.os }}-${{ steps.month.outputs.month }}-${{ hashFiles('ci/requirements.yml', 'ci/requirements.txt') }}
+      # On a cache miss: Galaxy sometimes returns a malformed version list ("Missing expected
+      # 'results' in ansible-galaxy cache") and sometimes stalls (its own --timeout is per request,
+      # which doesn't stop a slow crawl). Skip the response cache, cap each attempt at 6 minutes
+      # so a stall counts as a failure, and retry once before failing.
       - name: Install collections
-        timeout-minutes: 8
+        if: steps.collections.outputs.cache-hit != 'true'
+        timeout-minutes: 14
         run: |
-          timeout 180 ansible-galaxy collection install -r ci/requirements.yml --no-cache \
-            || { sleep 20; timeout 180 ansible-galaxy collection install -r ci/requirements.yml --no-cache; }
+          timeout 360 ansible-galaxy collection install -r ci/requirements.yml --no-cache \
+            || { sleep 20; timeout 360 ansible-galaxy collection install -r ci/requirements.yml --no-cache; }
       - run: ansible-lint
