@@ -1,14 +1,14 @@
 # ansible-homelab
 
 **Ansible content for my home lab, run from Ansible Automation Platform 2.7** with a custom
-execution environment (ansible-core 2.20). It covers VMs on KVM, the lab CA, identity, backups,
+execution environment (ansible-core 2.22). It covers VMs on KVM, the lab CA, identity, backups,
 load balancing, IPAM, security scanning and observability, and every piece reports to Prometheus,
 Loki and Grafana.
 
 [![ci](https://github.com/NoelLucasIO/ansible-homelab/actions/workflows/ci.yml/badge.svg)](https://github.com/NoelLucasIO/ansible-homelab/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/NoelLucasIO/ansible-homelab/badge)](https://scorecard.dev/viewer/?uri=github.com/NoelLucasIO/ansible-homelab)
 ![AAP 2.7](https://img.shields.io/badge/AAP-2.7-EE0000?logo=redhat&logoColor=white)
-![ansible-core 2.20](https://img.shields.io/badge/ansible--core-2.20-EE0000?logo=ansible&logoColor=white)
+![ansible-core 2.22](https://img.shields.io/badge/ansible--core-2.22-EE0000?logo=ansible&logoColor=white)
 ![Podman Quadlets](https://img.shields.io/badge/Podman-Quadlets-892CA0?logo=podman&logoColor=white)
 ![ansible-lint production](https://img.shields.io/badge/ansible--lint-production-brightgreen?logo=ansible)
 ![gitleaks](https://img.shields.io/badge/secrets-gitleaks-blue)
@@ -21,7 +21,7 @@ Loki and Grafana.
 
 ```mermaid
 flowchart LR
-  AAP["⚙️ AAP 2.7<br/>job templates · surveys · schedules"] --> EE["📦 Execution env<br/>ee-minimal-rhel9 + collections"]
+  AAP["⚙️ AAP 2.7<br/>job templates · surveys · schedules"] --> EE["📦 Execution env<br/>homelab-ee-next + collections"]
   NB["NetBox"] -.->|dynamic inventory| AAP
 
   EE --> SRV[("🖥️ KVM server")]
@@ -127,14 +127,15 @@ Every directory has its own README with the details: surveys, variables and the 
 ### 📦 Build
 | Path | What it does |
 |---|---|
-| `ee/` | `ansible-builder` definition: `ee-minimal-rhel9:2.20` + `collections/requirements.yml` |
+| `ee/` | `ansible-builder` definitions, both on `collections/requirements.yml`: `homelab-ee-next` (Fedora minimal, Python 3.14, ansible-core 2.22; runs every job template) and `homelab-ee` (Red Hat `ee-minimal-rhel9:2.20`, kept as the supported fallback) |
 
 ---
 
 ## 🚀 Running it
 
 > [!NOTE]
-> Tested with ansible-core 2.20 (in the EE) and 2.22. The `ee/` image has every collection;
+> Tested with ansible-core 2.22 (`homelab-ee-next` and CI) and 2.20 (`homelab-ee`). 2.22 is required for
+> Fedora 45 targets (Python 3.15). The `ee/` images have every collection;
 > CLI runs need the ones in `ci/requirements.yml`.
 
 <details>
@@ -186,6 +187,10 @@ Vault file. Each `vault.yml.example` lists the expected keys.
 
 ```bash
 cd ee
+# homelab-ee-next (ansible-core 2.22, what the job templates use)
+ansible-builder build -f execution-environment-next.yml -t registry.example.com/homelab-ee-next:1.0 \
+  --container-runtime podman
+# homelab-ee (ansible-core 2.20, Red Hat supported base)
 ansible-builder build -t registry.example.com/homelab-ee:1.0 --container-runtime podman
 ```
 
