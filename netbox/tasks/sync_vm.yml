@@ -59,7 +59,7 @@
     headers: {Authorization: "Bearer {{ netbox_auth }}", Accept: application/json}
     validate_certs: "{{ netbox_validate_certs }}"
   register: nb_vm_stale
-  when: nb_h | length > 0 and nb_dom and nb_dom.name != nb_vm_name and nb_cluster | length > 0
+  when: nb_h | length > 0 and nb_dom | length > 0 and nb_dom.name != nb_vm_name and nb_cluster | length > 0
 
 - name: "Remove the record under the domain's own name: {{ nb_vm_name }}"
   ansible.builtin.uri:

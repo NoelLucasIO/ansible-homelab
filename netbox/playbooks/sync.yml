@@ -51,6 +51,7 @@
         executable: /bin/bash
       register: netbox_virsh_list
       changed_when: false
+      failed_when: false    # virsh installed but no libvirt daemon running (popwkst): no domains, not a failure
       when: netbox_sync_libvirt | bool and netbox_virsh.stat.exists | default(false)
 
     - name: Remember what was found
