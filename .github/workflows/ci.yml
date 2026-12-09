@@ -32,9 +32,12 @@ jobs:
           python-version: "3.14"
       - run: pip install --require-hashes -r ci/requirements.txt
       # Galaxy sometimes returns a malformed version list ("Missing expected 'results' in
-      # ansible-galaxy cache"). Skip the response cache and retry once before failing.
+      # ansible-galaxy cache"), and sometimes just stalls (its own --timeout is per request and
+      # already 60s, which doesn't stop a slow crawl). Skip the response cache, cap each attempt
+      # at 3 minutes so a stall counts as a failure, and retry once before failing.
       - name: Install collections
+        timeout-minutes: 8
         run: |
-          ansible-galaxy collection install -r ci/requirements.yml --no-cache \
-            || { sleep 20; ansible-galaxy collection install -r ci/requirements.yml --no-cache; }
+          timeout 180 ansible-galaxy collection install -r ci/requirements.yml --no-cache \
+            || { sleep 20; timeout 180 ansible-galaxy collection install -r ci/requirements.yml --no-cache; }
       - run: ansible-lint
