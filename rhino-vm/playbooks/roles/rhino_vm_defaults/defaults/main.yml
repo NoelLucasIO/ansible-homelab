@@ -10,8 +10,8 @@
 # The playbook downloads rhino-kvm-build.py at this commit and checks its SHA-256, so a
 # change upstream never reaches a build until both values here are updated together.
 rhino_tool_raw: https://raw.githubusercontent.com/NoelLucasIO/Utilities
-rhino_tool_version: c5ae78310a0a5e507fb97dba6093b757a198c1a1   # full commit SHA, never a branch
-rhino_tool_sha256: e3a7159fd94bf13784920533f8e50ee3c36012cf322f7b0e7ccd2766d1480738
+rhino_tool_version: 07f1fd550e4822a84b4b27aa70e94f74a9c92b8f   # full commit SHA, never a branch
+rhino_tool_sha256: 9166612d6c0d11ac1846ce22b67e8f0320ce5bc39da4e043f8d496e7fa2d2d11
 rhino_tool_dir: /opt/rhino-kvm-build          # script + overlay-4.4.1 link, on the hypervisor
 
 # --- Where the VM is built (per-host paths go in host_vars) ----------------------------
