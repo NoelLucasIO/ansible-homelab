@@ -18,6 +18,7 @@ Optional: `-e vm_memory_mb=8192 -e vm_vcpus=4 -e vm_disk_gb=80`
 | `vm_os` | Source (in `vm_iso_dir`, default `/data/ISO`) | Installer |
 | --- | --- | --- |
 | `rocky9` (default) | `rocky-9-genericcloud-base.qcow2` (prebuilt cloud image) | none |
+| `rocky10` | `Rocky-10.*-x86_64-dvd1.iso` | kickstart |
 | `rhel9` | `rhel-9.*-x86_64-dvd.iso` | kickstart |
 | `rhel10` | `rhel-10.*-x86_64-dvd.iso` | kickstart |
 | `centos-stream9` | `CentOS-Stream-9-*-x86_64-dvd1.iso` | kickstart |

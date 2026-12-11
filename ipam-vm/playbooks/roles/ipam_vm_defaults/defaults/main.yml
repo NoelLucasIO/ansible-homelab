@@ -22,6 +22,11 @@ vm_os_catalog:
     image: rocky-9-genericcloud-base.qcow2
     family: redhat
     variants: [rocky9, rocky9.0]
+  rocky10:
+    iso: Rocky-10.*-x86_64-dvd1.iso
+    family: redhat
+    installer: kickstart
+    variants: [rocky10.3, rocky10.2, rocky10.1, rocky10.0, rocky10, rhel10.2, rhel10-unknown]
   rhel9:
     iso: rhel-9.*-x86_64-dvd.iso
     family: redhat
