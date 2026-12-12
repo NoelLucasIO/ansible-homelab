@@ -31,6 +31,8 @@ or a weaker battery wants a higher `nut_shutdown_charge_percent` or `nut_shutdow
 2. **Site values** (`site-vars.yml`):
    ```yaml
    nut_hosts_default: server1.example.com     # survey default: host(s) with a UPS on USB, never "all"
+   nut_host_overrides:                        # optional, per host: charge_percent, runtime_seconds
+     server1.example.com: {runtime_seconds: 420}
    nut_prom_host: fedora.example.com
    nut_prom_rules_dir: /srv/prometheus/config/rules.d
    nut_prom_owner: youruser

@@ -24,6 +24,7 @@
       nut_prom_rules_dir: "{{ nut_prom_rules_dir | default('') }}"
       nut_prom_owner: "{{ nut_prom_owner | default('root') }}"
       nut_prom_url: "{{ nut_prom_url | default('http://127.0.0.1:9090') }}"
+      nut_host_overrides: "{{ nut_host_overrides | default({}) }}"
   module_defaults:
     ansible.builtin.uri:
       headers: "{{ {'Authorization': 'Bearer ' ~ aap_token} if aap_token | default('') | length > 0 else omit }}"

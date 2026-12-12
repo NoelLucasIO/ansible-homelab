@@ -6,13 +6,16 @@ nut_ups_name: ups
 nut_ups_desc: "{{ inventory_hostname }} UPS"
 nut_driver: usbhid-ups
 nut_port: auto
-nut_vendorid: "051D"                 # APC. "" lets the driver take any USB UPS it knows.
+nut_vendorid: ""                     # "" = the one USB UPS on the host (any make); e.g. "051D" APC, "0764" CyberPower
 
 # --- When to shut down: whichever comes first. The driver ignores the UPS's own
 # low-battery signal (ignorelb, usually ~10%: far too late with VMs to stop) and raises
 # LB from these instead.
-nut_shutdown_charge_percent: 50
-nut_shutdown_runtime_seconds: 600
+# Per host: nut_host_overrides (site-vars.yml → the AAP template's extra vars), e.g. a host
+# on an older battery: {server1.example.com: {runtime_seconds: 420}}.
+nut_host_overrides: {}
+nut_shutdown_charge_percent: "{{ (nut_host_overrides[inventory_hostname] | default({})).charge_percent | default(50) }}"
+nut_shutdown_runtime_seconds: "{{ (nut_host_overrides[inventory_hostname] | default({})).runtime_seconds | default(600) }}"
 
 # --- Shutdown. The UPS's outlets are always cut after the host halts (killpower), so a
 # host that finished shutting down while mains came back still powers on again.
