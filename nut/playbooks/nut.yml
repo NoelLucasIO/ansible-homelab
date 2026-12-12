@@ -1,0 +1,16 @@
+---
+# NUT on hosts with a USB-attached UPS: driver + upsd (localhost only) + upsmon as primary.
+# On low battery (nut_shutdown_charge_percent or nut_shutdown_runtime_seconds, whichever
+# comes first) the host shuts down cleanly: libvirt-guests stops the KVM guests in parallel,
+# then the host halts and the UPS cuts its outlets (killpower) so everything powers back on
+# when mains returns. Metrics via node_exporter's textfile collector, alerts in Prometheus.
+# Fedora/RHEL family and Arch/CachyOS. Safe to rerun.
+#   ansible-playbook playbooks/nut.yml -i inventory.yml -e @../site-vars.yml -K
+#   ansible-playbook playbooks/nut.yml -i inventory.yml -e @../site-vars.yml -K --check   (plan only)
+- name: NUT (UPS monitoring and clean shutdown)
+  hosts: "{{ nut_hosts | default('nut') }}"
+  gather_facts: true
+  gather_subset: [min]
+  become: true
+  roles:
+    - nut

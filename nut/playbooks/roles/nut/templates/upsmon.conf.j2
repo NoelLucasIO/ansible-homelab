@@ -1,0 +1,27 @@
+# Managed by Ansible (nut)
+MONITOR {{ nut_ups_name }}@localhost 1 upsmon {{ nut_monitor_password }} primary
+MINSUPPLIES 1
+SHUTDOWNCMD "{{ nut_shutdown_cmd }}"
+
+POLLFREQ 5
+POLLFREQALERT 5
+HOSTSYNC 15
+DEADTIME 15
+FINALDELAY {{ nut_finaldelay }}
+RBWARNTIME 43200
+NOCOMMWARNTIME 300
+
+# After the host halts, the shutdown hook (nutshutdown) sees this flag and tells the UPS
+# to cut its outlets; they come back with mains, and the host with them (BIOS AC recovery).
+POWERDOWNFLAG "/etc/killpower"
+
+# Events go to syslog (journal → Alloy → Loki) and to logged-in terminals.
+NOTIFYFLAG ONLINE   SYSLOG+WALL
+NOTIFYFLAG ONBATT   SYSLOG+WALL
+NOTIFYFLAG LOWBATT  SYSLOG+WALL
+NOTIFYFLAG FSD      SYSLOG+WALL
+NOTIFYFLAG SHUTDOWN SYSLOG+WALL
+NOTIFYFLAG COMMOK   SYSLOG
+NOTIFYFLAG COMMBAD  SYSLOG+WALL
+NOTIFYFLAG NOCOMM   SYSLOG+WALL
+NOTIFYFLAG REPLBATT SYSLOG+WALL

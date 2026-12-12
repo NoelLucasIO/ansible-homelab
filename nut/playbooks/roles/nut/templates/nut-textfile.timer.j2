@@ -1,0 +1,11 @@
+# Managed by Ansible (nut)
+[Unit]
+Description=UPS metrics every {{ nut_metrics_interval }}
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec={{ nut_metrics_interval }}
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

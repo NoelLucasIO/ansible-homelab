@@ -1,0 +1,255 @@
+---
+- name: Supported OS
+  ansible.builtin.assert:
+    that: ansible_facts['os_family'] in ['RedHat', 'Archlinux']
+    fail_msg: "{{ inventory_hostname }}: {{ ansible_facts['os_family'] }} isn't handled (Fedora/RHEL family, Arch/CachyOS)."
+    quiet: true
+
+- name: Paths and packages for this OS
+  ansible.builtin.set_fact:
+    nut_conf_dir: "{{ '/etc/ups' if ansible_facts['os_family'] == 'RedHat' else '/etc/nut' }}"
+    nut_packages: "{{ ['nut', 'nut-client'] if ansible_facts['os_family'] == 'RedHat' else ['nut'] }}"
+    nut_libvirt_guests_conf: "{{ '/etc/sysconfig/libvirt-guests' if ansible_facts['os_family'] == 'RedHat' else '/etc/conf.d/libvirt-guests' }}"
+
+- name: NUT packages
+  ansible.builtin.package:
+    name: "{{ nut_packages }}"
+    state: present
+  register: nut_pkg
+
+# The package's udev rules give the nut group the UPS's USB device; apply them to a UPS
+# that was plugged in before the package existed.
+- name: Apply NUT's udev rules to the attached UPS
+  ansible.builtin.command: udevadm trigger --subsystem-match=usb --action=add
+  when: nut_pkg is changed  # noqa: no-handler
+  changed_when: true
+
+# On a host without NUT, check mode can't go further: no package means no config directory,
+# no nut group and no units to plan against.
+- name: Fresh host in check mode
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }}: NUT isn't installed yet, so check mode can only show the
+      package install. A real run (or Check after one) plans the configuration.
+  when: ansible_check_mode and nut_pkg is changed
+
+- name: Stop here (check mode, fresh host)
+  ansible.builtin.meta: end_host
+  when: ansible_check_mode and nut_pkg is changed
+
+# --- upsmon's password for upsd: random, made once on the host, never in the repo ------
+- name: Upsmon password file exists?
+  ansible.builtin.stat:
+    path: "{{ nut_conf_dir }}/upsmon.secret"
+  register: nut_secret_st
+
+- name: Make the upsmon password
+  ansible.builtin.shell: |
+    set -o pipefail
+    umask 077
+    head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32 > {{ nut_conf_dir }}/upsmon.secret
+  args:
+    executable: /bin/bash
+  when: not nut_secret_st.stat.exists
+  changed_when: true
+
+- name: Read it
+  ansible.builtin.slurp:
+    src: "{{ nut_conf_dir }}/upsmon.secret"
+  register: nut_secret
+  when: nut_secret_st.stat.exists or not ansible_check_mode
+  no_log: true
+
+# Check mode on a host without the file yet: a stand-in, so the templates can be planned.
+- name: Keep it
+  ansible.builtin.set_fact:
+    nut_monitor_password: "{{ (nut_secret.content | b64decode | trim) if nut_secret.content is defined else 'check-mode-placeholder' }}"
+  no_log: true
+
+- name: Got a usable password
+  ansible.builtin.assert:
+    that: nut_monitor_password | length >= 16
+    fail_msg: "{{ nut_conf_dir }}/upsmon.secret is short or empty; remove it and rerun."
+    quiet: true
+  no_log: true
+
+# --- Configuration --------------------------------------------------------------------
+- name: Write nut.conf (standalone)
+  ansible.builtin.template:
+    src: nut.conf.j2
+    dest: "{{ nut_conf_dir }}/nut.conf"
+    owner: root
+    group: nut
+    mode: "0640"
+  notify: [Restart NUT driver, Restart upsd, Restart upsmon]
+
+- name: Write ups.conf (driver, shutdown thresholds)
+  ansible.builtin.template:
+    src: ups.conf.j2
+    dest: "{{ nut_conf_dir }}/ups.conf"
+    owner: root
+    group: nut
+    mode: "0640"
+  notify: [Restart NUT driver, Restart upsd]
+
+- name: Write upsd.conf (localhost only)
+  ansible.builtin.template:
+    src: upsd.conf.j2
+    dest: "{{ nut_conf_dir }}/upsd.conf"
+    owner: root
+    group: nut
+    mode: "0640"
+  notify: Restart upsd
+
+- name: Write upsd.users
+  ansible.builtin.template:
+    src: upsd.users.j2
+    dest: "{{ nut_conf_dir }}/upsd.users"
+    owner: root
+    group: nut
+    mode: "0640"
+  notify: [Restart upsd, Restart upsmon]
+  no_log: true
+
+- name: Write upsmon.conf
+  ansible.builtin.template:
+    src: upsmon.conf.j2
+    dest: "{{ nut_conf_dir }}/upsmon.conf"
+    owner: root
+    group: nut
+    mode: "0640"
+  notify: Restart upsmon
+  no_log: true
+
+# --- KVM guests stop in parallel before the host -----------------------------------------
+- name: Is there a libvirt-guests.service?
+  ansible.builtin.command: systemctl list-unit-files libvirt-guests.service --no-legend --no-pager  # noqa: command-instead-of-module
+  register: nut_lg_unit
+  changed_when: false
+  failed_when: false
+  check_mode: false                  # read-only; lets Check show the libvirt-guests changes
+  when: nut_manage_libvirt_guests | bool
+
+- name: Guests shut down (not suspend), in parallel
+  ansible.builtin.lineinfile:
+    path: "{{ nut_libvirt_guests_conf }}"
+    regexp: "^#?\\s*{{ item.key }}="
+    line: "{{ item.key }}={{ item.value }}"
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ {'ON_SHUTDOWN': 'shutdown',
+             'SHUTDOWN_TIMEOUT': nut_libvirt_shutdown_timeout,
+             'PARALLEL_SHUTDOWN': nut_libvirt_parallel_shutdown} | dict2items }}"
+  loop_control: { label: "{{ item.key }}={{ item.value }}" }
+  when: nut_manage_libvirt_guests | bool and 'libvirt-guests' in nut_lg_unit.stdout | default('')
+
+- name: Enable libvirt-guests (it acts at shutdown)
+  ansible.builtin.systemd_service:
+    name: libvirt-guests.service
+    enabled: true
+    state: started
+  when: nut_manage_libvirt_guests | bool and 'libvirt-guests' in nut_lg_unit.stdout | default('')
+
+# --- Metrics -------------------------------------------------------------------------------
+- name: Textfile collector directory
+  ansible.builtin.file:
+    path: "{{ nut_textfile_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Script directory (no package creates it on Arch)
+  ansible.builtin.file:
+    path: /usr/local/libexec
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Metrics script (upsc → textfile)
+  ansible.builtin.template:
+    src: nut-textfile.sh.j2
+    dest: /usr/local/libexec/nut-textfile
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Metrics service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: /etc/systemd/system/{{ item }}
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [nut-textfile.service, nut-textfile.timer]
+  register: nut_units
+  notify: Reload systemd
+
+# --- Start everything ----------------------------------------------------------------------
+- name: Apply configuration changes now
+  ansible.builtin.meta: flush_handlers
+
+- name: NUT services enabled and running
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop:
+    - nut-driver-enumerator.service
+    - nut-driver.target
+    - nut-server.service
+    - nut-monitor.service
+    - nut.target
+    - nut-textfile.timer
+  # Check mode doesn't write the timer's unit file, so a timer that would be new can't be enabled yet.
+  when: not (ansible_check_mode and item == 'nut-textfile.timer' and nut_units is changed)
+
+# --- Check it end to end ----------------------------------------------------------------------
+- name: Upsd answers for {{ nut_ups_name }}
+  ansible.builtin.command: upsc {{ nut_ups_name }}@localhost
+  register: nut_upsc
+  changed_when: false
+  retries: 12
+  delay: 5
+  until: nut_upsc.rc == 0 and nut_upsc.stdout is search('ups\\.status:')
+  when: not ansible_check_mode
+
+- name: What the UPS reports
+  vars:
+    nut_v: "{{ dict(nut_upsc.stdout_lines | select('search', ': ') | map('split', ': ', 1)) }}"
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }}: {{ nut_v['device.model'] | default(nut_v['ups.model'] | default('?')) }},
+      status {{ nut_v['ups.status'] | default('?') }}, charge {{ nut_v['battery.charge'] | default('?') }}%,
+      runtime {{ ((nut_v['battery.runtime'] | default(0) | int) / 60) | round(1) }} min,
+      load {{ nut_v['ups.load'] | default('?') }}%.
+      Shutdown at {{ nut_v['battery.charge.low'] | default('?') }}% or {{ nut_v['battery.runtime.low'] | default('?') }} s left.
+  when: not ansible_check_mode
+
+- name: Metrics written
+  ansible.builtin.command: /usr/local/libexec/nut-textfile
+  changed_when: false
+  when: not ansible_check_mode
+
+# --- Alert rules (once, on the Prometheus host) ------------------------------------------------
+- name: Alert rules
+  when: nut_prom_rules_dir | length > 0 and nut_prom_host | length > 0
+  run_once: true
+  delegate_to: "{{ nut_prom_host }}"
+  block:
+    - name: NUT alert rules
+      ansible.builtin.template:
+        src: prometheus-rules.yml.j2
+        dest: "{{ nut_prom_rules_dir }}/nut.yml"
+        owner: "{{ nut_prom_owner }}"
+        group: "{{ nut_prom_owner }}"
+        mode: "0644"
+      register: nut_rules
+
+    - name: Reload Prometheus
+      ansible.builtin.uri:
+        url: "{{ nut_prom_url }}/-/reload"
+        method: POST
+        status_code: [200]
+      when: nut_rules is changed  # noqa: no-handler

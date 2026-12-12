@@ -1,0 +1,36 @@
+---
+# Defaults only (lowest precedence): inventory, extra vars and AAP override them.
+
+# --- The UPS on this host (one USB-attached UPS per host)
+nut_ups_name: ups
+nut_ups_desc: "{{ inventory_hostname }} UPS"
+nut_driver: usbhid-ups
+nut_port: auto
+nut_vendorid: "051D"                 # APC. "" lets the driver take any USB UPS it knows.
+
+# --- When to shut down: whichever comes first. The driver ignores the UPS's own
+# low-battery signal (ignorelb, usually ~10%: far too late with VMs to stop) and raises
+# LB from these instead.
+nut_shutdown_charge_percent: 50
+nut_shutdown_runtime_seconds: 600
+
+# --- Shutdown. The UPS's outlets are always cut after the host halts (killpower), so a
+# host that finished shutting down while mains came back still powers on again.
+# Needs the BIOS/UEFI setting "AC power recovery: Power On" (or "Last state") per host.
+nut_shutdown_cmd: /usr/sbin/shutdown -h +0
+nut_finaldelay: 5
+
+# --- KVM guests: libvirt-guests.service stops them before the host (only where it exists)
+nut_manage_libvirt_guests: true
+nut_libvirt_shutdown_timeout: 300    # seconds per run; with parallel shutdown, the whole budget
+nut_libvirt_parallel_shutdown: 10    # guests shut down at once (0 = one after another)
+
+# --- Metrics: node_exporter textfile collector (the collector must already be enabled)
+nut_textfile_dir: /var/lib/node_exporter/textfile_collector
+nut_metrics_interval: 30s
+
+# --- Alert rules on the Prometheus host ("" skips)
+nut_prom_host: ""
+nut_prom_rules_dir: ""
+nut_prom_owner: root
+nut_prom_url: http://127.0.0.1:9090

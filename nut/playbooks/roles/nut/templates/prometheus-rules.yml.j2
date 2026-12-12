@@ -1,0 +1,47 @@
+# Managed by Ansible (nut)
+groups:
+  - name: nut
+    rules:
+      - alert: UPSOnBattery
+        expr: nut_status{flag="OB"} == 1
+        for: 30s
+        labels: { severity: warning }
+        annotations:
+          summary: "{% raw %}{{ $labels.instance }}{% endraw %}: UPS on battery"
+          description: "The host shuts down by itself at the low-battery threshold (nut_battery_charge_low_percent / nut_battery_runtime_low_seconds)."
+      - alert: UPSLowBattery
+        expr: nut_status{flag="LB"} == 1
+        labels: { severity: critical }
+        annotations:
+          summary: "{% raw %}{{ $labels.instance }}{% endraw %}: UPS low battery, host is shutting down"
+      - alert: UPSReplaceBattery
+        expr: nut_status{flag="RB"} == 1
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: "{% raw %}{{ $labels.instance }}{% endraw %}: UPS reports its battery needs replacing"
+      - alert: UPSOverload
+        expr: nut_status{flag="OVER"} == 1
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "{% raw %}{{ $labels.instance }}{% endraw %}: UPS overloaded"
+      - alert: UPSNotAnswering
+        expr: nut_up == 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "{% raw %}{{ $labels.instance }}{% endraw %}: NUT gets no data from the UPS (USB cable, driver, upsd)"
+          description: "Without it the host can't shut down on low battery. journalctl -u 'nut-driver@*' -u nut-server"
+      - alert: UPSMetricsMissing
+        expr: absent(nut_up)
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "No UPS metrics from any host (node_exporter textfile collector, nut-textfile.timer, or nut never deployed)"
+      - alert: UPSMetricsStale
+        expr: time() - nut_last_scrape_timestamp_seconds > 300
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{% raw %}{{ $labels.instance }}{% endraw %}: UPS metrics not updated for 5 minutes (nut-textfile.timer)"

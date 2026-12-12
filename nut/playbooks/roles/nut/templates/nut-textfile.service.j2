@@ -1,0 +1,8 @@
+# Managed by Ansible (nut)
+[Unit]
+Description=UPS metrics for node_exporter's textfile collector
+After=nut-server.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/nut-textfile

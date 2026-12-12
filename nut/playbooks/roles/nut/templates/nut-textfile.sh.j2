@@ -1,0 +1,48 @@
+#!/bin/bash
+# Managed by Ansible (nut): upsc → {{ nut_textfile_dir }}/nut.prom (node_exporter textfile collector).
+# Written atomically; a UPS that doesn't answer still gives nut_up 0 and a fresh timestamp.
+set -u
+ups={{ nut_ups_name }}
+out={{ nut_textfile_dir }}/nut.prom
+tmp=$(mktemp "${out}.XXXXXX") || exit 1
+trap 'rm -f "$tmp"' EXIT
+
+if data=$(upsc "${ups}@localhost" 2>/dev/null); then up=1; else up=0; data=""; fi
+get() { printf '%s\n' "$data" | sed -n "s/^$1: //p" | head -n 1; }
+num() { local v; v=$(get "$1"); [[ $v =~ ^-?[0-9]+(\.[0-9]+)?$ ]] && printf '%s' "$v"; }
+gauge() {   # name help nut-variable
+  local v; v=$(num "$3") || return 0
+  [ -n "$v" ] || return 0
+  printf '# HELP %s %s\n# TYPE %s gauge\n%s{ups="%s"} %s\n' "$1" "$2" "$1" "$1" "$ups" "$v"
+}
+
+{
+  printf '# HELP nut_up 1 when upsd answered for the UPS.\n# TYPE nut_up gauge\nnut_up{ups="%s"} %s\n' "$ups" "$up"
+  gauge nut_battery_charge_percent        "Battery charge (battery.charge)."                       battery.charge
+  gauge nut_battery_charge_low_percent    "Charge that raises low battery and the shutdown."        battery.charge.low
+  gauge nut_battery_runtime_seconds       "Estimated runtime left (battery.runtime)."              battery.runtime
+  gauge nut_battery_runtime_low_seconds   "Runtime left that raises low battery and the shutdown." battery.runtime.low
+  gauge nut_battery_voltage_volts         "Battery voltage."                                       battery.voltage
+  gauge nut_input_voltage_volts           "Mains voltage."                                         input.voltage
+  gauge nut_load_percent                  "Load, percent of nominal real power (ups.load)."        ups.load
+  gauge nut_realpower_nominal_watts       "Nominal real power (ups.realpower.nominal)."           ups.realpower.nominal
+
+  load=$(num ups.load); nominal=$(num ups.realpower.nominal)
+  if [ -n "$load" ] && [ -n "$nominal" ]; then
+    printf '# HELP nut_load_watts Estimated load in watts (ups.load x ups.realpower.nominal).\n# TYPE nut_load_watts gauge\n'
+    printf 'nut_load_watts{ups="%s"} %s\n' "$ups" "$(awk -v l="$load" -v n="$nominal" 'BEGIN{printf "%.0f", l*n/100}')"
+  fi
+
+  status=" $(get ups.status) "
+  printf '# HELP nut_status 1 when the flag is in ups.status: OL on line, OB on battery, LB low battery, RB replace battery, CHRG charging, DISCHRG discharging, FSD forced shutdown, OVER overload.\n# TYPE nut_status gauge\n'
+  for f in OL OB LB RB CHRG DISCHRG FSD OVER; do
+    [[ $status == *" $f "* ]] && v=1 || v=0
+    printf 'nut_status{ups="%s",flag="%s"} %s\n' "$ups" "$f" "$v"
+  done
+
+  printf '# HELP nut_last_scrape_timestamp_seconds When this file was written.\n# TYPE nut_last_scrape_timestamp_seconds gauge\nnut_last_scrape_timestamp_seconds{ups="%s"} %s\n' "$ups" "$(date +%s)"
+} > "$tmp"
+
+chmod 0644 "$tmp"
+mv -f "$tmp" "$out"
+trap - EXIT

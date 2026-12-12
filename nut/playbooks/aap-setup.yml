@@ -1,0 +1,153 @@
+---
+# Brings AAP in line with nut (controller API, built-in modules only). Safe to rerun.
+#   * job template "NUT (UPS shutdown)" on inventory "homelab" with credential "homelab-ssh",
+#     a survey for the hosts with a UPS on USB (default nut_hosts_default from site-vars.yml,
+#     never "all"), the job type asked on launch (Check = dry run), and the execution environment
+#   * the alert-rule settings (nut_prom_*) from site-vars.yml as the template's extra vars
+#   No schedule: it's configuration, run it when a host gets a UPS or a setting changes.
+#   The API calls re-apply the same settings each run and report "changed".
+#
+#   ansible-playbook playbooks/aap-setup.yml -e @../hcp-vm/aap.local.yml -e @../site-vars.yml
+- name: AAP setup for nut
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    aap_api: "{{ aap_url }}/api/controller/v2"
+    aap_project: ansible-homelab
+    nut_inventory: homelab
+    nut_machine_credential: homelab-ssh
+    nut_template: NUT (UPS shutdown)
+    aap_ee: homelab-ee-next              # execution environment name; blank = project/org default
+    nut_extra_vars:
+      nut_prom_host: "{{ nut_prom_host | default('') }}"
+      nut_prom_rules_dir: "{{ nut_prom_rules_dir | default('') }}"
+      nut_prom_owner: "{{ nut_prom_owner | default('root') }}"
+      nut_prom_url: "{{ nut_prom_url | default('http://127.0.0.1:9090') }}"
+  module_defaults:
+    ansible.builtin.uri:
+      headers: "{{ {'Authorization': 'Bearer ' ~ aap_token} if aap_token | default('') | length > 0 else omit }}"
+      user: "{{ omit if aap_token | default('') | length > 0 else aap_user }}"
+      password: "{{ omit if aap_token | default('') | length > 0 else aap_password }}"
+      force_basic_auth: "{{ aap_token | default('') | length == 0 }}"
+      validate_certs: "{{ aap_validate_certs | default(false) }}"
+      body_format: json
+      return_content: true
+      status_code: [200, 201, 202, 204]
+  tasks:
+    - name: Settings given
+      ansible.builtin.assert:
+        that:
+          - aap_url is defined
+          - aap_token | default('') | length > 0 or (aap_user is defined and aap_password is defined)
+          - nut_hosts_default | default('') | length > 0
+          - nut_hosts_default not in ['all', '*']
+        fail_msg: >-
+          Pass -e @../hcp-vm/aap.local.yml -e @../site-vars.yml (aap_url and aap_token, or
+          aap_user/aap_password; nut_hosts_default = the host(s) with a UPS on USB, not "all"; nut_prom_*).
+        quiet: true
+
+    - name: Project
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/projects/?name={{ aap_project | urlencode }}"
+      register: nut_project
+      failed_when: nut_project.json.count != 1
+
+    - name: Sync the project
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/projects/{{ nut_project.json.results[0].id }}/update/"
+        method: POST
+      register: nut_sync
+      changed_when: true
+
+    - name: Wait for the sync
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/project_updates/{{ nut_sync.json.id }}/"
+      register: nut_sync_job
+      until: nut_sync_job.json.status in ['successful', 'failed', 'error', 'canceled']
+      retries: 60
+      delay: 5
+      failed_when: nut_sync_job.json.status != 'successful'
+
+    - name: Inventory {{ nut_inventory }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/inventories/?name={{ nut_inventory | urlencode }}"
+      register: nut_inv
+      failed_when: nut_inv.json.count != 1
+
+    - name: Execution environment id
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/execution_environments/?name={{ aap_ee | urlencode }}"
+      register: aap_ee_q
+      when: aap_ee | length > 0
+
+    - name: Execution environment not found
+      ansible.builtin.debug:
+        msg: >-
+          No execution environment '{{ aap_ee }}'. A new template gets the project/organization
+          default; an existing one keeps the execution environment it already has.
+      when: aap_ee | length > 0 and aap_ee_q.json.count == 0
+
+    - name: Job template exists?
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/job_templates/?name={{ nut_template | urlencode }}"
+      register: nut_jt_q
+
+    # become stays off at template level: the play sets it.
+    - name: Create or update {{ nut_template }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/job_templates/{{ (nut_jt_q.json.results[0].id ~ '/') if nut_jt_q.json.count else '' }}"
+        method: "{{ 'PATCH' if nut_jt_q.json.count else 'POST' }}"
+        body: "{{ nut_jt_body | combine({'execution_environment': aap_ee_q.json.results[0].id}
+                if aap_ee | length > 0 and aap_ee_q.json.count | default(0) > 0 else {}) }}"
+      vars:
+        nut_jt_body:
+          name: "{{ nut_template }}"
+          description: "NUT on hosts with a USB UPS: clean shutdown (guests, then host) on low battery, metrics, alerts"
+          job_type: run
+          ask_job_type_on_launch: true
+          project: "{{ nut_project.json.results[0].id | int }}"
+          inventory: "{{ nut_inv.json.results[0].id | int }}"
+          playbook: nut/playbooks/nut.yml
+          become_enabled: false
+          survey_enabled: true
+          extra_vars: "{{ nut_extra_vars | to_nice_yaml }}"
+          timeout: 1800
+      register: nut_jt
+      changed_when: true
+
+    - name: Survey
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/job_templates/{{ nut_jt.json.id }}/survey_spec/"
+        method: POST
+        body:
+          name: ""
+          description: ""
+          spec:
+            - question_name: Hosts with a UPS on USB
+              question_description: Inventory pattern; every host matched must have its own UPS connected by USB
+              variable: nut_hosts
+              type: text
+              required: true
+              default: "{{ nut_hosts_default }}"
+      changed_when: true
+
+    - name: Credential {{ nut_machine_credential }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credentials/?name={{ nut_machine_credential | urlencode }}"
+      register: nut_cred
+      failed_when: nut_cred.json.count != 1
+
+    - name: Attach {{ nut_machine_credential }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/job_templates/{{ nut_jt.json.id }}/credentials/"
+        method: POST
+        body: {id: "{{ nut_cred.json.results[0].id }}"}
+        status_code: [204, 400]           # 400: already attached
+      changed_when: false
+
+    - name: Next
+      ansible.builtin.debug:
+        msg: >-
+          Launch "{{ nut_template }}" with job type Check to see the plan, then Run.
+          Then test it: see nut/README.md "Test".

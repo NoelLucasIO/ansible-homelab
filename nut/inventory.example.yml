@@ -1,0 +1,15 @@
+---
+# Copy to inventory.yml (git-ignored) for CLI runs. In AAP: inventory "homelab" (aap-setup.yml).
+# One USB-attached UPS per host; each host runs its own NUT (driver + upsd + upsmon).
+all:
+  children:
+    nut:
+      hosts:
+        server1.example.com:
+        workstation1.example.com:
+          nut_ups_desc: Back-UPS (workstation1)
+  vars:
+    nut_prom_host: server1.example.com
+    nut_prom_rules_dir: /srv/prometheus/config/rules.d
+    nut_prom_owner: CHANGE_ME
+    nut_prom_url: http://127.0.0.1:9090

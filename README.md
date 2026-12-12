@@ -114,6 +114,7 @@ Every directory has its own README with the details: surveys, variables and the 
 ### 📊 Operations
 | Path | What it does |
 |---|---|
+| [`nut/`](nut/README.md) | NUT on hosts with a UPS on USB: guests then host shut down cleanly at 50 % battery, killpower for auto power-on, metrics and alerts |
 | [`tideline/`](tideline/README.md) | Every pending update in one Grafana dashboard: packages, containers, firmware, appliances, with advisories |
 
 ### 🧠 AI & knowledge
