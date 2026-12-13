@@ -191,4 +191,4 @@
           - "File:      {{ inventory_hostname }}:{{ pki_pfx_file }}"
           - "Fetch:     scp {{ pki_owner }}@{{ inventory_hostname }}:{{ pki_pfx_file }} ."
           - "{{ ('Copied to: ' ~ pki_pfx_dest_host ~ ':' ~ pki_pfx_dest_path) if pki_pfx_dest_host | length > 0 else 'Copied to: (no destination given)' }}"
-          - "Renewal:   not automatic; PKIIssuedCertExpiring fires 30 days before it ends. Revoke: step ca revoke {{ pki_pfx_info.serial_number }}"
+          - "Renewal:   not automatic; PKIIssuedCertExpiring fires 30 days before it ends. Revoke: README, Day 2"
