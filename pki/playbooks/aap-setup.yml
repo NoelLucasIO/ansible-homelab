@@ -155,7 +155,7 @@
           survey: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-issue-pfx.yml.j2') | from_yaml }}"
         - name: PKI AAP gateway certificate
           playbook: pki/playbooks/aap-gateway-cert.yml
-          description: Lab-CA certificate (1 year) for the AAP gateway, swapped in with backup and rollback; rerun to renew
+          description: Lab-CA certificate (1 year) for the AAP gateway, staged with the lab root for the AAP installer (does not touch the running gateway)
           timeout: 900
           survey: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-aap-gateway-cert.yml.j2') | from_yaml }}"
         - name: PKI trust
