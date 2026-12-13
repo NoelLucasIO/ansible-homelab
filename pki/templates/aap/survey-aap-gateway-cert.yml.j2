@@ -1,0 +1,47 @@
+- question_name: AAP host
+  question_description: Inventory host running the containerized AAP gateway (SSH as root)
+  variable: pki_gw_host
+  type: text
+  required: true
+  default: aap.{{ pki_domain }}
+  min: 1
+  max: 253
+- question_name: Certificate name (CN)
+  question_description: Name API clients use; also a SAN
+  variable: pki_gw_cn
+  type: text
+  required: true
+  default: aap-vm.{{ pki_domain }}
+  min: 3
+  max: 253
+- question_name: Extra SANs
+  question_description: Other names, comma or newline separated; the AAP host's IP (its ansible_host) is added automatically
+  variable: pki_gw_sans
+  type: textarea
+  required: false
+  default: aap.{{ pki_domain }}
+  min: 0
+  max: 4096
+- question_name: Lifetime (days)
+  question_description: 1 to {{ (pki_leaf_max | regex_replace('h$', '') | int) // 24 }}; rerun this job to renew
+  variable: pki_gw_days
+  type: integer
+  required: true
+  default: {{ (pki_leaf_max | regex_replace('h$', '') | int) // 24 }}
+  min: 1
+  max: {{ (pki_leaf_max | regex_replace('h$', '') | int) // 24 }}
+- question_name: Key type
+  question_description: RSA-2048 is safest for older clients; EC-P256 is smaller and faster
+  variable: pki_gw_key
+  type: multiplechoice
+  choices: [RSA-2048, EC-P256]
+  required: true
+  default: RSA-2048
+- question_name: CA host
+  question_description: Inventory host that runs the pod
+  variable: pki_host
+  type: text
+  required: true
+  default: fedora.{{ pki_domain }}
+  min: 1
+  max: 253

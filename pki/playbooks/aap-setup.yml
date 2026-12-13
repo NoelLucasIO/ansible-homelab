@@ -2,7 +2,7 @@
 # Brings AAP in line with the pki project (controller API, built-in modules only). Idempotent.
 #   * credential types "PKI secrets" and "PKI root CA", and the credentials homelab-pki /
 #     homelab-pki-root from the vault values when present
-#   * job templates "PKI deploy", "PKI trust" and "PKI remove"
+#   * job templates "PKI deploy", "PKI issue PFX", "PKI AAP gateway certificate", "PKI trust" and "PKI remove"
 #
 #   ansible-playbook playbooks/aap-setup.yml -e @../hcp-vm/aap.local.yml -e @$HOME/pki-ceremony/pki-secrets.yml -e @../site-vars.yml
 #   (aap.local.yml, git-ignored: aap_url and aap_token, or aap_user + aap_password; add
@@ -153,6 +153,11 @@
           description: Certificate from the lab CA as a password-protected PKCS#12 (.pfx) for Windows, Java, appliances
           timeout: 600
           survey: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-issue-pfx.yml.j2') | from_yaml }}"
+        - name: PKI AAP gateway certificate
+          playbook: pki/playbooks/aap-gateway-cert.yml
+          description: Lab-CA certificate (1 year) for the AAP gateway, swapped in with backup and rollback; rerun to renew
+          timeout: 900
+          survey: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-aap-gateway-cert.yml.j2') | from_yaml }}"
         - name: PKI trust
           playbook: pki/playbooks/trust.yml
           description: Add (or remove) the lab root CA in the OS trust store of existing hosts
