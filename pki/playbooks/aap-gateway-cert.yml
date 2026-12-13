@@ -64,171 +64,194 @@
     pki_gw_pfx: "/root/.aap-gateway-{{ pki_gw_stamp }}.pfx"
     pki_gw_crt_src: "{{ hostvars[pki_host].pki_pfx_file | regex_replace('\\.pfx$', '.crt') }}"
   tasks:
-    - name: Gateway certificate directory
-      when: pki_gw_cert_dir | default('') | length == 0
+    - name: Install, and always remove the transfer .pfx
       block:
-        - name: Find ~<install user>/aap/gateway/etc/gateway.cert
-          ansible.builtin.shell:
-            cmd: ls -1d /home/*/aap/gateway/etc/gateway.cert 2>/dev/null || true
-          register: pki_gw_found
-          changed_when: false
+        - name: Gateway certificate directory
+          when: pki_gw_cert_dir | default('') | length == 0
+          block:
+            - name: Find <install user's home>/aap/gateway/etc/gateway.cert  # noqa: risky-shell-pipe (empty result handled below)
+              ansible.builtin.shell:
+                cmd: >-
+                  find /home /var/home /opt /srv /root /var/lib -maxdepth 6 -type f -name gateway.cert
+                  -path '*/aap/gateway/etc/*' 2>/dev/null | sort -u
+              register: pki_gw_found
+              changed_when: false
 
-        - name: Exactly one install
+            - name: Diagnostics when nothing was found  # noqa: risky-shell-pipe (best-effort report)
+              ansible.builtin.shell:
+                cmd: >-
+                  id; echo "--- users with a login shell:";
+                  getent passwd | awk -F: '$3>=1000 && $3<60000 {print $1, $6}';
+                  echo "--- lingering users:"; ls /var/lib/systemd/linger 2>/dev/null;
+                  echo "--- aap dirs:"; ls -d /home/*/aap /var/home/*/aap /opt/*/aap 2>/dev/null;
+                  echo "--- gateway.cert anywhere on /:"; find / -xdev -name gateway.cert 2>/dev/null | head
+              register: pki_gw_diag
+              changed_when: false
+              when: pki_gw_found.stdout_lines | length != 1
+
+            - name: Exactly one install
+              ansible.builtin.assert:
+                that: pki_gw_found.stdout_lines | length == 1
+                fail_msg: >-
+                  Found {{ pki_gw_found.stdout_lines | length }} AAP gateway certificate(s)
+                  ({{ pki_gw_found.stdout_lines | join(', ') }}); set pki_gw_cert_dir.
+                  Diagnostics: {{ pki_gw_diag.stdout_lines | default([]) }}
+                quiet: true
+
+            - name: Use it
+              ansible.builtin.set_fact:
+                pki_gw_cert_dir: "{{ pki_gw_found.stdout_lines[0] | dirname }}"
+
+        - name: Current certificate and key
+          ansible.builtin.stat:
+            path: "{{ pki_gw_cert_dir }}/{{ item }}"
+          loop: [gateway.cert, gateway.key]
+          register: pki_gw_cur
+
+        - name: Both exist
           ansible.builtin.assert:
-            that: pki_gw_found.stdout_lines | length == 1
-            fail_msg: >-
-              Found {{ pki_gw_found.stdout_lines | length }} AAP gateway certificate(s)
-              ({{ pki_gw_found.stdout_lines | join(', ') }}); set pki_gw_cert_dir.
+            that: pki_gw_cur.results | map(attribute='stat.exists') | min
+            fail_msg: "{{ pki_gw_cert_dir }} lacks gateway.cert or gateway.key: not a containerized AAP gateway?"
             quiet: true
 
-        - name: Use it
+        - name: Install user (owner of the files) and its runtime dir
           ansible.builtin.set_fact:
-            pki_gw_cert_dir: "{{ pki_gw_found.stdout_lines[0] | dirname }}"
+            pki_gw_user: "{{ pki_gw_cur.results[0].stat.pw_name }}"
+            pki_gw_env:
+              XDG_RUNTIME_DIR: "/run/user/{{ pki_gw_cur.results[0].stat.uid }}"
 
-    - name: Current certificate and key
-      ansible.builtin.stat:
-        path: "{{ pki_gw_cert_dir }}/{{ item }}"
-      loop: [gateway.cert, gateway.key]
-      register: pki_gw_cur
+        - name: Chain from the CA host (leaf + intermediate, PEM)
+          ansible.builtin.slurp:
+            src: "{{ pki_gw_crt_src }}"
+          delegate_to: "{{ pki_host }}"
+          register: pki_gw_chain
 
-    - name: Both exist
-      ansible.builtin.assert:
-        that: pki_gw_cur.results | map(attribute='stat.exists') | min
-        fail_msg: "{{ pki_gw_cert_dir }} lacks gateway.cert or gateway.key: not a containerized AAP gateway?"
-        quiet: true
+        - name: Stage, check, swap, restart
+          block:
+            - name: New certificate (staged)
+              ansible.builtin.copy:
+                content: "{{ pki_gw_chain.content | b64decode }}"
+                dest: "{{ pki_gw_cert_dir }}/gateway.cert.new"
+                owner: "{{ pki_gw_cur.results[0].stat.pw_name }}"
+                group: "{{ pki_gw_cur.results[0].stat.gr_name }}"
+                mode: "{{ pki_gw_cur.results[0].stat.mode }}"
 
-    - name: Install user (owner of the files) and its runtime dir
-      ansible.builtin.set_fact:
-        pki_gw_user: "{{ pki_gw_cur.results[0].stat.pw_name }}"
-        pki_gw_env:
-          XDG_RUNTIME_DIR: "/run/user/{{ pki_gw_cur.results[0].stat.uid }}"
+            - name: New key (staged, from the .pfx; password on stdin)
+              ansible.builtin.shell:
+                cmd: >-
+                  set -o pipefail; umask 077;
+                  openssl pkcs12 -in {{ pki_gw_pfx | quote }} -nocerts -nodes -passin stdin
+                  | openssl pkey -out {{ (pki_gw_cert_dir ~ '/gateway.key.new') | quote }}
+                executable: /bin/bash
+                stdin: "{{ hostvars['localhost'].pki_gw_pw }}"
+              changed_when: true
+              no_log: true
 
-    - name: Chain from the CA host (leaf + intermediate, PEM)
-      ansible.builtin.slurp:
-        src: "{{ pki_gw_crt_src }}"
-      delegate_to: "{{ pki_host }}"
-      register: pki_gw_chain
+            - name: Key owner and mode as before
+              ansible.builtin.file:
+                path: "{{ pki_gw_cert_dir }}/gateway.key.new"
+                owner: "{{ pki_gw_cur.results[1].stat.pw_name }}"
+                group: "{{ pki_gw_cur.results[1].stat.gr_name }}"
+                mode: "{{ pki_gw_cur.results[1].stat.mode }}"
 
-    - name: Stage, check, swap, restart
-      block:
-        - name: New certificate (staged)
-          ansible.builtin.copy:
-            content: "{{ pki_gw_chain.content | b64decode }}"
-            dest: "{{ pki_gw_cert_dir }}/gateway.cert.new"
-            owner: "{{ pki_gw_cur.results[0].stat.pw_name }}"
-            group: "{{ pki_gw_cur.results[0].stat.gr_name }}"
-            mode: "{{ pki_gw_cur.results[0].stat.mode }}"
+            - name: Key matches certificate
+              ansible.builtin.shell:
+                cmd: >-
+                  set -o pipefail; cd {{ pki_gw_cert_dir | quote }};
+                  [ "$(openssl x509 -in gateway.cert.new -noout -pubkey | sha256sum)" =
+                    "$(openssl pkey -in gateway.key.new -pubout | sha256sum)" ]
+                executable: /bin/bash
+              changed_when: false
 
-        - name: New key (staged, from the .pfx; password on stdin)
-          ansible.builtin.shell:
-            cmd: >-
-              set -o pipefail; umask 077;
-              openssl pkcs12 -in {{ pki_gw_pfx | quote }} -nocerts -nodes -passin stdin
-              | openssl pkey -out {{ (pki_gw_cert_dir ~ '/gateway.key.new') | quote }}
-            executable: /bin/bash
-            stdin: "{{ hostvars['localhost'].pki_gw_pw }}"
-          changed_when: true
-          no_log: true
+            - name: Chain verifies to the lab root
+              ansible.builtin.shell:
+                cmd: >-
+                  set -o pipefail; r=$(mktemp); trap 'rm -f "$r"' EXIT; cat > "$r";
+                  openssl verify -CAfile "$r" -untrusted {{ (pki_gw_cert_dir ~ '/gateway.cert.new') | quote }}
+                  {{ (pki_gw_cert_dir ~ '/gateway.cert.new') | quote }}
+                executable: /bin/bash
+                stdin: "{{ pki_root_ca_pem }}"
+              changed_when: false
+              when: pki_root_ca_pem | default('') | length > 0
 
-        - name: Key owner and mode as before
-          ansible.builtin.file:
-            path: "{{ pki_gw_cert_dir }}/gateway.key.new"
-            owner: "{{ pki_gw_cur.results[1].stat.pw_name }}"
-            group: "{{ pki_gw_cur.results[1].stat.gr_name }}"
-            mode: "{{ pki_gw_cur.results[1].stat.mode }}"
+            - name: New serial
+              ansible.builtin.command:
+                cmd: openssl x509 -in {{ pki_gw_cert_dir }}/gateway.cert.new -noout -serial
+              register: pki_gw_serial
+              changed_when: false
 
-        - name: Key matches certificate
-          ansible.builtin.shell:
-            cmd: >-
-              set -o pipefail; cd {{ pki_gw_cert_dir | quote }};
-              [ "$(openssl x509 -in gateway.cert.new -noout -pubkey | sha256sum)" =
-                "$(openssl pkey -in gateway.key.new -pubout | sha256sum)" ]
-            executable: /bin/bash
-          changed_when: false
+            - name: Back up the current pair
+              ansible.builtin.copy:
+                src: "{{ pki_gw_cert_dir }}/{{ item }}"
+                dest: "{{ pki_gw_cert_dir }}/{{ item }}.{{ pki_gw_stamp }}.bak"
+                remote_src: true
+                mode: preserve
+              loop: [gateway.cert, gateway.key]
 
-        - name: Chain verifies to the lab root
-          ansible.builtin.shell:
-            cmd: >-
-              set -o pipefail; r=$(mktemp); trap 'rm -f "$r"' EXIT; cat > "$r";
-              openssl verify -CAfile "$r" -untrusted {{ (pki_gw_cert_dir ~ '/gateway.cert.new') | quote }}
-              {{ (pki_gw_cert_dir ~ '/gateway.cert.new') | quote }}
-            executable: /bin/bash
-            stdin: "{{ pki_root_ca_pem }}"
-          changed_when: false
-          when: pki_root_ca_pem | default('') | length > 0
+            - name: Swap in the new pair
+              ansible.builtin.command:
+                cmd: mv -f {{ pki_gw_cert_dir }}/{{ item }}.new {{ pki_gw_cert_dir }}/{{ item }}
+              loop: [gateway.cert, gateway.key]
+              changed_when: true
+              register: pki_gw_swapped
 
-        - name: New serial
-          ansible.builtin.command:
-            cmd: openssl x509 -in {{ pki_gw_cert_dir }}/gateway.cert.new -noout -serial
-          register: pki_gw_serial
-          changed_when: false
+            - name: Restart the gateway units
+              ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/aap_gateway_restart.yml"
 
-        - name: Back up the current pair
-          ansible.builtin.copy:
-            src: "{{ pki_gw_cert_dir }}/{{ item }}"
-            dest: "{{ pki_gw_cert_dir }}/{{ item }}.{{ pki_gw_stamp }}.bak"
-            remote_src: true
-            mode: preserve
-          loop: [gateway.cert, gateway.key]
+            - name: Gateway serves the new certificate
+              ansible.builtin.shell:
+                cmd: >-
+                  set -o pipefail; openssl s_client -connect 127.0.0.1:443 -servername {{ pki_gw_cn | quote }}
+                  </dev/null 2>/dev/null | openssl x509 -noout -serial
+                executable: /bin/bash
+              register: pki_gw_served
+              until: pki_gw_served.stdout == pki_gw_serial.stdout
+              retries: 36
+              delay: 5
+              changed_when: false
 
-        - name: Swap in the new pair
-          ansible.builtin.command:
-            cmd: mv -f {{ pki_gw_cert_dir }}/{{ item }}.new {{ pki_gw_cert_dir }}/{{ item }}
-          loop: [gateway.cert, gateway.key]
-          changed_when: true
-          register: pki_gw_swapped
+            - name: Gateway API answers
+              ansible.builtin.uri:
+                url: https://127.0.0.1/api/gateway/v1/ping/
+                validate_certs: false
+              register: pki_gw_ping
+              until: pki_gw_ping.status == 200
+              retries: 24
+              delay: 5
 
-        - name: Restart the gateway units
-          ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/aap_gateway_restart.yml"
+          rescue:
+            - name: Restore the previous pair
+              ansible.builtin.command:
+                cmd: cp -p {{ pki_gw_cert_dir }}/{{ item }}.{{ pki_gw_stamp }}.bak {{ pki_gw_cert_dir }}/{{ item }}
+              loop: [gateway.cert, gateway.key]
+              changed_when: true
+              when: pki_gw_swapped is defined
 
-        - name: Gateway serves the new certificate
-          ansible.builtin.shell:
-            cmd: >-
-              set -o pipefail; openssl s_client -connect 127.0.0.1:443 -servername {{ pki_gw_cn | quote }}
-              </dev/null 2>/dev/null | openssl x509 -noout -serial
-            executable: /bin/bash
-          register: pki_gw_served
-          until: pki_gw_served.stdout == pki_gw_serial.stdout
-          retries: 36
-          delay: 5
-          changed_when: false
+            - name: Restart with the previous pair
+              ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/aap_gateway_restart.yml"
+              when: pki_gw_swapped is defined
 
-        - name: Gateway API answers
-          ansible.builtin.uri:
-            url: https://127.0.0.1/api/gateway/v1/ping/
-            validate_certs: false
-          register: pki_gw_ping
-          until: pki_gw_ping.status == 200
-          retries: 24
-          delay: 5
+            - name: Fail
+              ansible.builtin.fail:
+                msg: >-
+                  Gateway certificate not installed{{ '; previous pair restored' if pki_gw_swapped is defined else '' }}.
+                  See the failed task above.
 
-      rescue:
-        - name: Restore the previous pair
-          ansible.builtin.command:
-            cmd: cp -p {{ pki_gw_cert_dir }}/{{ item }}.{{ pki_gw_stamp }}.bak {{ pki_gw_cert_dir }}/{{ item }}
-          loop: [gateway.cert, gateway.key]
-          changed_when: true
-          when: pki_gw_swapped is defined
-
-        - name: Restart with the previous pair
-          ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/aap_gateway_restart.yml"
-          when: pki_gw_swapped is defined
-
-        - name: Fail
-          ansible.builtin.fail:
-            msg: >-
-              Gateway certificate not installed{{ '; previous pair restored' if pki_gw_swapped is defined else '' }}.
-              See the failed task above.
+          always:
+            - name: Remove staged files
+              ansible.builtin.file:
+                path: "{{ item }}"
+                state: absent
+              loop:
+                - "{{ pki_gw_pfx }}"
+                - "{{ pki_gw_cert_dir }}/gateway.cert.new"
+                - "{{ pki_gw_cert_dir }}/gateway.key.new"
 
       always:
-        - name: Remove staged files and the transfer .pfx
+        - name: Remove the transfer .pfx
           ansible.builtin.file:
-            path: "{{ item }}"
+            path: "{{ pki_gw_pfx }}"
             state: absent
-          loop:
-            - "{{ pki_gw_pfx }}"
-            - "{{ pki_gw_cert_dir }}/gateway.cert.new"
-            - "{{ pki_gw_cert_dir }}/gateway.key.new"
 
     - name: Result
       ansible.builtin.debug:
