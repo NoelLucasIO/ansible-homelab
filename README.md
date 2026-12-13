@@ -81,6 +81,7 @@ Every directory has its own README with the details: surveys, variables and the 
 | [`observability-agents.yml`](playbooks/roles/observability_agents_defaults/README.md) | Journal to Loki via Grafana Alloy; Splunk UF as a deployment client |
 | [`kernel-retention.yml`](playbooks/roles/kernel_retention/README.md) | At most two kernels per host; skips Arch, Proxmox and appliances. Weekly AAP schedule |
 | [`balloon-free-page-reporting.yml`](playbooks/balloon-free-page-reporting.yml) | Turns on virtio balloon free page reporting in existing libvirt guests so freed guest RAM returns to the host; definition only, applies at next power cycle. AAP job template, no schedule |
+| [`ksm.yml`](playbooks/ksm.yml) | Keeps Kernel Samepage Merging on for KVM hosts (tmpfiles.d, applied now too) and reports GiB saved; fails if ksmtuned is active. AAP job template, no schedule |
 | [`chrony-source.yml`](playbooks/roles/chrony_source/README.md) | Points chronyd at the given servers, removes other sources, fails if the host doesn't sync |
 | `ping.yml` | Connectivity and facts smoke test |
 

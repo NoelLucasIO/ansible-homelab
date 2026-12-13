@@ -1,0 +1,76 @@
+---
+# ksm.yml: keep Kernel Samepage Merging on for KVM hosts, so identical guest pages (same OS,
+# same libraries, zeroed RAM) are stored once. QEMU already marks guest RAM mergeable; KSM
+# only needs run=1. Fedora 45 no longer ships ksm.service/ksmtuned, so nothing turns it on.
+#   Persistent: /etc/tmpfiles.d/ksm.conf (systemd-tmpfiles writes the knobs at every boot).
+#   Now: the same knobs written to /sys/kernel/mm/ksm when they differ. No guest restarts.
+# Fails, reason printed: kernel without KSM, or ksmtuned running (it would fight run=1).
+# Guests with hugepages or <nosharepages/> are never merged; that's per VM, not changed here.
+# Reports pages_sharing as GiB saved. Check mode prints the plan and changes nothing. Idempotent.
+#
+#   ansible-playbook -i inventory.yml playbooks/ksm.yml --check -K
+#   ansible-playbook -i inventory.yml playbooks/ksm.yml -K -e ksm_hosts=fedora.noellucas.io
+- name: KSM on KVM hosts
+  hosts: "{{ ksm_hosts | default('fedora.noellucas.io,p620ai.noellucas.io') }}"
+  gather_facts: false
+  become: true
+  vars:
+    ksm_sysfs: /sys/kernel/mm/ksm
+    # Knob name -> value under /sys/kernel/mm/ksm. Kernel defaults for the rest are fine:
+    # pages_to_scan 100 / sleep_millisecs 20 costs well under 1% of a core.
+    ksm_knobs:
+      run: 1
+  tasks:
+    - name: Kernel has KSM
+      ansible.builtin.stat:
+        path: "{{ ksm_sysfs }}/run"
+      register: ksm_present
+      failed_when: not ksm_present.stat.exists
+
+    - name: Services
+      ansible.builtin.service_facts:
+
+    - name: No ksmtuned fighting run=1
+      ansible.builtin.assert:
+        that: ansible_facts.services['ksmtuned.service'].state | default('absent') != 'running'
+        fail_msg: ksmtuned is running and would toggle KSM itself; disable it or leave this host out.
+        quiet: true
+
+    - name: Persistent setting
+      ansible.builtin.copy:
+        dest: /etc/tmpfiles.d/ksm.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by ansible-homelab playbooks/ksm.yml
+          {% for k, v in ksm_knobs.items() %}
+          w {{ ksm_sysfs }}/{{ k }} - - - - {{ v }}
+          {% endfor %}
+
+    - name: Current values
+      ansible.builtin.slurp:
+        src: "{{ ksm_sysfs }}/{{ item }}"
+      loop: "{{ ksm_knobs.keys() | list }}"
+      register: ksm_now
+
+    - name: Apply now where different
+      ansible.builtin.shell: echo {{ ksm_knobs[item.item] }} > {{ ksm_sysfs }}/{{ item.item }}
+      loop: "{{ ksm_now.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: (item.content | b64decode | trim) != (ksm_knobs[item.item] | string)
+      changed_when: true
+
+    - name: Savings
+      ansible.builtin.slurp:
+        src: "{{ ksm_sysfs }}/pages_sharing"
+      register: ksm_sharing
+      check_mode: false
+
+    - name: Report
+      ansible.builtin.debug:
+        msg:
+          - "KSM run: {{ 'would set ' if ansible_check_mode else '' }}{{ ksm_knobs.run }}"
+          - "Saved now: {{ '%.1f' | format((ksm_sharing.content | b64decode | int) * 4096 / 1073741824) }} GiB"
+          - "(pages_sharing x 4 KiB; climbs over the first hours after enabling)"
