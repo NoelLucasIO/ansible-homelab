@@ -32,7 +32,7 @@ baseline_windows_prometheus_targets_dir: "{{ baseline_prometheus_targets_dir | d
 baseline_windows_prometheus_owner: "{{ baseline_prometheus_owner | default('root') }}"
 
 # --- Logs: Alloy -> Loki relay (same push URL as observability-agents.yml) -----------
-baseline_windows_alloy_version: "1.22.0"
+baseline_windows_alloy_version: "1.22.1"
 baseline_windows_loki_push_url: "{{ alloy_loki_push_url | default('http://192.0.2.45:3500/loki/api/v1/push') }}"
 baseline_windows_event_logs: [Application, System, Security]
 
