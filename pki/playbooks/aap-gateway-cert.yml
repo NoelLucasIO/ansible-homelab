@@ -158,8 +158,7 @@
               ansible.builtin.shell:
                 cmd: >-
                   set -o pipefail; cd {{ pki_gw_cert_dir | quote }};
-                  [ "$(openssl x509 -in gateway.cert.new -noout -pubkey | sha256sum)" =
-                    "$(openssl pkey -in gateway.key.new -pubout | sha256sum)" ]
+                  [ "$(openssl x509 -in gateway.cert.new -noout -pubkey | sha256sum)" = "$(openssl pkey -in gateway.key.new -pubout | sha256sum)" ]
                 executable: /bin/bash
               changed_when: false
 
@@ -243,7 +242,6 @@
                 path: "{{ item }}"
                 state: absent
               loop:
-                - "{{ pki_gw_pfx }}"
                 - "{{ pki_gw_cert_dir }}/gateway.cert.new"
                 - "{{ pki_gw_cert_dir }}/gateway.key.new"
 
