@@ -70,22 +70,22 @@
           # HELP servicenow_pdi_state 1 for the PDI's current state (up, hibernating, auth_failed, unreachable, error).
           # TYPE servicenow_pdi_state gauge
           {% for s in ['up', 'hibernating', 'auth_failed', 'unreachable', 'error'] %}
-          servicenow_pdi_state{instance="{{ sn_host | urlsplit('hostname') }}",state="{{ s }}"} {{ 1 if s == sn_state else 0 }}
+          servicenow_pdi_state{pdi="{{ sn_host | urlsplit('hostname') }}",state="{{ s }}"} {{ 1 if s == sn_state else 0 }}
           {% endfor %}
           # HELP servicenow_pdi_http_status HTTP status of the last probe (-1: no connection).
           # TYPE servicenow_pdi_http_status gauge
-          servicenow_pdi_http_status{instance="{{ sn_host | urlsplit('hostname') }}"} {{ sn_probe.status | default(-1) }}
+          servicenow_pdi_http_status{pdi="{{ sn_host | urlsplit('hostname') }}"} {{ sn_probe.status | default(-1) }}
           # HELP servicenow_pdi_login_known 1 when the last login of the watched account could be read.
           # TYPE servicenow_pdi_login_known gauge
-          servicenow_pdi_login_known{instance="{{ sn_host | urlsplit('hostname') }}",user="{{ sn_login_user }}"} {{ 1 if sn_last_login_ts is defined else 0 }}
+          servicenow_pdi_login_known{pdi="{{ sn_host | urlsplit('hostname') }}",user="{{ sn_login_user }}"} {{ 1 if sn_last_login_ts is defined else 0 }}
           {% if sn_last_login_ts is defined %}
           # HELP servicenow_pdi_last_login_timestamp_seconds Last UI login of the watched account.
           # TYPE servicenow_pdi_last_login_timestamp_seconds gauge
-          servicenow_pdi_last_login_timestamp_seconds{instance="{{ sn_host | urlsplit('hostname') }}",user="{{ sn_login_user }}"} {{ sn_last_login_ts }}
+          servicenow_pdi_last_login_timestamp_seconds{pdi="{{ sn_host | urlsplit('hostname') }}",user="{{ sn_login_user }}"} {{ sn_last_login_ts }}
           {% endif %}
           # HELP servicenow_pdi_check_timestamp_seconds When the watchdog last ran.
           # TYPE servicenow_pdi_check_timestamp_seconds gauge
-          servicenow_pdi_check_timestamp_seconds{instance="{{ sn_host | urlsplit('hostname') }}"} {{ now(utc=true).timestamp() | int }}
+          servicenow_pdi_check_timestamp_seconds{pdi="{{ sn_host | urlsplit('hostname') }}"} {{ now(utc=true).timestamp() | int }}
       become: true
 
     - name: Result
