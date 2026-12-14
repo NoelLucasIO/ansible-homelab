@@ -18,7 +18,7 @@
     - name: Compare dashboards with their files
       ansible.builtin.script:
         cmd: >-
-          ../files/grafana_drift.py --url {{ grafana_url }} --provisioning {{ grafana_provisioning }}
+          {{ playbook_dir | dirname }}/files/grafana_drift.py --url {{ grafana_url }} --provisioning {{ grafana_provisioning }}
           --out {{ grafana_textfile_dir }}/grafana_drift.prom
           --external {{ grafana_drift_external | join(' ') }}
         executable: python3

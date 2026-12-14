@@ -1,0 +1,54 @@
+# Managed by ansible-homelab alertmanager/ (deploy.yml). Lab-wide guards that keep monitoring
+# from going blind; moved here from sre-lab (ADR 0008) when sre-lab was retired, 2026-12-14.
+groups:
+  - name: lab-sli-inputs
+    interval: 30s
+    rules:
+      # 1 while fedora can reach the internet (either egress probe succeeds), 0 while neither
+      # can. No egress probes at all leaves it absent: BlackboxProbesMissing covers that.
+      - record: lab:egress_up:bool
+        expr: max(probe_success{job="blackbox-egress"})
+
+  - name: lab-guards
+    rules:
+      - alert: BlackboxProbesMissing
+        expr: |
+          absent(probe_success{job="blackbox-egress"})
+          or up{job=~"blackbox-.*"} == 0
+        for: 10m
+        labels:
+          severity: ticket
+          category: monitoring
+        annotations:
+          summary: "Egress probes are not running; LabEgressDown is blind."
+
+      # The Prometheus host is offline. Nothing can be delivered while this is true: healthchecks.io
+      # pages, because the heartbeat stops. keep_firing_for holds it past recovery so the ticket
+      # reaches PagerDuty once egress is back, putting the outage on record.
+      - alert: LabEgressDown
+        expr: lab:egress_up:bool == 0
+        for: 5m
+        keep_firing_for: 15m
+        labels:
+          severity: ticket
+          category: monitoring
+        annotations:
+          summary: "The Prometheus host could not reach the internet."
+
+      # Prometheus auto-updates: a release that breaks a rule must not fail silently.
+      - alert: PrometheusRuleEvaluationFailures
+        expr: increase(prometheus_rule_evaluation_failures_total[10m]) > 0
+        labels:
+          severity: ticket
+          category: monitoring
+        annotations:
+          summary: "Rule group {{ $labels.rule_group }} is failing to evaluate."
+
+      # Always firing. Alertmanager forwards it as a heartbeat; its absence means monitoring is down.
+      - alert: Watchdog
+        expr: vector(1)
+        labels:
+          severity: none
+          category: monitoring
+        annotations:
+          summary: "Heartbeat: the alerting pipeline is working."

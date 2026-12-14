@@ -42,7 +42,7 @@
     # --- Datasource -------------------------------------------------------------------
     - name: Loki datasource
       ansible.builtin.template:
-        src: ../templates/datasources.yaml.j2
+        src: "{{ playbook_dir | dirname }}/templates/datasources.yaml.j2"
         dest: "{{ grafana_provisioning }}/datasources/grafana-lab.yaml"
         owner: "{{ grafana_owner }}"
         group: "{{ grafana_owner }}"
@@ -150,7 +150,7 @@
 
     - name: Dashboard provider
       ansible.builtin.template:
-        src: ../templates/dashboards.yaml.j2
+        src: "{{ playbook_dir | dirname }}/templates/dashboards.yaml.j2"
         dest: "{{ grafana_provisioning }}/dashboards/grafana-lab.yaml"
         owner: "{{ grafana_owner }}"
         group: "{{ grafana_owner }}"
@@ -160,7 +160,7 @@
 
     - name: Q-Feeds alert rule
       ansible.builtin.template:
-        src: ../templates/qfeeds-alert.yaml.j2
+        src: "{{ playbook_dir | dirname }}/templates/qfeeds-alert.yaml.j2"
         dest: "{{ grafana_provisioning }}/alerting/qfeeds.yaml"
         owner: "{{ grafana_owner }}"
         group: "{{ grafana_owner }}"
@@ -171,7 +171,7 @@
     # --- Prometheus -------------------------------------------------------------------
     - name: Scrape jobs (Keycloak, Frigate)
       ansible.builtin.template:
-        src: ../templates/prometheus-scrape.yml.j2
+        src: "{{ playbook_dir | dirname }}/templates/prometheus-scrape.yml.j2"
         dest: "{{ grafana_prom_config_dir }}/scrape.d/grafana-lab.yml"
         owner: "{{ grafana_owner }}"
         group: "{{ grafana_owner }}"
@@ -181,7 +181,7 @@
 
     - name: Drift alert rules
       ansible.builtin.copy:
-        src: ../files/prometheus-rules.yml
+        src: "{{ playbook_dir | dirname }}/files/prometheus-rules.yml"
         dest: "{{ grafana_prom_config_dir }}/rules.d/grafana.yml"
         owner: "{{ grafana_owner }}"
         group: "{{ grafana_owner }}"
@@ -191,6 +191,7 @@
 
     - name: Prometheus config is valid
       ansible.builtin.command: podman exec {{ grafana_prom_container }} promtool check config /etc/prometheus/prometheus.yml
+      become: true
       become_user: "{{ grafana_owner }}"
       environment: "{{ gf_env }}"
       changed_when: false
@@ -211,11 +212,14 @@
         name: "{{ grafana_unit }}"
         scope: user
         state: restarted
+      become: true
       become_user: "{{ grafana_owner }}"
       environment: "{{ gf_env }}"
       when: >-
-        gf_ds is changed or gf_prov is changed or gf_alert is changed
-        or (gf_legacy1 | default({})) is changed or (gf_legacy2 | default({})) is changed or (gf_legacy3 | default({})) is changed or (gf_legacy4 | default({})) is changed
+        (gf_ds | default({})) is changed or (gf_prov | default({})) is changed
+        or (gf_alert | default({})) is changed
+        or (gf_legacy1 | default({})) is changed or (gf_legacy2 | default({})) is changed
+        or (gf_legacy3 | default({})) is changed or (gf_legacy4 | default({})) is changed
       tags: always
 
     - name: Grafana is healthy

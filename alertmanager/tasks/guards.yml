@@ -1,0 +1,67 @@
+---
+# Monitoring guards on the Prometheus host (included by deploy.yml; runs as the owner):
+# Blackbox Exporter Quadlet + modules, the egress scrape job, the lab-guards rules, and
+# removal of the retired sre-lab includes from prometheus.yml. Validated with promtool first.
+- name: Blackbox config directory
+  ansible.builtin.file:
+    path: "{{ alertmanager_blackbox_config_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Blackbox modules
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/blackbox.yml.j2"
+    dest: "{{ alertmanager_blackbox_config_dir }}/blackbox.yml"
+    mode: "0644"
+  register: am_bb_config
+
+- name: Blackbox Quadlet
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/blackbox.container.j2"
+    dest: "{{ am_home }}/.config/containers/systemd/blackbox.container"
+    mode: "0644"
+  register: am_bb_quadlet
+
+- name: Restart Blackbox (Quadlet or modules changed)
+  ansible.builtin.systemd_service:
+    name: blackbox.service
+    scope: user
+    state: restarted
+    daemon_reload: "{{ am_bb_quadlet is changed }}"
+  when: am_bb_quadlet is changed or am_bb_config is changed
+
+- name: Egress scrape job
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/blackbox-egress-scrape.yml.j2"
+    dest: "{{ alertmanager_prom_config_dir }}/scrape.d/blackbox-egress.yml"
+    mode: "0644"
+  register: am_scrape
+
+- name: Guard rules
+  ansible.builtin.copy:
+    src: "{{ playbook_dir | dirname }}/files/lab-guards.yml"
+    dest: "{{ alertmanager_prom_config_dir }}/rules.d/lab-guards.yml"
+    mode: "0644"
+  register: am_rules
+
+- name: Retired sre-lab includes out of prometheus.yml
+  ansible.builtin.lineinfile:
+    path: "{{ alertmanager_prom_config_dir }}/prometheus.yml"
+    regexp: '^\s*- /etc/prometheus/sre-lab/'
+    state: absent
+  register: am_srelab
+  when: alertmanager_retire_sre_lab | bool
+
+- name: Prometheus config is valid
+  ansible.builtin.command:
+    cmd: podman exec {{ alertmanager_prom_container }} promtool check config /etc/prometheus/prometheus.yml
+    chdir: "{{ am_home }}"
+  changed_when: false
+  when: am_scrape is changed or am_rules is changed or am_srelab is changed
+
+- name: Reload Prometheus
+  ansible.builtin.uri:
+    url: "{{ alertmanager_prom_url }}/-/reload"
+    method: POST
+  changed_when: true
+  when: am_scrape is changed or am_rules is changed or am_srelab is changed

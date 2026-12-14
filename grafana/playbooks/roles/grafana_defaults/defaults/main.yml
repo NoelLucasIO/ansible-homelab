@@ -12,7 +12,10 @@ grafana_url: http://127.0.0.1:3001         # direct; the NPM proxy host strips A
 grafana_provisioning: /srv/grafana-provisioning   # mounted at /etc/grafana/provisioning
 grafana_home_dashboard: lab-health         # org home dashboard (needs grafana_api_token)
 
-# --- Datasources (this project owns Loki; Prometheus belongs to sre-lab Terraform) ----
+# --- Datasources (Prometheus and Loki) ---------------------------------------------------
+grafana_prom_ds_name: prometheus           # name and uid kept from sre-lab's Terraform
+grafana_prom_ds_uid: bg14884efuy9sd
+grafana_prom_scrape_interval: 30s
 grafana_loki_url: http://127.0.0.1:3100
 grafana_jaeger_uid: lantern-jaeger         # Loki's TraceID link target; '' drops the link
 grafana_legacy_cleanup: true               # drop the old Loki datasources/providers (2026-12-12 move)
@@ -26,7 +29,7 @@ grafana_frigate_metrics: 127.0.0.1:5000    # Frigate internal API (/api/metrics)
 
 # --- Drift check --------------------------------------------------------------------
 grafana_textfile_dir: /var/lib/node_exporter/textfile_collector
-grafana_drift_external: [rYdddlPWk]        # dashboards another repo owns (sre-lab Terraform: Node Exporter)
+grafana_drift_external: []                 # uids of dashboards another repo owns (none since sre-lab retired)
 
 # --- Values the dashboards need (site-specific; set them in the inventory) ------------
 grafana_domain: example.com

@@ -1,0 +1,44 @@
+# {{ ansible_managed }}
+# Blackbox Exporter modules: egress (LabEgressDown) and the DNS probes of the dns-probes job.
+modules:
+  egress:
+    prober: http
+    timeout: 5s
+    http:
+      preferred_ip_protocol: ip4
+      follow_redirects: false
+  dns_splunk:
+    prober: dns
+    timeout: 5s
+    dns:
+      query_name: {{ alertmanager_dns_probe_a }}
+      query_type: A
+      transport_protocol: udp
+      valid_rcodes: [NOERROR]
+      validate_answer_rrs:
+        fail_if_not_matches_regexp:
+          - '{{ alertmanager_dns_probe_a_regexp }}'
+  dns_reverse:
+    prober: dns
+    timeout: 5s
+    dns:
+      query_name: {{ alertmanager_dns_probe_ptr }}
+      query_type: PTR
+      transport_protocol: udp
+      valid_rcodes: [NOERROR]
+  dns_external:
+    prober: dns
+    timeout: 5s
+    dns:
+      query_name: cloudflare.com
+      query_type: A
+      transport_protocol: udp
+      valid_rcodes: [NOERROR]
+  dns_soa:
+    prober: dns
+    timeout: 5s
+    dns:
+      query_name: {{ alertmanager_dns_probe_zone }}
+      query_type: SOA
+      transport_protocol: udp
+      valid_rcodes: [NOERROR]

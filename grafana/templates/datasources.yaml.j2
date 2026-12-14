@@ -1,6 +1,7 @@
 # {{ ansible_managed }}
-# One Loki datasource for the lab (dashboards select it through the hidden ${loki} variable).
-# Prometheus (uid bg14884efuy9sd) belongs to sre-lab Terraform and is not touched here.
+# The lab's Prometheus and Loki datasources; dashboards select them through the hidden
+# ${prom} / ${loki} variables. Prometheus keeps the uid sre-lab's Terraform gave it (2026-12-14
+# adoption), so no dashboard reference changes.
 apiVersion: 1
 deleteDatasources:
   - name: Loki (netmon)
@@ -8,6 +9,17 @@ deleteDatasources:
   - name: Loki (logs + traces)
     orgId: 1
 datasources:
+  - name: {{ grafana_prom_ds_name }}
+    uid: {{ grafana_prom_ds_uid }}
+    type: prometheus
+    access: proxy
+    url: {{ grafana_prom_url }}
+    isDefault: true
+    editable: false
+    jsonData:
+      httpMethod: POST
+      prometheusType: Prometheus
+      timeInterval: {{ grafana_prom_scrape_interval }}
   - name: Loki
     uid: loki
     type: loki

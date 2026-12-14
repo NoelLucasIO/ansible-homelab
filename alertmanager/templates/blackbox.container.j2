@@ -1,0 +1,28 @@
+# {{ ansible_managed }}
+# ~/.config/containers/systemd/blackbox.container (rootless, linger). ansible-homelab alertmanager/.
+[Unit]
+Description=Blackbox Exporter (egress and DNS probes)
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=blackbox
+Image={{ alertmanager_blackbox_image }}
+Network=host
+Exec=--config.file=/etc/blackbox_exporter/blackbox.yml --web.listen-address={{ alertmanager_blackbox_listen }}
+# The directory, not the file: a replaced file would otherwise stay invisible to the container.
+Volume={{ alertmanager_blackbox_config_dir }}:/etc/blackbox_exporter:ro,Z
+User=65534:65534
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=ALL
+
+[Service]
+{% if alertmanager_mountpoint | length > 0 %}
+ExecStartPre=/usr/bin/mountpoint -q {{ alertmanager_mountpoint }}
+{% endif %}
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

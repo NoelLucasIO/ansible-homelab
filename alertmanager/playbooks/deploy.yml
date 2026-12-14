@@ -162,6 +162,9 @@
               retries: 12
               delay: 5
               check_mode: false
+            - name: Monitoring guards (Blackbox, egress probes, guard rules)
+              ansible.builtin.include_tasks: "{{ playbook_dir | dirname }}/tasks/guards.yml"
+              when: alertmanager_guards | bool
           always:
             - name: Remove staging
               ansible.builtin.file:

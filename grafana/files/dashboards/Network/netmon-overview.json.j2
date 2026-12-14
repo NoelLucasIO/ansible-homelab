@@ -798,7 +798,7 @@
         "type": "loki",
         "uid": "${loki}"
       },
-      "description": "Live firewall block log lines.",
+      "description": "Live firewall block log lines. Newest 1,000 lines (Loki caps a response at 4 MB).",
       "fieldConfig": {
         "defaults": {},
         "overrides": []
@@ -824,7 +824,8 @@
           },
           "expr": "{job=\"opnsense\", app=\"filterlog\", action=\"block\"}",
           "queryType": "range",
-          "refId": "A"
+          "refId": "A",
+          "maxLines": 1000
         }
       ],
       "title": "Firewall blocks (live)",
@@ -1045,7 +1046,7 @@
         "type": "loki",
         "uid": "${loki}"
       },
-      "description": "Live Suricata alert events.",
+      "description": "Live Suricata alert events. Newest 1,000 lines (Loki caps a response at 4 MB).",
       "fieldConfig": {
         "defaults": {},
         "overrides": []
@@ -1071,7 +1072,8 @@
           },
           "expr": "{job=\"opnsense\", app=\"suricata\", event_type=\"alert\"}",
           "queryType": "range",
-          "refId": "A"
+          "refId": "A",
+          "maxLines": 1000
         }
       ],
       "title": "Suricata alerts (live)",

@@ -33,6 +33,20 @@ Podman secrets in the owner's store, created once by hand; the playbook only che
 printf '%s' '<value>' | podman secret create <name> -
 ```
 
+## Monitoring guards (from sre-lab)
+
+When sre-lab was retired (2026-12-14) this project took over what keeps the alerting pipeline
+honest (`tasks/guards.yml`, `alertmanager_guards: true`):
+
+| What | Where |
+|---|---|
+| `Watchdog` (the heartbeat above), `LabEgressDown`, `BlackboxProbesMissing`, `PrometheusRuleEvaluationFailures`, and the `lab:egress_up:bool` recording rule | Prometheus `rules.d/lab-guards.yml` |
+| Egress probes (two providers) | `scrape.d/blackbox-egress.yml` |
+| Blackbox Exporter Quadlet + modules (`egress`, and the DNS modules the `dns-probes` job uses) | `blackbox.container`, `<alertmanager_blackbox_config_dir>/blackbox.yml` |
+
+It also removes the `/etc/prometheus/sre-lab/` includes from `prometheus.yml`, then checks the
+config with promtool and reloads Prometheus. Set `alertmanager_dns_probe_*` to real names.
+
 ## Settings
 
 `playbooks/roles/alertmanager/defaults/main.yml`. Owner and host default to Tideline's

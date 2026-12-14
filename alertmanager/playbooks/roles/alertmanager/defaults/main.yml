@@ -32,3 +32,23 @@ alertmanager_route_tests:
   - {labels: alertname=Watchdog severity=none, want: heartbeat}
   - {labels: alertname=AnyInfo severity=info, want: blackhole}
   - {labels: alertname=SomethingNew, want: pagerduty-ticket}
+
+# --- Monitoring guards (taken over from sre-lab, 2026-12-14) ------------------------------
+# Rules that keep the alerting pipeline honest (Watchdog heartbeat, egress, rule failures) and
+# the Blackbox Exporter behind them and behind the dns-probes job in prometheus.yml.
+alertmanager_guards: true
+alertmanager_prom_config_dir: /990/prometheus/config   # host side of /etc/prometheus
+alertmanager_prom_container: prometheus
+alertmanager_prom_url: http://127.0.0.1:9091           # --web.enable-lifecycle for /-/reload
+alertmanager_retire_sre_lab: true                      # drop the /etc/prometheus/sre-lab/ includes
+alertmanager_blackbox_image: quay.io/prometheus/blackbox-exporter:v0.29.1@sha256:ea1c7aa3ef3f307cd03e85f34abb604478ccb90b567fc690da0cd9776da76b13
+alertmanager_blackbox_listen: 127.0.0.1:9115
+alertmanager_blackbox_config_dir: /990/blackbox
+alertmanager_egress_targets:                           # two providers: egress is down only if both fail
+  - https://www.cloudflare.com/cdn-cgi/trace
+  - https://www.google.com/generate_204
+# Blackbox DNS modules used by the dns-probes job (set real names in the inventory)
+alertmanager_dns_probe_a: host.example.com             # module dns_splunk: an internal A record
+alertmanager_dns_probe_a_regexp: '.*\tIN\tA\t.*'       # the answer must match
+alertmanager_dns_probe_ptr: 45.2.0.192.in-addr.arpa    # module dns_reverse
+alertmanager_dns_probe_zone: example.com               # module dns_soa
