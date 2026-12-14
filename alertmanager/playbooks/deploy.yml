@@ -67,6 +67,13 @@
           register: am_stage
           check_mode: false
 
+        # tempfile makes it 0700; amtool runs as nobody inside the container and must enter it.
+        - name: Staging directory readable by the container
+          ansible.builtin.file:
+            path: "{{ am_stage.path }}"
+            mode: "0755"
+          check_mode: false
+
         - name: Render the config into staging
           ansible.builtin.template:
             src: "{{ playbook_dir | dirname }}/templates/alertmanager.yml.j2"
