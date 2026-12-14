@@ -22,8 +22,9 @@
       servicenow.itsm.incident:
         number: "{{ created.record.number }}"
         state: resolved
-        close_code: "Solution provided"
         close_notes: "Automated write test; resolved by AAP."
+        other:
+          close_code: "Resolved by caller"
       register: resolved
 
     - name: Show final state
