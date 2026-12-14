@@ -1,0 +1,4 @@
+---
+# CLI only: copy to vault.yml (git-ignored), fill in, then ansible-vault encrypt vault.yml
+# In AAP this comes from the credential "homelab-grafana" (aap-setup.yml).
+grafana_api_token: CHANGE_ME     # Grafana service-account token with Admin role (home dashboard, drift check)

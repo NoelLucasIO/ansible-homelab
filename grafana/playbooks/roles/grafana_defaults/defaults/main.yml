@@ -1,0 +1,46 @@
+---
+# Defaults only. Role defaults have the lowest precedence, so anything set in the
+# inventory (AAP inventory variables included) or with -e overrides them.
+# Addresses use the RFC 5737 documentation ranges and example.com: set real values
+# in your inventory (see inventory.example.yml).
+
+# --- The Podman host (Grafana, Prometheus and Loki run there as rootless Quadlets) ----
+grafana_host: fedora                       # inventory name
+grafana_owner: CHANGE_ME
+grafana_unit: grafana.service              # rootless user unit
+grafana_url: http://127.0.0.1:3001         # direct; the NPM proxy host strips Authorization
+grafana_provisioning: /srv/grafana-provisioning   # mounted at /etc/grafana/provisioning
+grafana_home_dashboard: lab-health         # org home dashboard (needs grafana_api_token)
+
+# --- Datasources (this project owns Loki; Prometheus belongs to sre-lab Terraform) ----
+grafana_loki_url: http://127.0.0.1:3100
+grafana_jaeger_uid: lantern-jaeger         # Loki's TraceID link target; '' drops the link
+grafana_legacy_cleanup: true               # drop the old Loki datasources/providers (2026-12-12 move)
+
+# --- Prometheus (host side of /etc/prometheus) ---------------------------------------
+grafana_prom_config_dir: /srv/prometheus/config
+grafana_prom_container: prometheus
+grafana_prom_url: http://127.0.0.1:9091    # --web.enable-lifecycle for /-/reload
+grafana_keycloak_metrics: 127.0.0.1:9480   # Keycloak management port; '' skips the job
+grafana_frigate_metrics: 127.0.0.1:5000    # Frigate internal API (/api/metrics); '' skips the job
+
+# --- Drift check --------------------------------------------------------------------
+grafana_textfile_dir: /var/lib/node_exporter/textfile_collector
+grafana_drift_external: [rYdddlPWk]        # dashboards another repo owns (sre-lab Terraform: Node Exporter)
+
+# --- Values the dashboards need (site-specific; set them in the inventory) ------------
+grafana_domain: example.com
+grafana_site_vhost: "www.{{ grafana_domain }}"   # NPM Visitors default vhost
+grafana_podman_host: podhost               # short name of the Podman host
+grafana_workstation: workstation           # short name of the backed-up workstation
+grafana_lan_host_ip: 192.0.2.45
+grafana_wan_primary: WAN1                  # OPNsense interface description of each WAN
+grafana_wan_backup: WAN2
+grafana_qbt_ip: 192.0.2.46                 # qBittorrent's own address (excluded from Q-Feeds LAN hits)
+grafana_qbt_host_ip: "{{ grafana_lan_host_ip }}"   # its old address, excluded unless the port differs
+grafana_qbt_port: 6881
+grafana_kea_pool_size: 150                 # addresses in the Kea DHCPv4 pool (lease usage %)
+grafana_qfeeds_out_rule: CHANGE_ME
+grafana_qfeeds_in_rule: CHANGE_ME
+grafana_crowdsec_in_rules: CHANGE_ME
+grafana_crowdsec_out_rules: CHANGE_ME

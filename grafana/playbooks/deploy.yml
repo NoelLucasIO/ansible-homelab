@@ -1,0 +1,251 @@
+---
+# Lab Grafana: the shared Loki datasource, the lab dashboards (files/dashboards, provisioned
+# read-only), the Q-Feeds alert rule, Keycloak/Frigate scrape jobs and the drift alerts.
+# Project dashboards (backup, pki, vigil...) stay with their own projects. Safe to rerun.
+#   ansible-playbook playbooks/deploy.yml -e @../site-vars.yml --ask-vault-pass -K
+#   Only part of it:  --tags dashboards   |   --tags prometheus   |   --tags home
+- name: Deploy lab Grafana provisioning
+  hosts: "{{ grafana_host | default('fedora') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - grafana_defaults
+  vars:
+    gf_src: "{{ playbook_dir | dirname }}/files/dashboards"
+    gf_dst: "{{ grafana_provisioning }}/dashboards/grafana-lab"
+  tasks:
+    - name: Settings given
+      ansible.builtin.assert:
+        that:
+          - grafana_owner != 'CHANGE_ME'
+          - grafana_qfeeds_out_rule != 'CHANGE_ME'
+          - grafana_qfeeds_in_rule != 'CHANGE_ME'
+          - grafana_crowdsec_in_rules != 'CHANGE_ME'
+          - grafana_crowdsec_out_rules != 'CHANGE_ME'
+        fail_msg: "Set grafana_owner and the grafana_qfeeds_*/grafana_crowdsec_* rule ids (site values)."
+        quiet: true
+      tags: always
+
+    - name: Owner's uid (for the user systemd/podman environment)
+      ansible.builtin.command: id -u {{ grafana_owner }}
+      register: gf_uid
+      changed_when: false
+      tags: always
+
+    - name: User environment
+      ansible.builtin.set_fact:
+        gf_env:
+          XDG_RUNTIME_DIR: "/run/user/{{ gf_uid.stdout }}"
+          DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ gf_uid.stdout }}/bus"
+      tags: always
+
+    # --- Datasource -------------------------------------------------------------------
+    - name: Loki datasource
+      ansible.builtin.template:
+        src: ../templates/datasources.yaml.j2
+        dest: "{{ grafana_provisioning }}/datasources/grafana-lab.yaml"
+        owner: "{{ grafana_owner }}"
+        group: "{{ grafana_owner }}"
+        mode: "0644"
+      register: gf_ds
+      tags: [datasources]
+
+    - name: Legacy Loki datasources and providers (moved here 2026-12-12)
+      when: grafana_legacy_cleanup | bool
+      tags: [datasources, dashboards]
+      block:
+        - name: Loki out of netmon.yaml (ClickHouse stays)
+          ansible.builtin.replace:
+            path: "{{ grafana_provisioning }}/datasources/netmon.yaml"
+            regexp: '(?s)  - name: Loki \(netmon\).*?(?=  - name: )'
+            replace: ''
+          register: gf_legacy1
+          failed_when: false
+
+        - name: Loki out of lantern.yaml (Jaeger stays)
+          ansible.builtin.replace:
+            path: "{{ grafana_provisioning }}/datasources/lantern.yaml"
+            regexp: '(?s)\n(  #[^\n]*\n)*  - name: Loki \(logs \+ traces\).*\Z'
+            replace: "\n"
+          register: gf_legacy2
+          failed_when: false
+
+        - name: Jaeger trace-to-logs points at the shared Loki
+          ansible.builtin.replace:
+            path: "{{ grafana_provisioning }}/datasources/lantern.yaml"
+            regexp: 'datasourceUid: lantern-loki'
+            replace: 'datasourceUid: loki'
+          register: gf_legacy3
+          failed_when: false
+
+        - name: Old providers whose dashboards live here now
+          ansible.builtin.file:
+            path: "{{ grafana_provisioning }}/dashboards/{{ item }}"
+            state: absent
+          loop: [overview.yaml, overview, netmon.yaml, netmon, visitors.yaml, visitors, vigil/qfeeds-blocks.json]
+          register: gf_legacy4
+
+    # --- Dashboards -------------------------------------------------------------------
+    - name: Dashboard sources
+      ansible.builtin.find:
+        paths: "{{ gf_src }}"
+        patterns: ['*.json', '*.json.j2']
+        recurse: true
+      delegate_to: localhost
+      become: false
+      register: gf_files
+      tags: [dashboards]
+
+    - name: Dashboard list
+      ansible.builtin.set_fact:
+        gf_dash: "{{ gf_files.files | map(attribute='path') | map('relpath', gf_src) | sort }}"
+      tags: [dashboards]
+
+    - name: Dashboard folders
+      ansible.builtin.file:
+        path: "{{ (gf_dst ~ '/' ~ item) | dirname }}"
+        state: directory
+        owner: "{{ grafana_owner }}"
+        group: "{{ grafana_owner }}"
+        mode: "0755"
+      loop: "{{ gf_dash | map('regex_replace', '\\.j2$', '') | list }}"
+      tags: [dashboards]
+
+    - name: Dashboards (plain JSON)
+      ansible.builtin.copy:
+        src: "{{ gf_src }}/{{ item }}"
+        dest: "{{ gf_dst }}/{{ item }}"
+        owner: "{{ grafana_owner }}"
+        group: "{{ grafana_owner }}"
+        mode: "0644"
+      loop: "{{ gf_dash | reject('match', '.*\\.j2$') | list }}"
+      tags: [dashboards]
+
+    - name: Dashboards (templated site values)
+      ansible.builtin.template:
+        src: "{{ gf_src }}/{{ item }}"
+        dest: "{{ gf_dst }}/{{ item | regex_replace('\\.j2$', '') }}"
+        owner: "{{ grafana_owner }}"
+        group: "{{ grafana_owner }}"
+        mode: "0644"
+      loop: "{{ gf_dash | select('match', '.*\\.j2$') | list }}"
+      tags: [dashboards]
+
+    - name: Dashboards on the host
+      ansible.builtin.find:
+        paths: "{{ gf_dst }}"
+        patterns: ['*.json']
+        recurse: true
+      register: gf_have
+      tags: [dashboards]
+
+    - name: Remove dashboards no longer in the repo
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: >-
+        {{ gf_have.files | map(attribute='path') | map('relpath', gf_dst)
+           | difference(gf_dash | map('regex_replace', '\.j2$', '')) | map('regex_replace', '^', gf_dst ~ '/') | list }}
+      tags: [dashboards]
+
+    - name: Dashboard provider
+      ansible.builtin.template:
+        src: ../templates/dashboards.yaml.j2
+        dest: "{{ grafana_provisioning }}/dashboards/grafana-lab.yaml"
+        owner: "{{ grafana_owner }}"
+        group: "{{ grafana_owner }}"
+        mode: "0644"
+      register: gf_prov
+      tags: [dashboards]
+
+    - name: Q-Feeds alert rule
+      ansible.builtin.template:
+        src: ../templates/qfeeds-alert.yaml.j2
+        dest: "{{ grafana_provisioning }}/alerting/qfeeds.yaml"
+        owner: "{{ grafana_owner }}"
+        group: "{{ grafana_owner }}"
+        mode: "0644"
+      register: gf_alert
+      tags: [alerting]
+
+    # --- Prometheus -------------------------------------------------------------------
+    - name: Scrape jobs (Keycloak, Frigate)
+      ansible.builtin.template:
+        src: ../templates/prometheus-scrape.yml.j2
+        dest: "{{ grafana_prom_config_dir }}/scrape.d/grafana-lab.yml"
+        owner: "{{ grafana_owner }}"
+        group: "{{ grafana_owner }}"
+        mode: "0644"
+      register: gf_scrape
+      tags: [prometheus]
+
+    - name: Drift alert rules
+      ansible.builtin.copy:
+        src: ../files/prometheus-rules.yml
+        dest: "{{ grafana_prom_config_dir }}/rules.d/grafana.yml"
+        owner: "{{ grafana_owner }}"
+        group: "{{ grafana_owner }}"
+        mode: "0644"
+      register: gf_rules
+      tags: [prometheus]
+
+    - name: Prometheus config is valid
+      ansible.builtin.command: podman exec {{ grafana_prom_container }} promtool check config /etc/prometheus/prometheus.yml
+      become_user: "{{ grafana_owner }}"
+      environment: "{{ gf_env }}"
+      changed_when: false
+      when: gf_scrape is changed or gf_rules is changed
+      tags: [prometheus]
+
+    - name: Reload Prometheus
+      ansible.builtin.uri:
+        url: "{{ grafana_prom_url }}/-/reload"
+        method: POST
+      when: gf_scrape is changed or gf_rules is changed
+      changed_when: true
+      tags: [prometheus]
+
+    # --- Grafana ----------------------------------------------------------------------
+    - name: Restart Grafana (datasources, providers and alerting load at start)
+      ansible.builtin.systemd_service:
+        name: "{{ grafana_unit }}"
+        scope: user
+        state: restarted
+      become_user: "{{ grafana_owner }}"
+      environment: "{{ gf_env }}"
+      when: >-
+        gf_ds is changed or gf_prov is changed or gf_alert is changed
+        or (gf_legacy1 | default({})) is changed or (gf_legacy2 | default({})) is changed or (gf_legacy3 | default({})) is changed or (gf_legacy4 | default({})) is changed
+      tags: always
+
+    - name: Grafana is healthy
+      ansible.builtin.uri:
+        url: "{{ grafana_url }}/api/health"
+      register: gf_health
+      until: gf_health.status == 200
+      retries: 30
+      delay: 5
+      tags: always
+
+    - name: Home dashboard
+      ansible.builtin.uri:
+        url: "{{ grafana_url }}/api/org/preferences"
+        method: PATCH
+        headers: {Authorization: "Bearer {{ grafana_api_token }}"}
+        body_format: json
+        body: {homeDashboardUID: "{{ grafana_home_dashboard }}"}
+      when: grafana_api_token | default('') | length > 0
+      no_log: true
+      tags: [home]
+
+    - name: Lab dashboards are loaded
+      ansible.builtin.uri:
+        url: "{{ grafana_url }}/api/dashboards/uid/{{ grafana_home_dashboard }}"
+        headers: {Authorization: "Bearer {{ grafana_api_token }}"}
+      register: gf_check
+      until: gf_check.status == 200
+      retries: 12
+      delay: 10
+      when: grafana_api_token | default('') | length > 0
+      no_log: true
+      tags: [verify]

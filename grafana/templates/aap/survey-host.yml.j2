@@ -1,0 +1,8 @@
+- question_name: Host
+  question_description: Inventory host that runs Grafana, Prometheus and Loki
+  variable: grafana_host
+  type: text
+  required: true
+  default: {{ grafana_aap_host }}
+  min: 1
+  max: 253

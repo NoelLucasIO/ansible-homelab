@@ -1,0 +1,364 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "editable": false,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "links": [
+    {
+      "type": "dashboards",
+      "title": "Lab dashboards",
+      "tags": [
+        "lab"
+      ],
+      "asDropdown": true,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "external link",
+      "targetBlank": false,
+      "tooltip": "",
+      "url": ""
+    },
+    {
+      "type": "dashboards",
+      "title": "Firewall",
+      "tags": [
+        "opnsense"
+      ],
+      "asDropdown": true,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "external link",
+      "targetBlank": false,
+      "tooltip": "",
+      "url": ""
+    },
+    {
+      "type": "dashboards",
+      "title": "DNS",
+      "tags": [
+        "dns"
+      ],
+      "asDropdown": true,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "external link",
+      "targetBlank": false,
+      "tooltip": "",
+      "url": ""
+    }
+  ],
+  "panels": [
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 1
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "legend": {
+          "calcs": [
+            "sum"
+          ],
+          "displayMode": "table",
+          "placement": "right",
+          "sortBy": "Total",
+          "sortDesc": true
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "sum by (src_ip) (count_over_time({job=\"opnsense\", event_type=\"dns\"} | json in_iface=\"in_iface\", t=\"dns.type\", src_ip=\"src_ip\" | in_iface=\"igc2\" | t=\"request\" | src_ip=~\"$client\" [$__auto]))",
+          "legendFormat": "{{src_ip}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Queries per client",
+      "type": "timeseries",
+      "description": "DNS queries per LAN client, from Suricata EVE DNS events on gw's LAN interface."
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "id": 2,
+      "options": {
+        "legend": {
+          "calcs": [
+            "sum"
+          ],
+          "displayMode": "table",
+          "placement": "right",
+          "sortBy": "Total",
+          "sortDesc": true
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "sum by (client) (count_over_time({job=\"opnsense\", event_type=\"dns\"} | json in_iface=\"in_iface\", t=\"dns.type\", rcode=\"dns.rcode\", client=\"dest_ip\" | in_iface=\"igc2\" | t=\"response\" | rcode=\"NXDOMAIN\" | client=~\"$client\" [$__auto]))",
+          "legendFormat": "{{client}}",
+          "refId": "A"
+        }
+      ],
+      "title": "NXDOMAIN by client",
+      "type": "timeseries",
+      "description": "NXDOMAIN answers per LAN client."
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 12,
+        "x": 0,
+        "y": 9
+      },
+      "id": 3,
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "topk(25, sum by (rrname) (count_over_time({job=\"opnsense\", event_type=\"dns\"} | json in_iface=\"in_iface\", t=\"dns.type\", src_ip=\"src_ip\", rrname=\"dns.queries[0].rrname\" | in_iface=\"igc2\" | t=\"request\" | src_ip=~\"$client\" [$__range])))",
+          "legendFormat": "{{rrname}}",
+          "queryType": "instant",
+          "refId": "A"
+        }
+      ],
+      "title": "Top 25 queried names (selected range)",
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value": "Queries",
+              "rrname": "Name"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "desc": true,
+                "field": "Queries"
+              }
+            ]
+          }
+        }
+      ],
+      "type": "table",
+      "description": "Most queried names in the selected range."
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 12,
+        "x": 12,
+        "y": 9
+      },
+      "id": 4,
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "topk(25, sum by (rrname, client) (count_over_time({job=\"opnsense\", event_type=\"dns\"} | json in_iface=\"in_iface\", t=\"dns.type\", rcode=\"dns.rcode\", client=\"dest_ip\", rrname=\"dns.queries[0].rrname\" | in_iface=\"igc2\" | t=\"response\" | rcode=\"NXDOMAIN\" | client=~\"$client\" [$__range])))",
+          "legendFormat": "{{rrname}}",
+          "queryType": "instant",
+          "refId": "A"
+        }
+      ],
+      "title": "Top 25 NXDOMAIN names (selected range)",
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value": "NXDOMAIN",
+              "client": "Client",
+              "rrname": "Name"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "desc": true,
+                "field": "NXDOMAIN"
+              }
+            ]
+          }
+        }
+      ],
+      "type": "table",
+      "description": "Names that most often came back NXDOMAIN, with the client that asked."
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 21
+      },
+      "id": 5,
+      "options": {
+        "enableLogDetails": true,
+        "showTime": true,
+        "sortOrder": "Descending",
+        "wrapLogMessage": false
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "{job=\"opnsense\", event_type=\"dns\"} | json in_iface=\"in_iface\", t=\"dns.type\", src_ip=\"src_ip\", rrname=\"dns.queries[0].rrname\", rrtype=\"dns.queries[0].rrtype\" | in_iface=\"igc2\" | t=\"request\" | src_ip=~\"$client\" | line_format \"{{.src_ip}}  {{.rrtype}}  {{.rrname}}\"",
+          "refId": "A"
+        }
+      ],
+      "title": "Live LAN DNS requests",
+      "type": "logs",
+      "description": "Live DNS requests seen on the LAN."
+    }
+  ],
+  "refresh": "1m",
+  "schemaVersion": 42,
+  "tags": [
+    "dns",
+    "suricata",
+    "opnsense",
+    "lab"
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "loki",
+        "label": "Loki",
+        "type": "datasource",
+        "query": "loki",
+        "hide": 2,
+        "current": {
+          "selected": false,
+          "text": "Loki",
+          "value": "loki"
+        },
+        "options": [],
+        "refresh": 1,
+        "regex": "",
+        "includeAll": false,
+        "multi": false,
+        "skipUrlSync": false
+      },
+      {
+        "current": {
+          "text": ".*",
+          "value": ".*"
+        },
+        "label": "Client IP (regex)",
+        "name": "client",
+        "query": ".*",
+        "type": "textbox"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "LAN DNS (Suricata via gw)",
+  "uid": "lan-dns-suricata",
+  "weekStart": ""
+}

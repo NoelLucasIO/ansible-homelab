@@ -1,0 +1,1385 @@
+{% raw %}{
+  "graphTooltip": 1,
+  "links": [
+    {
+      "type": "dashboards",
+      "title": "Lab dashboards",
+      "tags": [
+        "lab"
+      ],
+      "asDropdown": true,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "external link",
+      "targetBlank": false,
+      "tooltip": "",
+      "url": ""
+    },
+    {
+      "type": "dashboards",
+      "title": "Backups",
+      "tags": [
+        "backup"
+      ],
+      "asDropdown": true,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "external link",
+      "targetBlank": false,
+      "tooltip": "",
+      "url": ""
+    },
+    {
+      "icon": "dashboard",
+      "title": "Backups (PBS)",
+      "type": "link",
+      "url": "/d/backup-overview"
+    }
+  ],
+  "panels": [
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prom}"
+      },
+      "description": "Workstation rsync jobs whose last run was not clean, plus PBS jobs on this host with a non-zero exit.",
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "none"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "(count(sysbackup_overall_exit{instance=~\"$host\"} != 0) or vector(0)) + (count(pbs_backup_last_exit_code{instance=~\"$host\"} != 0) or vector(0))",
+          "refId": "A"
+        }
+      ],
+      "title": "Jobs failing",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prom}"
+      },
+      "description": "Age of each job's last run (rsync jobs) or last success (PBS) as a share of its limit: 30 h for nightly jobs, 9 days for the weekly restore test. 100 % = overdue.",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.85
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "percentunit"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 3,
+        "y": 0
+      },
+      "id": 2,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max(max by (name) ((time() - sysbackup_last_run_timestamp_seconds{instance=~\"$host\"}) / (30*3600)) or max by (target, kind) ((time() - pbs_backup_last_success_timestamp_seconds{instance=~\"$host\",kind!=\"restore\"}) / (30*3600)) or max by (target, kind) ((time() - pbs_backup_last_success_timestamp_seconds{instance=~\"$host\",kind=\"restore\"}) / (9*86400)))",
+          "refId": "A"
+        }
+      ],
+      "title": "Most overdue (of allowed age)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prom}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "options": {
+                "0": {
+                  "color": "red",
+                  "text": "Absent"
+                },
+                "1": {
+                  "color": "green",
+                  "text": "Present"
+                }
+              },
+              "type": "value"
+            }
+          ],
+          "noValue": "No run yet",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "none"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 7,
+        "y": 0
+      },
+      "id": 3,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max(sysbackup_dest_mounted{instance=~\"$host\",name=\"usb-backup\"})",
+          "refId": "A"
+        }
+      ],
+      "title": "USB stick at last run",
+      "type": "stat",
+      "description": "1 if the USB stick was mounted when the last run started."
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prom}"
+      },
+      "description": "/recovery from node_exporter (always mounted). USB stick as recorded at the end of its last run (it is unmounted between runs).",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "max": 1,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.75
+              },
+              {
+                "color": "red",
+                "value": 0.85
+              }
+            ]
+          },
+          "unit": "percentunit"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 10,
+        "y": 0
+      },
+      "id": 4,
+      "options": {
+        "displayMode": "gradient",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "1 - max(node_filesystem_avail_bytes{instance=~\"$host\",mountpoint=\"/recovery\"}) / max(node_filesystem_size_bytes{instance=~\"$host\",mountpoint=\"/recovery\"})",
+          "instant": true,
+          "legendFormat": "/recovery",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max(sysbackup_dest_used_bytes{instance=~\"$host\",name=\"usb-backup\"} / sysbackup_dest_size_bytes{instance=~\"$host\",name=\"usb-backup\"})",
+          "instant": true,
+          "legendFormat": "USB stick",
+          "refId": "B"
+        }
+      ],
+      "title": "Destination used",
+      "type": "bargauge"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prom}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "green",
+                "value": 7
+              }
+            ]
+          },
+          "unit": "short"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 16,
+        "y": 0
+      },
+      "id": 5,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "textMode": "value_and_name"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max by (name) (sysbackup_snapshot_count{instance=~\"$host\"})",
+          "legendFormat": "{{name}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Snapshots kept",
+      "type": "stat",
+      "description": "btrfs snapshots kept per backup job."
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prom}"
+      },
+      "description": "Bookmarks in the integrity-checked places.sqlite copy on the USB stick. Turns red if the copy failed its check.",
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "options": {
+                "-1": {
+                  "color": "red",
+                  "text": "Check failed"
+                }
+              },
+              "type": "value"
+            }
+          ],
+          "noValue": "No run yet",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "short"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 20,
+        "y": 0
+      },
+      "id": 6,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max(sysbackup_firefox_bookmarks{instance=~\"$host\"} and on (profile) sysbackup_firefox_ok{instance=~\"$host\"} == 1) or (max(sysbackup_firefox_ok{instance=~\"$host\"}) * 0 - 1)",
+          "refId": "A"
+        }
+      ],
+      "title": "Firefox bookmarks saved",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prom}"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Since last run"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Of allowed age"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 0.85
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Result"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "options": {
+                      "0": {
+                        "color": "green",
+                        "text": "OK"
+                      },
+                      "1": {
+                        "color": "red",
+                        "text": "FAILED"
+                      }
+                    },
+                    "type": "value"
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Failures"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "Dest mounted|Snapshot"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "options": {
+                      "0": {
+                        "color": "red",
+                        "text": "no"
+                      },
+                      "1": {
+                        "color": "green",
+                        "text": "yes"
+                      }
+                    },
+                    "type": "value"
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Runtime"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Copied"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 24,
+        "x": 0,
+        "y": 4
+      },
+      "id": 7,
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max by (name) (time() - sysbackup_last_run_timestamp_seconds{instance=~\"$host\"})",
+          "format": "table",
+          "instant": true,
+          "refId": "AGE"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max by (name) ((time() - sysbackup_last_run_timestamp_seconds{instance=~\"$host\"}) / (30*3600))",
+          "format": "table",
+          "instant": true,
+          "refId": "DUE"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max by (name) (sysbackup_overall_exit{instance=~\"$host\"})",
+          "format": "table",
+          "instant": true,
+          "refId": "EXIT"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max by (name) (sysbackup_failures{instance=~\"$host\"})",
+          "format": "table",
+          "instant": true,
+          "refId": "FAIL"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max by (name) (sysbackup_total_duration_seconds{instance=~\"$host\"})",
+          "format": "table",
+          "instant": true,
+          "refId": "DUR"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "sum by (name) (sysbackup_bytes_transferred{instance=~\"$host\"})",
+          "format": "table",
+          "instant": true,
+          "refId": "BYTES"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max by (name, dest) (sysbackup_dest_mounted{instance=~\"$host\"})",
+          "format": "table",
+          "instant": true,
+          "refId": "MNT"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max by (name) (sysbackup_snapshot_success{instance=~\"$host\"})",
+          "format": "table",
+          "instant": true,
+          "refId": "SNAP"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max by (name, version) (sysbackup_script_info{instance=~\"$host\"})",
+          "format": "table",
+          "instant": true,
+          "refId": "VER"
+        }
+      ],
+      "title": "Workstation backup jobs",
+      "transformations": [
+        {
+          "id": "merge"
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value #VER": true
+            },
+            "indexByName": {
+              "Value #AGE": 2,
+              "Value #BYTES": 9,
+              "Value #DUE": 3,
+              "Value #DUR": 8,
+              "Value #EXIT": 4,
+              "Value #FAIL": 5,
+              "Value #MNT": 6,
+              "Value #SNAP": 7,
+              "dest": 1,
+              "name": 0,
+              "version": 10
+            },
+            "renameByName": {
+              "Value #AGE": "Since last run",
+              "Value #BYTES": "Copied",
+              "Value #DUE": "Of allowed age",
+              "Value #DUR": "Runtime",
+              "Value #EXIT": "Result",
+              "Value #FAIL": "Failures",
+              "Value #MNT": "Dest mounted",
+              "Value #SNAP": "Snapshot",
+              "dest": "Destination",
+              "name": "Job",
+              "version": "Script version"
+            }
+          }
+        }
+      ],
+      "type": "table",
+      "description": "Time since each workstation backup job last ran."
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prom}"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "rsync exit"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "options": {
+                      "24": {
+                        "color": "green",
+                        "text": "24 (vanished files)"
+                      }
+                    },
+                    "type": "value"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Duration"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Copied"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 0,
+        "y": 10
+      },
+      "id": 8,
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max by (name, dest, source) (sysbackup_rsync_exit_code{instance=~\"$host\"})",
+          "format": "table",
+          "instant": true,
+          "refId": "RC"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max by (name, dest, source) (sysbackup_duration_seconds{instance=~\"$host\"})",
+          "format": "table",
+          "instant": true,
+          "refId": "DUR"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max by (name, dest, source) (sysbackup_bytes_transferred{instance=~\"$host\"})",
+          "format": "table",
+          "instant": true,
+          "refId": "BYTES"
+        }
+      ],
+      "title": "Per source (last run)",
+      "transformations": [
+        {
+          "id": "merge"
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "Value #BYTES": 5,
+              "Value #DUR": 4,
+              "Value #RC": 3,
+              "dest": 1,
+              "name": 0,
+              "source": 2
+            },
+            "renameByName": {
+              "Value #BYTES": "Copied",
+              "Value #DUR": "Duration",
+              "Value #RC": "rsync exit",
+              "dest": "Destination",
+              "name": "Job",
+              "source": "Source"
+            }
+          }
+        }
+      ],
+      "type": "table",
+      "description": "rsync exit code per source and destination from the last run (0 = OK)."
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prom}"
+      },
+      "description": "Same metrics as the Backups (PBS) dashboard, filtered to this host.",
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Since last success"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Of allowed age"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 0.85
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last exit"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last duration"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 10
+      },
+      "id": 9,
+      "links": [
+        {
+          "title": "Backups (PBS)",
+          "url": "/d/backup-overview"
+        }
+      ],
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max by (kind, target) (time() - pbs_backup_last_success_timestamp_seconds{instance=~\"$host\"})",
+          "format": "table",
+          "instant": true,
+          "refId": "AGE"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max by (target, kind) ((time() - pbs_backup_last_success_timestamp_seconds{instance=~\"$host\",kind!=\"restore\"}) / (30*3600)) or max by (target, kind) ((time() - pbs_backup_last_success_timestamp_seconds{instance=~\"$host\",kind=\"restore\"}) / (9*86400))",
+          "format": "table",
+          "instant": true,
+          "refId": "DUE"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max by (kind, target) (pbs_backup_last_exit_code{instance=~\"$host\"})",
+          "format": "table",
+          "instant": true,
+          "refId": "EXIT"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max by (kind, target) (pbs_backup_duration_seconds{instance=~\"$host\"})",
+          "format": "table",
+          "instant": true,
+          "refId": "DUR"
+        }
+      ],
+      "title": "PBS jobs for this host",
+      "transformations": [
+        {
+          "id": "merge"
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "Value #AGE": 2,
+              "Value #DUE": 3,
+              "Value #DUR": 5,
+              "Value #EXIT": 4,
+              "kind": 0,
+              "target": 1
+            },
+            "renameByName": {
+              "Value #AGE": "Since last success",
+              "Value #DUE": "Of allowed age",
+              "Value #DUR": "Last duration",
+              "Value #EXIT": "Last exit",
+              "kind": "Kind",
+              "target": "Target"
+            }
+          }
+        }
+      ],
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prom}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineInterpolation": "stepAfter",
+            "pointSize": 4,
+            "showPoints": "always",
+            "spanNulls": true
+          },
+          "unit": "s"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 16
+      },
+      "id": 10,
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max by (name) (sysbackup_total_duration_seconds{instance=~\"$host\"})",
+          "legendFormat": "{{name}}",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max by (target) (pbs_backup_duration_seconds{instance=~\"$host\",kind=\"host\"})",
+          "legendFormat": "pbs {{target}}",
+          "refId": "B"
+        }
+      ],
+      "title": "Runtime per run",
+      "type": "timeseries",
+      "description": "Total runtime of each backup run."
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prom}"
+      },
+      "description": "rsync 'Total transferred file size' per job and source. Large repeating values mean big files that change every night.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineInterpolation": "stepAfter",
+            "pointSize": 4,
+            "showPoints": "always",
+            "spanNulls": true
+          },
+          "unit": "bytes"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 16
+      },
+      "id": 11,
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max by (name, source) (sysbackup_bytes_transferred{instance=~\"$host\"})",
+          "legendFormat": "{{name}} {{source}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Data copied per run",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prom}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 10,
+            "spanNulls": true
+          },
+          "min": 0,
+          "unit": "bytes"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* size"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    10,
+                    10
+                  ],
+                  "fill": "dash"
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 24
+      },
+      "id": 12,
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max(node_filesystem_size_bytes{instance=~\"$host\",mountpoint=\"/recovery\"} - node_filesystem_avail_bytes{instance=~\"$host\",mountpoint=\"/recovery\"})",
+          "legendFormat": "/recovery used",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max(node_filesystem_size_bytes{instance=~\"$host\",mountpoint=\"/recovery\"})",
+          "legendFormat": "/recovery size",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max(sysbackup_dest_used_bytes{instance=~\"$host\",name=\"usb-backup\"})",
+          "legendFormat": "USB stick used",
+          "refId": "C"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max(sysbackup_dest_size_bytes{instance=~\"$host\",name=\"usb-backup\"})",
+          "legendFormat": "USB stick size",
+          "refId": "D"
+        }
+      ],
+      "title": "Destination space used",
+      "type": "timeseries",
+      "description": "Space used on the /recovery destination disk."
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prom}"
+      },
+      "description": "Should stay at 0. Any rise means read/write/flush/corruption/generation errors on the backup media.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "spanNulls": true,
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "short"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 24
+      },
+      "id": 13,
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "sum by (label) (node_btrfs_device_errors_total{instance=~\"$host\"} * on (uuid) group_left(label) node_btrfs_info{instance=~\"$host\",label=~\"recovery|backups\"})",
+          "legendFormat": "{{label}}",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "max(sysbackup_dest_device_errors{instance=~\"$host\",name=\"usb-backup\"})",
+          "legendFormat": "usbbackup",
+          "refId": "B"
+        }
+      ],
+      "title": "Destination btrfs device errors",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "5m",
+  "schemaVersion": 39,
+  "tags": [
+    "backup",
+    "workstation",
+    "p620",
+    "lab"
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "prom",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus",
+        "hide": 2,
+        "current": {
+          "selected": false,
+          "text": "Prometheus",
+          "value": "bg14884efuy9sd"
+        },
+        "options": [],
+        "refresh": 1,
+        "regex": "",
+        "includeAll": false,
+        "multi": false,
+        "skipUrlSync": false
+      },
+      {
+        "current": {
+          "text": "{% endraw %}{{ grafana_workstation }}{% raw %}.{% endraw %}{{ grafana_domain }}{% raw %}:9100",
+          "value": "{% endraw %}{{ grafana_workstation }}{% raw %}.{% endraw %}{{ grafana_domain }}{% raw %}:9100"
+        },
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${prom}"
+        },
+        "definition": "label_values(sysbackup_last_run_timestamp_seconds, instance)",
+        "includeAll": false,
+        "label": "Host",
+        "multi": false,
+        "name": "host",
+        "query": {
+          "query": "label_values(sysbackup_last_run_timestamp_seconds, instance)",
+          "refId": "V"
+        },
+        "refresh": 2,
+        "type": "query"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-14d",
+    "to": "now"
+  },
+  "timezone": "browser",
+  "title": "Workstation Backup",
+  "uid": "workstation-backup",
+  "editable": false
+}
+{% endraw %}

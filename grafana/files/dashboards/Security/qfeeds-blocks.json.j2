@@ -1,0 +1,1373 @@
+{% raw %}{
+  "annotations": {
+    "list": []
+  },
+  "editable": false,
+  "panels": [
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "description": "Packets from Q-Feeds-listed IPs dropped on WAN ({% endraw %}{{ grafana_wan_backup }}{% raw %}) and {% endraw %}{{ grafana_wan_primary }}{% raw %}.",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "sum(count_over_time({job=\"opnsense\", app=\"filterlog\"} | rid=\"${qf_in_rid}\" [$__range]))",
+          "queryType": "instant",
+          "refId": "A"
+        }
+      ],
+      "title": "Inbound blocks",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "description": "Distinct source IPs blocked by the Q-Feeds inbound rule in the range.",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 0
+      },
+      "id": 2,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "count(sum by (src) (count_over_time({job=\"opnsense\", app=\"filterlog\"} | rid=\"${qf_in_rid}\" [$__range])))",
+          "queryType": "instant",
+          "refId": "A"
+        }
+      ],
+      "title": "Unique inbound sources",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "description": "A LAN device tried to reach a Q-Feeds-listed IP. Anything above 0 is worth investigating. Excludes qBittorrent peer traffic (src {% endraw %}{{ grafana_qbt_ip }}{% raw %}, its own address on fedora); the graph and table below still show it.",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 0
+      },
+      "id": 3,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "(sum(count_over_time({job=\"opnsense\", app=\"filterlog\"} | rid=\"${qf_out_rid}\" | src!=\"${qbt_ip}\" | src!=\"${qbt_host_ip}\" or sport!=\"${qbt_port}\" [$__range]))) or vector(0)",
+          "queryType": "instant",
+          "refId": "A"
+        }
+      ],
+      "title": "LAN → listed IP attempts",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "description": "Excludes qBittorrent peer traffic from fedora.",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 0
+      },
+      "id": 4,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "(count(sum by (src) (count_over_time({job=\"opnsense\", app=\"filterlog\"} | rid=\"${qf_out_rid}\" | src!=\"${qbt_ip}\" | src!=\"${qbt_host_ip}\" or sport!=\"${qbt_port}\" [$__range])))) or vector(0)",
+          "queryType": "instant",
+          "refId": "A"
+        }
+      ],
+      "title": "LAN devices involved",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "stacking": {
+              "mode": "normal"
+            }
+          },
+          "unit": "short"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "LAN → listed IP"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "red",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 16,
+        "x": 0,
+        "y": 4
+      },
+      "id": 5,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "label_replace(label_replace(sum by (iface) (count_over_time({job=\"opnsense\", app=\"filterlog\"} | rid=\"${qf_in_rid}\" [$__auto])), \"wan\", \"{% endraw %}{{ grafana_wan_backup }}{% raw %}\", \"iface\", \"igc0\"), \"wan\", \"{% endraw %}{{ grafana_wan_primary }}{% raw %}\", \"iface\", \"igc1\")",
+          "legendFormat": "inbound {{wan}}",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "sum(count_over_time({job=\"opnsense\", app=\"filterlog\"} | rid=\"${qf_out_rid}\" [$__auto]))",
+          "legendFormat": "LAN → listed IP",
+          "refId": "B"
+        }
+      ],
+      "title": "Q-Feeds blocks over time",
+      "type": "timeseries",
+      "description": "Q-Feeds blocks per interval by interface."
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prom}"
+      },
+      "description": "Every pf block on the WANs and LAN from opnsense-exporter, not just Q-Feeds.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "pps"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "igc0"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "{% endraw %}{{ grafana_wan_backup }}{% raw %}"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "igc1"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "{% endraw %}{{ grafana_wan_primary }}{% raw %}"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "igc2"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "LAN"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 4
+      },
+      "id": 6,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "sum by (interface) (rate(opnsense_firewall_in_ipv4_block_packets{interface=~\"igc[0-2]\"}[$__rate_interval])) + (sum by (interface) (rate(opnsense_firewall_in_ipv6_block_packets{interface=~\"igc[0-2]\"}[$__rate_interval])) or sum by (interface) (rate(opnsense_firewall_in_ipv4_block_packets{interface=~\"igc[0-2]\"}[$__rate_interval])) * 0)",
+          "legendFormat": "{{interface}}",
+          "refId": "A"
+        }
+      ],
+      "title": "All firewall blocks, inbound (context)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "description": "Each row is a LAN host contacting a Q-Feeds-listed address. Empty is good.",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 24,
+        "x": 0,
+        "y": 12
+      },
+      "id": 7,
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "sum by (src, dst, dport, proto) (count_over_time({job=\"opnsense\", app=\"filterlog\"} | rid=\"${qf_out_rid}\" [$__range]))",
+          "legendFormat": "",
+          "queryType": "instant",
+          "refId": "A"
+        }
+      ],
+      "title": "LAN devices that tried to reach a listed IP",
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value": "Hits",
+              "Value #A": "Hits"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "desc": true,
+                "field": "Hits"
+              }
+            ]
+          }
+        }
+      ],
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "description": "Inbound sources blocked most often by Q-Feeds.",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 8,
+        "x": 0,
+        "y": 18
+      },
+      "id": 8,
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "topk(15, sum by (src) (count_over_time({job=\"opnsense\", app=\"filterlog\"} | rid=\"${qf_in_rid}\" [$__range])))",
+          "legendFormat": "",
+          "queryType": "instant",
+          "refId": "A"
+        }
+      ],
+      "title": "Top inbound sources",
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value": "Hits",
+              "Value #A": "Hits"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "desc": true,
+                "field": "Hits"
+              }
+            ]
+          }
+        }
+      ],
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "description": "Ports most often targeted by Q-Feeds-blocked sources.",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 8,
+        "x": 8,
+        "y": 18
+      },
+      "id": 9,
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "topk(15, sum by (dport, proto) (count_over_time({job=\"opnsense\", app=\"filterlog\"} | rid=\"${qf_in_rid}\" [$__range])))",
+          "legendFormat": "",
+          "queryType": "instant",
+          "refId": "A"
+        }
+      ],
+      "title": "Most targeted ports",
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value": "Hits",
+              "Value #A": "Hits"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "desc": true,
+                "field": "Hits"
+              }
+            ]
+          }
+        }
+      ],
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "description": "Public addresses that Q-Feeds-blocked sources were aiming at.",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 8,
+        "x": 16,
+        "y": 18
+      },
+      "id": 10,
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "sum by (dst) (count_over_time({job=\"opnsense\", app=\"filterlog\"} | rid=\"${qf_in_rid}\" [$__range]))",
+          "legendFormat": "",
+          "queryType": "instant",
+          "refId": "A"
+        }
+      ],
+      "title": "Targeted public addresses",
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value": "Hits",
+              "Value #A": "Hits"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "desc": true,
+                "field": "Hits"
+              }
+            ]
+          }
+        }
+      ],
+      "type": "table"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 28
+      },
+      "id": 11,
+      "panels": [],
+      "title": "CrowdSec (community blocklist + local NPM detections)",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "description": "Packets from CrowdSec-listed IPs dropped on any interface (IPv4 + IPv6).",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "purple",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 29
+      },
+      "id": 12,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "sum(count_over_time({job=\"opnsense\", app=\"filterlog\"} | rid=~\"${cs_in_rids}\" [$__range]))",
+          "queryType": "instant",
+          "refId": "A"
+        }
+      ],
+      "title": "CrowdSec inbound blocks",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "description": "Distinct sources blocked by the CrowdSec inbound rules.",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "purple",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 29
+      },
+      "id": 13,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "count(sum by (src) (count_over_time({job=\"opnsense\", app=\"filterlog\"} | rid=~\"${cs_in_rids}\" [$__range])))",
+          "queryType": "instant",
+          "refId": "A"
+        }
+      ],
+      "title": "Unique CrowdSec sources",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "description": "Something on the network (or the firewall itself) tried to reach a CrowdSec-listed IP. On the WAN side the source is already NATed, so use the table below for detail. Excludes qBittorrent peer traffic from fedora.",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 29
+      },
+      "id": 14,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "sum(count_over_time({job=\"opnsense\", app=\"filterlog\"} | rid=~\"${cs_out_rids}\" | src!=\"${qbt_ip}\" | src!=\"${qbt_host_ip}\" or sport!=\"${qbt_port}\" [$__range]))",
+          "queryType": "instant",
+          "refId": "A"
+        }
+      ],
+      "title": "Outbound to CrowdSec-listed IPs",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "description": "Distinct destinations blocked by the CrowdSec outbound rules.",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 29
+      },
+      "id": 15,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "count(sum by (dst) (count_over_time({job=\"opnsense\", app=\"filterlog\"} | rid=~\"${cs_out_rids}\" | src!=\"${qbt_ip}\" | src!=\"${qbt_host_ip}\" or sport!=\"${qbt_port}\" [$__range])))",
+          "queryType": "instant",
+          "refId": "A"
+        }
+      ],
+      "title": "Unique targets (outbound)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "description": "Inbound drops per list. An IP on both lists counts only under the rule pf evaluates first.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60
+          },
+          "unit": "short"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "CrowdSec"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "purple",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 16,
+        "x": 0,
+        "y": 33
+      },
+      "id": 16,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "sum(count_over_time({job=\"opnsense\", app=\"filterlog\"} | rid=\"${qf_in_rid}\" [$__auto]))",
+          "legendFormat": "Q-Feeds",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "sum(count_over_time({job=\"opnsense\", app=\"filterlog\"} | rid=~\"${cs_in_rids}\" [$__auto]))",
+          "legendFormat": "CrowdSec",
+          "refId": "B"
+        }
+      ],
+      "title": "Inbound blocks by list",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "description": "Sources blocked most often by CrowdSec.",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 33
+      },
+      "id": 17,
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "topk(15, sum by (src) (count_over_time({job=\"opnsense\", app=\"filterlog\"} | rid=~\"${cs_in_rids}\" [$__range])))",
+          "legendFormat": "",
+          "queryType": "instant",
+          "refId": "A"
+        }
+      ],
+      "title": "Top CrowdSec sources",
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value": "Hits",
+              "Value #A": "Hits"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "desc": true,
+                "field": "Hits"
+              }
+            ]
+          }
+        }
+      ],
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "description": "Each row is traffic toward a CrowdSec-listed address. Empty is good.",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 24,
+        "x": 0,
+        "y": 41
+      },
+      "id": 18,
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "sum by (src, dst, dport, proto) (count_over_time({job=\"opnsense\", app=\"filterlog\"} | rid=~\"${cs_out_rids}\" [$__range]))",
+          "legendFormat": "",
+          "queryType": "instant",
+          "refId": "A"
+        }
+      ],
+      "title": "Outbound to CrowdSec-listed IPs",
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value": "Hits",
+              "Value #A": "Hits"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "desc": true,
+                "field": "Hits"
+              }
+            ]
+          }
+        }
+      ],
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 46
+      },
+      "id": 19,
+      "options": {
+        "enableLogDetails": true,
+        "showTime": true,
+        "sortOrder": "Descending",
+        "wrapLogMessage": false
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "{job=\"opnsense\", app=\"filterlog\"} | rid=~\"${qf_in_rid}|${qf_out_rid}|${cs_in_rids}|${cs_out_rids}\"",
+          "refId": "A"
+        }
+      ],
+      "title": "Recent blocklist drops, both lists (raw)",
+      "type": "logs",
+      "description": "Raw firewall log lines for every Q-Feeds and CrowdSec rule."
+    }
+  ],
+  "refresh": "1m",
+  "schemaVersion": 39,
+  "tags": [
+    "opnsense",
+    "q-feeds",
+    "crowdsec",
+    "security",
+    "lab"
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "prom",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus",
+        "hide": 2,
+        "current": {
+          "selected": false,
+          "text": "Prometheus",
+          "value": "bg14884efuy9sd"
+        },
+        "options": [],
+        "refresh": 1,
+        "regex": "",
+        "includeAll": false,
+        "multi": false,
+        "skipUrlSync": false
+      },
+      {
+        "name": "loki",
+        "label": "Loki",
+        "type": "datasource",
+        "query": "loki",
+        "hide": 2,
+        "current": {
+          "selected": false,
+          "text": "Loki",
+          "value": "loki"
+        },
+        "options": [],
+        "refresh": 1,
+        "regex": "",
+        "includeAll": false,
+        "multi": false,
+        "skipUrlSync": false
+      },
+      {
+        "name": "qf_out_rid",
+        "label": "Q-Feeds LAN→listed rule id",
+        "type": "constant",
+        "hide": 2,
+        "query": "{% endraw %}{{ grafana_qfeeds_out_rule }}{% raw %}",
+        "current": {
+          "selected": false,
+          "text": "{% endraw %}{{ grafana_qfeeds_out_rule }}{% raw %}",
+          "value": "{% endraw %}{{ grafana_qfeeds_out_rule }}{% raw %}"
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "{% endraw %}{{ grafana_qfeeds_out_rule }}{% raw %}",
+            "value": "{% endraw %}{{ grafana_qfeeds_out_rule }}{% raw %}"
+          }
+        ],
+        "skipUrlSync": false
+      },
+      {
+        "name": "qf_in_rid",
+        "label": "Q-Feeds inbound rule id",
+        "type": "constant",
+        "hide": 2,
+        "query": "{% endraw %}{{ grafana_qfeeds_in_rule }}{% raw %}",
+        "current": {
+          "selected": false,
+          "text": "{% endraw %}{{ grafana_qfeeds_in_rule }}{% raw %}",
+          "value": "{% endraw %}{{ grafana_qfeeds_in_rule }}{% raw %}"
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "{% endraw %}{{ grafana_qfeeds_in_rule }}{% raw %}",
+            "value": "{% endraw %}{{ grafana_qfeeds_in_rule }}{% raw %}"
+          }
+        ],
+        "skipUrlSync": false
+      },
+      {
+        "name": "cs_in_rids",
+        "label": "CrowdSec inbound rule ids",
+        "type": "constant",
+        "hide": 2,
+        "query": "{% endraw %}{{ grafana_crowdsec_in_rules }}{% raw %}",
+        "current": {
+          "selected": false,
+          "text": "{% endraw %}{{ grafana_crowdsec_in_rules }}{% raw %}",
+          "value": "{% endraw %}{{ grafana_crowdsec_in_rules }}{% raw %}"
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "{% endraw %}{{ grafana_crowdsec_in_rules }}{% raw %}",
+            "value": "{% endraw %}{{ grafana_crowdsec_in_rules }}{% raw %}"
+          }
+        ],
+        "skipUrlSync": false
+      },
+      {
+        "name": "cs_out_rids",
+        "label": "CrowdSec outbound rule ids",
+        "type": "constant",
+        "hide": 2,
+        "query": "{% endraw %}{{ grafana_crowdsec_out_rules }}{% raw %}",
+        "current": {
+          "selected": false,
+          "text": "{% endraw %}{{ grafana_crowdsec_out_rules }}{% raw %}",
+          "value": "{% endraw %}{{ grafana_crowdsec_out_rules }}{% raw %}"
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "{% endraw %}{{ grafana_crowdsec_out_rules }}{% raw %}",
+            "value": "{% endraw %}{{ grafana_crowdsec_out_rules }}{% raw %}"
+          }
+        ],
+        "skipUrlSync": false
+      },
+      {
+        "name": "qbt_ip",
+        "label": "qBittorrent address (excluded)",
+        "type": "constant",
+        "hide": 2,
+        "query": "{% endraw %}{{ grafana_qbt_ip }}{% raw %}",
+        "current": {
+          "selected": false,
+          "text": "{% endraw %}{{ grafana_qbt_ip }}{% raw %}",
+          "value": "{% endraw %}{{ grafana_qbt_ip }}{% raw %}"
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "{% endraw %}{{ grafana_qbt_ip }}{% raw %}",
+            "value": "{% endraw %}{{ grafana_qbt_ip }}{% raw %}"
+          }
+        ],
+        "skipUrlSync": false
+      },
+      {
+        "name": "qbt_host_ip",
+        "label": "qBittorrent old host address",
+        "type": "constant",
+        "hide": 2,
+        "query": "{% endraw %}{{ grafana_qbt_host_ip }}{% raw %}",
+        "current": {
+          "selected": false,
+          "text": "{% endraw %}{{ grafana_qbt_host_ip }}{% raw %}",
+          "value": "{% endraw %}{{ grafana_qbt_host_ip }}{% raw %}"
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "{% endraw %}{{ grafana_qbt_host_ip }}{% raw %}",
+            "value": "{% endraw %}{{ grafana_qbt_host_ip }}{% raw %}"
+          }
+        ],
+        "skipUrlSync": false
+      },
+      {
+        "name": "qbt_port",
+        "label": "qBittorrent peer port",
+        "type": "constant",
+        "hide": 2,
+        "query": "{% endraw %}{{ grafana_qbt_port }}{% raw %}",
+        "current": {
+          "selected": false,
+          "text": "{% endraw %}{{ grafana_qbt_port }}{% raw %}",
+          "value": "{% endraw %}{{ grafana_qbt_port }}{% raw %}"
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "{% endraw %}{{ grafana_qbt_port }}{% raw %}",
+            "value": "{% endraw %}{{ grafana_qbt_port }}{% raw %}"
+          }
+        ],
+        "skipUrlSync": false
+      }
+    ]
+  },
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "timezone": "browser",
+  "title": "Threat blocklists (Q-Feeds, CrowdSec)",
+  "uid": "qfeeds-blocks",
+  "links": [
+    {
+      "type": "dashboards",
+      "title": "Lab dashboards",
+      "tags": [
+        "lab"
+      ],
+      "asDropdown": true,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "external link",
+      "targetBlank": false,
+      "tooltip": "",
+      "url": ""
+    },
+    {
+      "type": "dashboards",
+      "title": "Security",
+      "tags": [
+        "security"
+      ],
+      "asDropdown": true,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "external link",
+      "targetBlank": false,
+      "tooltip": "",
+      "url": ""
+    },
+    {
+      "type": "dashboards",
+      "title": "Firewall",
+      "tags": [
+        "opnsense"
+      ],
+      "asDropdown": true,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "external link",
+      "targetBlank": false,
+      "tooltip": "",
+      "url": ""
+    }
+  ]
+}
+{% endraw %}

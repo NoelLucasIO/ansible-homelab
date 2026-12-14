@@ -1,0 +1,27 @@
+# {{ ansible_managed }}
+# One Loki datasource for the lab (dashboards select it through the hidden ${loki} variable).
+# Prometheus (uid bg14884efuy9sd) belongs to sre-lab Terraform and is not touched here.
+apiVersion: 1
+deleteDatasources:
+  - name: Loki (netmon)
+    orgId: 1
+  - name: Loki (logs + traces)
+    orgId: 1
+datasources:
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: {{ grafana_loki_url }}
+    editable: false
+    jsonData:
+      maxLines: 5000
+{% if grafana_jaeger_uid | length > 0 %}
+      derivedFields:
+        - name: TraceID
+          matcherType: regex
+          matcherRegex: '"trace_id":\s*"([0-9a-f]{32})"'
+          datasourceUid: {{ grafana_jaeger_uid }}
+          url: '$${__value.raw}'   # $$ = literal $ (provisioning expands ${...} as env vars)
+          urlDisplayLabel: View trace
+{% endif %}

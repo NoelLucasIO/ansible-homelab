@@ -1,0 +1,16 @@
+---
+# Copy to inventory.yml (git-ignored) for CLI runs. In AAP, aap-setup.yml puts the grafana_*
+# values into the "homelab" inventory and the survey picks the host.
+all:
+  hosts:
+    fedora:
+      ansible_host: 192.0.2.45
+  vars:
+    grafana_owner: CHANGE_ME                  # owner of the rootless grafana/prometheus Quadlets
+    grafana_provisioning: /srv/grafana-provisioning
+    grafana_prom_config_dir: /srv/prometheus/config
+    grafana_domain: example.com
+    grafana_qfeeds_out_rule: CHANGE_ME        # OPNsense rule uuid: LAN -> Q-Feeds-listed IP (block)
+    grafana_qfeeds_in_rule: CHANGE_ME         # OPNsense rule uuid: Q-Feeds inbound block
+    grafana_crowdsec_in_rules: CHANGE_ME      # CrowdSec inbound rule ids, a|b
+    grafana_crowdsec_out_rules: CHANGE_ME     # CrowdSec outbound rule ids, a|b

@@ -3,11 +3,11 @@
   "title": "Cairn: project work state",
   "tags": [
     "cairn",
-    "claude"
+    "claude",
+    "lab"
   ],
   "timezone": "browser",
   "schemaVersion": 41,
-  "version": 1,
   "editable": true,
   "refresh": "5m",
   "time": {
@@ -90,7 +90,8 @@
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "cairn"
-      }
+      },
+      "description": "Projects with status active (filtered by the project picker)."
     },
     {
       "type": "stat",
@@ -140,7 +141,8 @@
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "cairn"
-      }
+      },
+      "description": "Tasks with status open."
     },
     {
       "type": "stat",
@@ -190,7 +192,8 @@
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "cairn"
-      }
+      },
+      "description": "Tasks with status in_progress."
     },
     {
       "type": "stat",
@@ -240,7 +243,8 @@
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "cairn"
-      }
+      },
+      "description": "Tasks with status blocked."
     },
     {
       "type": "stat",
@@ -290,7 +294,8 @@
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "cairn"
-      }
+      },
+      "description": "Tasks closed as done within the dashboard time range."
     },
     {
       "type": "stat",
@@ -340,7 +345,8 @@
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "cairn"
-      }
+      },
+      "description": "Decisions recorded within the dashboard time range."
     },
     {
       "type": "table",
@@ -426,7 +432,8 @@
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "cairn"
-      }
+      },
+      "description": "Every project with its task counts and the last session's next step."
     },
     {
       "type": "table",
@@ -479,7 +486,8 @@
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "cairn"
-      }
+      },
+      "description": "Tasks that are blocked or in progress, oldest update first."
     },
     {
       "type": "timeseries",
@@ -529,7 +537,8 @@
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "cairn"
-      }
+      },
+      "description": "Task events per day: newly opened vs closed."
     },
     {
       "type": "timeseries",
@@ -576,7 +585,8 @@
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "cairn"
-      }
+      },
+      "description": "Open work (open + in progress + blocked) at the end of each day."
     },
     {
       "type": "table",
@@ -616,7 +626,8 @@
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "cairn"
-      }
+      },
+      "description": "Most recent decisions with rationale and rejected alternatives."
     },
     {
       "type": "table",
@@ -669,10 +680,27 @@
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "cairn"
-      }
+      },
+      "description": "Claude sessions: when opened, length, client and handoff."
     }
   ],
   "annotations": {
     "list": []
-  }
+  },
+  "links": [
+    {
+      "type": "dashboards",
+      "title": "Lab dashboards",
+      "tags": [
+        "lab"
+      ],
+      "asDropdown": true,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "external link",
+      "targetBlank": false,
+      "tooltip": "",
+      "url": ""
+    }
+  ]
 }

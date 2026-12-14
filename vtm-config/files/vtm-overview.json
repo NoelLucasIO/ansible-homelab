@@ -4,13 +4,13 @@
  "tags": [
   "vtm",
   "load balancer",
-  "snmp"
+  "snmp",
+  "lab"
  ],
  "timezone": "browser",
  "schemaVersion": 39,
- "version": 1,
  "editable": true,
- "refresh": "30s",
+ "refresh": "1m",
  "time": {
   "from": "now-6h",
   "to": "now"
@@ -105,7 +105,8 @@
      "legendFormat": "{{instance}}",
      "instant": true
     }
-   ]
+   ],
+   "description": "1 when Prometheus can poll the vTM over SNMP."
   },
   {
    "type": "stat",
@@ -162,7 +163,8 @@
      "legendFormat": "{{version}}",
      "instant": true
     }
-   ]
+   ],
+   "description": "vTM software version reported over SNMP."
   },
   {
    "type": "stat",
@@ -223,7 +225,8 @@
      "legendFormat": "{{instance}}",
      "instant": true
     }
-   ]
+   ],
+   "description": "Time since the vTM process started."
   },
   {
    "type": "stat",
@@ -288,7 +291,8 @@
      "legendFormat": "{{instance}}",
      "instant": true
     }
-   ]
+   ],
+   "description": "CPU busy percentage on the appliance."
   },
   {
    "type": "stat",
@@ -354,7 +358,8 @@
      "legendFormat": "{{instance}}",
      "instant": true
     }
-   ]
+   ],
+   "description": "Memory in use as a share of total."
   },
   {
    "type": "stat",
@@ -411,7 +416,8 @@
      "legendFormat": "{{instance}}",
      "instant": true
     }
-   ]
+   ],
+   "description": "Traffic IP addresses currently raised on this node."
   },
   {
    "type": "timeseries",
@@ -427,7 +433,7 @@
     "x": 0,
     "y": 5
    },
-   "description": "",
+   "description": "Requests per second across all virtual servers.",
    "fieldConfig": {
     "defaults": {
      "unit": "reqps",
@@ -483,7 +489,7 @@
     "x": 8,
     "y": 5
    },
-   "description": "",
+   "description": "Traffic in and out across all virtual servers, bits per second.",
    "fieldConfig": {
     "defaults": {
      "unit": "bps",
@@ -548,7 +554,7 @@
     "x": 16,
     "y": 5
    },
-   "description": "",
+   "description": "Current client connections.",
    "fieldConfig": {
     "defaults": {
      "unit": "short",
@@ -626,7 +632,7 @@
     "x": 0,
     "y": 14
    },
-   "description": "",
+   "description": "Requests per second per virtual server.",
    "fieldConfig": {
     "defaults": {
      "unit": "reqps",
@@ -774,7 +780,7 @@
     "x": 0,
     "y": 22
    },
-   "description": "",
+   "description": "Current connections per virtual server.",
    "fieldConfig": {
     "defaults": {
      "unit": "short",
@@ -830,7 +836,7 @@
     "x": 8,
     "y": 22
    },
-   "description": "",
+   "description": "Traffic per virtual server, bits per second.",
    "fieldConfig": {
     "defaults": {
      "unit": "bps",
@@ -907,7 +913,8 @@
        "group": "A"
       },
       "showPoints": "never"
-     }
+     },
+     "noValue": "No errors"
     },
     "overrides": []
    },
@@ -1103,7 +1110,7 @@
     "x": 12,
     "y": 31
    },
-   "description": "",
+   "description": "State of each pool (1 = active).",
    "fieldConfig": {
     "defaults": {
      "mappings": [
@@ -1204,7 +1211,7 @@
     "x": 18,
     "y": 31
    },
-   "description": "",
+   "description": "State of each traffic IP.",
    "fieldConfig": {
     "defaults": {
      "mappings": [
@@ -1290,7 +1297,7 @@
     "x": 0,
     "y": 39
    },
-   "description": "",
+   "description": "Mean back-end node response time over the last second, per pool node.",
    "fieldConfig": {
     "defaults": {
      "unit": "ms",
@@ -1346,7 +1353,7 @@
     "x": 8,
     "y": 39
    },
-   "description": "",
+   "description": "Current connections per pool node.",
    "fieldConfig": {
     "defaults": {
      "unit": "short",
@@ -1414,7 +1421,8 @@
        "group": "A"
       },
       "showPoints": "never"
-     }
+     },
+     "noValue": "No errors"
     },
     "overrides": []
    },
@@ -1480,7 +1488,7 @@
     "x": 0,
     "y": 48
    },
-   "description": "",
+   "description": "Per-interface traffic on the appliance, bits per second.",
    "fieldConfig": {
     "defaults": {
      "unit": "bps",
@@ -1561,7 +1569,8 @@
      "refId": "A",
      "expr": "{job=\"vtm\"}"
     }
-   ]
+   ],
+   "description": "vTM syslog events forwarded by Alloy to Loki."
   }
  ],
  "description": "Managed by vtm-config (monitoring.yml): SNMPv3 -> snmp_exporter (module vtm) -> Prometheus; events from Loki.",
@@ -1571,15 +1580,37 @@
     "name": "prom",
     "label": "Prometheus",
     "type": "datasource",
-    "query": "prometheus", "regex": "/^prometheus$/",
-    "hide": 0
+    "query": "prometheus",
+    "hide": 2,
+    "current": {
+     "selected": false,
+     "text": "Prometheus",
+     "value": "bg14884efuy9sd"
+    },
+    "options": [],
+    "refresh": 1,
+    "regex": "",
+    "includeAll": false,
+    "multi": false,
+    "skipUrlSync": false
    },
    {
     "name": "loki",
     "label": "Loki",
     "type": "datasource",
     "query": "loki",
-    "hide": 0
+    "hide": 2,
+    "current": {
+     "selected": false,
+     "text": "Loki",
+     "value": "loki"
+    },
+    "options": [],
+    "refresh": 1,
+    "regex": "",
+    "includeAll": false,
+    "multi": false,
+    "skipUrlSync": false
    },
    {
     "name": "instance",
@@ -1652,5 +1683,20 @@
  "annotations": {
   "list": []
  },
- "links": []
+ "links": [
+  {
+   "type": "dashboards",
+   "title": "Lab dashboards",
+   "tags": [
+    "lab"
+   ],
+   "asDropdown": true,
+   "includeVars": false,
+   "keepTime": true,
+   "icon": "external link",
+   "targetBlank": false,
+   "tooltip": "",
+   "url": ""
+  }
+ ]
 }

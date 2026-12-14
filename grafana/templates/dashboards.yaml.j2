@@ -1,0 +1,13 @@
+# {{ ansible_managed }}
+# Git is the source of truth: UI saves are off. Change the JSON under grafana/files/dashboards
+# and rerun "Grafana deploy". Subfolders become Grafana folders; files at the top go to General.
+apiVersion: 1
+providers:
+  - name: grafana-lab
+    type: file
+    disableDeletion: false
+    allowUiUpdates: false
+    updateIntervalSeconds: 60
+    options:
+      path: /etc/grafana/provisioning/dashboards/grafana-lab
+      foldersFromFilesStructure: true

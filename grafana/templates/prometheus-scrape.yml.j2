@@ -1,0 +1,41 @@
+# {{ ansible_managed }}
+scrape_configs:
+{% if grafana_keycloak_metrics | length > 0 %}
+  # Keycloak management interface (--http-management-port, --metrics-enabled=true).
+  - job_name: keycloak
+    static_configs:
+      - targets: ['{{ grafana_keycloak_metrics }}']
+        labels: {instance: keycloak}
+    metric_relabel_configs:
+      # Vulnerability scanners request thousands of random paths and Quarkus labels each one as
+      # a new uri. Keep Keycloak's own route families and drop the rest of http_server_requests_*.
+      - source_labels: [uri]
+        regex: '(/realms/.*|/admin/.*|/resources/.*|/js/.*|root|NOT_FOUND|REDIRECTION|/health.*|/metrics)'
+        target_label: __tmp_keep
+        replacement: '1'
+      - source_labels: [__name__, __tmp_keep]
+        regex: 'http_server_requests_seconds.*;'
+        action: drop
+      - action: labeldrop
+        regex: __tmp_keep
+{% endif %}
+{% if grafana_frigate_metrics | length > 0 %}
+  # Frigate's internal API port serves /api/metrics without auth.
+  - job_name: frigate
+    metrics_path: /api/metrics
+    static_configs:
+      - targets: ['{{ grafana_frigate_metrics }}']
+        labels: {instance: frigate}
+    metric_relabel_configs:
+      # type="Other" repeats every process under its command line; the typed series cover them.
+      - source_labels: [__name__, type]
+        regex: 'frigate_(cpu|mem)_usage_percent;Other'
+        action: drop
+      - source_labels: [pid]
+        regex: frigate\.full_system
+        target_label: name
+        replacement: full_system
+      # pid and cmdline change on every ffmpeg restart (series churn); name + process identify it.
+      - action: labeldrop
+        regex: pid|cmdline
+{% endif %}

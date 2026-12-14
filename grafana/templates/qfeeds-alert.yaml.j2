@@ -1,0 +1,54 @@
+# Grafana alert rule (file provisioning): a LAN device contacted a Q-Feeds-listed IP.
+# Managed by ansible-homelab grafana/ (deploy.yml). Grafana reads alerting provisioning at start.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: q-feeds
+    folder: Security
+    interval: 1m
+    rules:
+      - uid: qfeeds-lan-hit
+        title: "Q-Feeds: LAN device contacted a listed IP"
+        condition: C
+        for: 0s
+        noDataState: OK          # no hits returns no series; that is the healthy state
+        execErrState: Error
+        labels:
+          severity: warning
+          source: q-feeds
+        annotations:
+          summary: "{{ '{{ $labels.src }}' }} tried to reach Q-Feeds-listed {{ '{{ $labels.dst }}' }}:{{ '{{ $labels.dport }}' }}/{{ '{{ $labels.proto }}' }}"
+          description: >-
+            OPNsense rule "Q-Feeds: block LAN to malicious IPs" rejected {{ '{{ $values.B }}' }}
+            connection(s) in the last 10 minutes. Look the destination up in the Q-Feeds
+            portal (Threat Lookup) and check what on {{ '{{ $labels.src }}' }} made the call.
+            qBittorrent peer traffic (its own address on the Podman host) is excluded.
+          __dashboardUid__: qfeeds-blocks   # Grafana requires both of these or neither
+          __panelId__: "3"                  # "LAN → listed IP attempts" stat panel
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: loki
+            model:
+              refId: A
+              editorMode: code
+              queryType: instant
+              expr: >-
+                sum by (src, dst, dport, proto) (count_over_time({job="opnsense", app="filterlog"}
+                | rid="{{ grafana_qfeeds_out_rule }}"
+                | src!="{{ grafana_qbt_ip }}" | src!="{{ grafana_qbt_host_ip }}" or sport!="{{ grafana_qbt_port }}" [10m]))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }

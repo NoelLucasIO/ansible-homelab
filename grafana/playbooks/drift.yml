@@ -1,0 +1,32 @@
+---
+# Nightly (AAP schedule): compare every Grafana dashboard with the provisioning files and
+# publish grafana_dashboard_drift for Prometheus (alert GrafanaDashboardDrift, Lab health tile).
+#   ansible-playbook playbooks/drift.yml -e @../site-vars.yml --ask-vault-pass -K
+- name: Grafana dashboard drift check
+  hosts: "{{ grafana_host | default('fedora') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - grafana_defaults
+  tasks:
+    - name: Token given
+      ansible.builtin.assert:
+        that: grafana_api_token | default('') | length > 0
+        fail_msg: "grafana_api_token is missing (credential homelab-grafana, or vault.yml on the CLI)."
+        quiet: true
+
+    - name: Compare dashboards with their files
+      ansible.builtin.script:
+        cmd: >-
+          ../files/grafana_drift.py --url {{ grafana_url }} --provisioning {{ grafana_provisioning }}
+          --out {{ grafana_textfile_dir }}/grafana_drift.prom
+          --external {{ grafana_drift_external | join(' ') }}
+        executable: python3
+      environment:
+        GRAFANA_TOKEN: "{{ grafana_api_token }}"
+      register: gf_drift
+      changed_when: false
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: "{{ gf_drift.stdout_lines }}"

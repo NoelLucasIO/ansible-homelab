@@ -1,0 +1,18 @@
+# Managed by ansible-homelab grafana/ (deploy.yml). Metrics come from drift.yml (nightly, AAP).
+groups:
+  - name: grafana
+    rules:
+      - alert: GrafanaDashboardDrift
+        expr: sum(grafana_dashboard_drift) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} Grafana dashboard(s) differ from their provisioned file, have no file, or are missing."
+          description: "Run the 'Grafana drift check' job template for the list, then fix the repo or the dashboard."
+      - alert: GrafanaDriftCheckStale
+        expr: time() - grafana_drift_last_run_timestamp_seconds > 2 * 86400
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "The Grafana drift check has not run for 2 days."

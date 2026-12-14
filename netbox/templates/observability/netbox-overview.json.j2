@@ -3,7 +3,8 @@
  "uid": "netbox-overview",
  "tags": [
   "netbox",
-  "inventory"
+  "inventory",
+  "lab"
  ],
  "timezone": "browser",
  "schemaVersion": 39,
@@ -19,17 +20,54 @@
     "label": "Prometheus",
     "type": "datasource",
     "query": "prometheus",
-    "regex": "/^prometheus$/"
+    "hide": 2,
+    "current": {
+     "selected": false,
+     "text": "Prometheus",
+     "value": "bg14884efuy9sd"
+    },
+    "options": [],
+    "refresh": 1,
+    "regex": "",
+    "includeAll": false,
+    "multi": false,
+    "skipUrlSync": false
    },
    {
     "name": "loki",
     "label": "Loki",
     "type": "datasource",
-    "query": "loki"
+    "query": "loki",
+    "hide": 2,
+    "current": {
+     "selected": false,
+     "text": "Loki",
+     "value": "loki"
+    },
+    "options": [],
+    "refresh": 1,
+    "regex": "",
+    "includeAll": false,
+    "multi": false,
+    "skipUrlSync": false
    }
   ]
  },
  "links": [
+  {
+   "type": "dashboards",
+   "title": "Lab dashboards",
+   "tags": [
+    "lab"
+   ],
+   "asDropdown": true,
+   "includeVars": false,
+   "keepTime": true,
+   "icon": "external link",
+   "targetBlank": false,
+   "tooltip": "",
+   "url": ""
+  },
   {
    "title": "NetBox",
    "type": "link",
@@ -86,7 +124,8 @@
         }
        }
       }
-     ]
+     ],
+     "unit": "none"
     }
    },
    "options": {
@@ -98,7 +137,8 @@
      ]
     }
    },
-   "id": 1
+   "id": 1,
+   "description": "1 when Prometheus can scrape NetBox's /metrics."
   },
   {
    "type": "stat",
@@ -129,7 +169,8 @@
         "value": null
        }
       ]
-     }
+     },
+     "unit": "short"
     }
    },
    "options": {
@@ -141,7 +182,8 @@
      ]
     }
    },
-   "id": 2
+   "id": 2,
+   "description": "Devices in NetBox after the last sync."
   },
   {
    "type": "stat",
@@ -172,7 +214,8 @@
         "value": null
        }
       ]
-     }
+     },
+     "unit": "short"
     }
    },
    "options": {
@@ -184,7 +227,8 @@
      ]
     }
    },
-   "id": 3
+   "id": 3,
+   "description": "Virtual machines in NetBox after the last sync."
   },
   {
    "type": "stat",
@@ -215,7 +259,8 @@
         "value": null
        }
       ]
-     }
+     },
+     "unit": "short"
     }
    },
    "options": {
@@ -227,7 +272,8 @@
      ]
     }
    },
-   "id": 4
+   "id": 4,
+   "description": "IP addresses in NetBox after the last sync."
   },
   {
    "type": "stat",
@@ -258,7 +304,8 @@
         "value": null
        }
       ]
-     }
+     },
+     "unit": "short"
     }
    },
    "options": {
@@ -270,7 +317,8 @@
      ]
     }
    },
-   "id": 5
+   "id": 5,
+   "description": "Prefixes in NetBox after the last sync."
   },
   {
    "type": "stat",
@@ -322,7 +370,8 @@
      ]
     }
    },
-   "id": 6
+   "id": 6,
+   "description": "Time since the last successful NetBox sync job."
   },
   {
    "type": "stat",
@@ -357,7 +406,8 @@
         "value": 1
        }
       ]
-     }
+     },
+     "unit": "short"
     }
    },
    "options": {
@@ -369,7 +419,8 @@
      ]
     }
    },
-   "id": 7
+   "id": 7,
+   "description": "Hosts the last sync could not gather facts from."
   },
   {
    "type": "stat",
@@ -404,7 +455,8 @@
         "value": 1
        }
       ]
-     }
+     },
+     "unit": "short"
     }
    },
    "options": {
@@ -416,7 +468,8 @@
      ]
     }
    },
-   "id": 8
+   "id": 8,
+   "description": "RQ workers registered with NetBox."
   },
   {
    "type": "timeseries",
@@ -458,7 +511,8 @@
      "mode": "multi"
     }
    },
-   "id": 9
+   "id": 9,
+   "description": "NetBox HTTP responses per second by status code."
   },
   {
    "type": "timeseries",
@@ -510,7 +564,8 @@
      "mode": "multi"
     }
    },
-   "id": 10
+   "id": 10,
+   "description": "NetBox request latency percentiles across all views."
   },
   {
    "type": "timeseries",
@@ -552,7 +607,8 @@
      "mode": "multi"
     }
    },
-   "id": 11
+   "id": 11,
+   "description": "REST API requests per second by HTTP method."
   },
   {
    "type": "timeseries",
@@ -599,7 +655,8 @@
      "mode": "multi"
     }
    },
-   "id": 12
+   "id": 12,
+   "description": "Database queries per second issued by NetBox."
   },
   {
    "type": "timeseries",
@@ -638,7 +695,8 @@
       "stacking": {
        "mode": "normal"
       }
-     }
+     },
+     "unit": "short"
     }
    },
    "options": {
@@ -650,7 +708,8 @@
      "mode": "multi"
     }
    },
-   "id": 13
+   "id": 13,
+   "description": "Objects created, updated and deleted per interval, by model."
   },
   {
    "type": "timeseries",
@@ -684,7 +743,8 @@
       "stacking": {
        "mode": "none"
       }
-     }
+     },
+     "unit": "short"
     }
    },
    "options": {
@@ -696,7 +756,8 @@
      "mode": "multi"
     }
    },
-   "id": 14
+   "id": 14,
+   "description": "Hosts gathered by the sync job vs hosts it could not reach."
   },
   {
    "type": "logs",
@@ -722,7 +783,9 @@
     "wrapLogMessage": true,
     "sortOrder": "Descending"
    },
-   "id": 15
+   "id": 15,
+   "description": "NetBox, worker and Valkey log lines that mention errors or warnings."
   }
  ]
-}{% endraw %}
+}
+{% endraw %}
