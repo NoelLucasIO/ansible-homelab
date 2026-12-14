@@ -51,7 +51,7 @@ inventory values override them.
 |---|---|---|
 | `install_alloy` | `true` | |
 | `install_splunk_uf` | `true` | |
-| `alloy_image` | `docker.io/grafana/alloy:v1.22.1` | |
+| `alloy_image` | `docker.io/grafana/alloy:v1.23.0` | |
 | `alloy_loki_push_url` | `http://192.0.2.45:3500/loki/api/v1/push` | The relay in front of Loki |
 | `alloy_http_port` | `12345` | Used for the readiness check |
 | `alloy_journal_max_age` | `12h` | |
