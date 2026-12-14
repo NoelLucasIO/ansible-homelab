@@ -104,12 +104,25 @@
                 am_routes.rc != 0 or
                 (am_routes.stdout_lines | last | default('') | regex_replace('\s', '')) != item.want
 
-            - name: Config directory
+            - name: Config and Quadlet directories
               ansible.builtin.file:
                 path: "{{ item }}"
                 state: directory
                 mode: "0755"
-              loop: ["{{ alertmanager_config_dir }}", "{{ alertmanager_data_dir }}", "{{ am_home }}/.config/containers/systemd"]
+              loop: ["{{ alertmanager_config_dir }}", "{{ am_home }}/.config/containers/systemd"]
+
+            # Volume :U hands it to the container's user (a subuid): only make sure it exists.
+            - name: Data directory exists
+              ansible.builtin.stat:
+                path: "{{ alertmanager_data_dir }}"
+              register: am_data
+
+            - name: Create the data directory (first deploy only)
+              ansible.builtin.file:
+                path: "{{ alertmanager_data_dir }}"
+                state: directory
+                mode: "0755"
+              when: not am_data.stat.exists
 
             - name: Install the config
               ansible.builtin.copy:
