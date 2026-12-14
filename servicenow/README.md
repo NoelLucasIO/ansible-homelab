@@ -123,7 +123,7 @@ renames update in place. Class at create time: Windows platforms → `cmdb_ci_wi
 `cmdb_ci_linux_server` (`virtual`, `cpu_count`, `ram`), devices by role
 (`sn_cmdb_device_class_by_role`, default `cmdb_ci_hardware`). Updates `name`, `ip_address`,
 `serial_number`, `install_status`, `short_description` when they differ; marks CIs whose NetBox
-object is gone Retired. Credentials: **NetBox API** + **ServiceNow ITSM**.
+object is gone Retired. Credentials: **homelab-netbox-api** (type NetBox API) + **ServiceNow ITSM**.
 
 `itil` can't write CIs: give `svc_aap` the `cmdb_inst_admin` role.
 

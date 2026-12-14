@@ -37,7 +37,7 @@
       - name: ServiceNow CMDB sync (NetBox)
         playbook: servicenow/sn_netbox_cmdb.yml
         description: NetBox devices and VMs -> CMDB CIs
-        credentials: [NetBox API, ServiceNow ITSM]
+        credentials: [homelab-netbox-api, ServiceNow ITSM]
         schedule: {name: Daily, rrule: "DTSTART;TZID={{ sn_tz }}:20261215T034100 RRULE:FREQ=DAILY;INTERVAL=1"}
       - name: ServiceNow change open
         playbook: servicenow/sn_change_open.yml

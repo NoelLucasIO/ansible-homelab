@@ -3,7 +3,7 @@
 # correlation_id "netbox:device:<id>" / "netbox:vm:<id>", so renames update the same CI.
 # Creates missing CIs, updates changed ones, and marks CIs whose NetBox object is gone as
 # Retired (sn_cmdb_retire_missing). The class is chosen once, at create time.
-# AAP: "ServiceNow CMDB sync (NetBox)", credentials NetBox API + ServiceNow ITSM, daily.
+# AAP: "ServiceNow CMDB sync (NetBox)", credentials homelab-netbox-api + ServiceNow ITSM, daily.
 # svc_aap needs CMDB write access (cmdb_inst_admin) in addition to itil.
 - name: NetBox to ServiceNow CMDB
   hosts: localhost
