@@ -1,0 +1,31 @@
+- name: ServiceNow PDI write test
+  hosts: localhost
+  gather_facts: false
+  vars:
+    sn_short_description: "AAP write test {{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"
+  tasks:
+    - name: Create incident
+      servicenow.itsm.incident:
+        state: new
+        caller: abel.tuter
+        short_description: "{{ sn_short_description }}"
+        description: "Created by AAP job {{ tower_job_id | default('local') }} via svc_aap."
+        impact: low
+        urgency: low
+      register: created
+
+    - name: Show created incident
+      ansible.builtin.debug:
+        msg: "Created {{ created.record.number }} (sys_id {{ created.record.sys_id }})"
+
+    - name: Resolve it
+      servicenow.itsm.incident:
+        number: "{{ created.record.number }}"
+        state: resolved
+        close_code: "Solution provided"
+        close_notes: "Automated write test; resolved by AAP."
+      register: resolved
+
+    - name: Show final state
+      ansible.builtin.debug:
+        msg: "{{ resolved.record.number }} -> {{ resolved.record.state }}"
