@@ -1,0 +1,67 @@
+---
+# Installs the watchdog's Prometheus alert rules on the store host, checks them with promtool
+# and reloads Prometheus. Rerun after changing the thresholds in vars/defaults.yml.
+# AAP: "ServiceNow deploy rules", inventory homelab, credential homelab-ssh.
+- name: ServiceNow alert rules
+  hosts: all
+  gather_facts: false
+  vars_files:
+    - vars/defaults.yml
+  tasks:
+    - name: Only on the store host
+      ansible.builtin.meta: end_host
+      when: inventory_hostname != sn_store_host
+
+    - name: Inputs
+      ansible.builtin.assert:
+        that:
+          - sn_owner | length > 0
+          - sn_prom_rules_dir | length > 0
+        fail_msg: Set sn_owner and sn_prom_rules_dir (or Tideline's tideline_owner / tideline_prom_rules_dir).
+        quiet: true
+
+    - name: Owner of the Prometheus Quadlet
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ sn_owner }}"
+
+    - name: Rules file
+      ansible.builtin.template:
+        src: templates/servicenow-rules.yml.j2
+        dest: "{{ sn_prom_rules_dir }}/servicenow.yml"
+        owner: "{{ sn_owner }}"
+        group: "{{ sn_owner }}"
+        mode: "0644"
+      become: true
+      register: sn_rules
+
+    - name: Check and load
+      when: sn_rules is changed  # noqa: no-handler
+      vars:
+        sn_owner_env:
+          XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[sn_owner][1] }}"
+      block:
+        - name: Promtool check
+          ansible.builtin.command:
+            cmd: podman exec {{ sn_prom_container }} promtool check rules {{ sn_prom_rules_container_dir }}/servicenow.yml
+            chdir: /
+          become: true
+          become_user: "{{ sn_owner }}"
+          environment: "{{ sn_owner_env }}"
+          changed_when: false
+
+        - name: Reload Prometheus
+          ansible.builtin.uri:
+            url: "{{ sn_prom_url }}/-/reload"
+            method: POST
+            status_code: [200]
+      rescue:
+        - name: Remove the bad rules file so other reloads keep working
+          ansible.builtin.file:
+            path: "{{ sn_prom_rules_dir }}/servicenow.yml"
+            state: absent
+          become: true
+
+        - name: Rules rejected
+          ansible.builtin.fail:
+            msg: "{{ ansible_failed_result.stdout | default('') }} {{ ansible_failed_result.stderr | default(ansible_failed_result.msg | default('')) }}"

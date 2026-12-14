@@ -1,0 +1,21 @@
+---
+# Alertmanager -> ServiceNow incidents. Activation in AAP Automation Decisions:
+#   source mapped to an Event Stream (Alertmanager posts to its URL), credential:
+#   the AAP credential that can launch "ServiceNow alert sync". See servicenow/README.md.
+- name: Alertmanager to ServiceNow
+  hosts: all
+  sources:
+    - name: alertmanager
+      ansible.eda.webhook:     # swapped for the Event Stream when the activation maps it
+        host: 0.0.0.0
+        port: 5000
+  rules:
+    - name: Sync alerts to incidents
+      condition: event.payload.alerts is defined
+      action:
+        run_job_template:
+          name: ServiceNow alert sync
+          organization: Default
+          job_args:
+            extra_vars:
+              sn_alerts: "{{ event.payload.alerts }}"

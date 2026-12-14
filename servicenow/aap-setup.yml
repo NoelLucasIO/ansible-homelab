@@ -1,0 +1,197 @@
+---
+# Brings AAP in line with servicenow/ (controller API, built-in modules only). Safe to rerun.
+#   * job templates: PDI watchdog (every 6 h), deploy rules, alert sync (EDA target),
+#     CMDB sync from NetBox (daily), change open / change close
+#   * workflow "ServiceNow change-gated: <sn_gate_template>": open change -> run the template
+#     -> close the change successful / unsuccessful
+#   Needs the credentials "ServiceNow ITSM", "homelab-ssh" and "NetBox API" to exist.
+#   EDA objects (event stream, activation) are set up by hand: see README.md.
+#
+#   ansible-playbook servicenow/aap-setup.yml -e @hcp-vm/aap.local.yml
+- name: AAP setup for servicenow
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    aap_api: "{{ aap_url }}/api/controller/v2"
+    aap_project: ansible-homelab
+    aap_ee: homelab-ee-next
+    sn_inventory: homelab
+    sn_tz: America/New_York
+    sn_gate_template: ServiceNow ITSM SmokeTest   # the template the demo workflow gates
+    sn_templates:
+      - name: ServiceNow PDI watchdog
+        playbook: servicenow/sn_watchdog.yml
+        description: "PDI state + last login -> textfile metrics on the store host (alerts: sn_deploy_rules.yml)"
+        credentials: [homelab-ssh, ServiceNow ITSM]
+        schedule: {name: Every 6 hours, rrule: "DTSTART;TZID={{ sn_tz }}:20261215T001700 RRULE:FREQ=HOURLY;INTERVAL=6"}
+      - name: ServiceNow deploy rules
+        playbook: servicenow/sn_deploy_rules.yml
+        description: Prometheus alert rules for the PDI watchdog
+        credentials: [homelab-ssh]
+      - name: ServiceNow alert sync
+        playbook: servicenow/sn_alert_sync.yml
+        description: "Alertmanager alerts -> incidents (launched by EDA with sn_alerts)"
+        credentials: [ServiceNow ITSM]
+        ask_vars: true
+      - name: ServiceNow CMDB sync (NetBox)
+        playbook: servicenow/sn_netbox_cmdb.yml
+        description: NetBox devices and VMs -> CMDB CIs
+        credentials: [NetBox API, ServiceNow ITSM]
+        schedule: {name: Daily, rrule: "DTSTART;TZID={{ sn_tz }}:20261215T034100 RRULE:FREQ=DAILY;INTERVAL=1"}
+      - name: ServiceNow change open
+        playbook: servicenow/sn_change_open.yml
+        description: Opens a standard change and moves it to Implement (workflow artifact sn_change_sys_id)
+        credentials: [ServiceNow ITSM]
+        ask_vars: true
+      - name: ServiceNow change close
+        playbook: servicenow/sn_change_close.yml
+        description: Closes the change with sn_change_result
+        credentials: [ServiceNow ITSM]
+        ask_vars: true
+  module_defaults:
+    ansible.builtin.uri:
+      headers: "{{ {'Authorization': 'Bearer ' ~ aap_token} if aap_token | default('') | length > 0 else omit }}"
+      user: "{{ omit if aap_token | default('') | length > 0 else aap_user }}"
+      password: "{{ omit if aap_token | default('') | length > 0 else aap_password }}"
+      force_basic_auth: "{{ aap_token | default('') | length == 0 }}"
+      validate_certs: "{{ aap_validate_certs | default(false) }}"
+      body_format: json
+      return_content: true
+      status_code: [200, 201, 202, 204]
+  tasks:
+    - name: Settings given
+      ansible.builtin.assert:
+        that:
+          - aap_url is defined
+          - aap_token | default('') | length > 0 or (aap_user is defined and aap_password is defined)
+        fail_msg: Pass -e @hcp-vm/aap.local.yml (aap_url and aap_token, or aap_user/aap_password).
+        quiet: true
+
+    - name: Project
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/projects/?name={{ aap_project | urlencode }}"
+      register: sn_project
+      failed_when: sn_project.json.count != 1
+
+    - name: Sync the project
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/projects/{{ sn_project.json.results[0].id }}/update/"
+        method: POST
+      register: sn_sync
+      changed_when: true
+
+    - name: Wait for the sync
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/project_updates/{{ sn_sync.json.id }}/"
+      register: sn_sync_job
+      until: sn_sync_job.json.status in ['successful', 'failed', 'error', 'canceled']
+      retries: 60
+      delay: 5
+      failed_when: sn_sync_job.json.status != 'successful'
+
+    - name: Inventory {{ sn_inventory }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/inventories/?name={{ sn_inventory | urlencode }}"
+      register: sn_inv
+      failed_when: sn_inv.json.count != 1
+
+    - name: Execution environment {{ aap_ee }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/execution_environments/?name={{ aap_ee | urlencode }}"
+      register: sn_ee
+
+    - name: Credentials
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credentials/?name={{ item | urlencode }}"
+      loop: "{{ sn_templates | map(attribute='credentials') | flatten | unique }}"
+      register: sn_creds
+      failed_when: sn_creds.json.count != 1
+
+    - name: Ids
+      ansible.builtin.set_fact:
+        sn_project_id: "{{ sn_project.json.results[0].id }}"
+        sn_inventory_ids: "{{ {sn_inventory: sn_inv.json.results[0].id} }}"
+        sn_ee_id: "{{ sn_ee.json.results[0].id if sn_ee.json.count else 0 }}"
+        sn_credential_ids: "{{ dict(sn_creds.results | map(attribute='item') | zip(sn_creds.results | map(attribute='json.results.0.id'))) }}"
+
+    - name: Job templates
+      ansible.builtin.include_tasks: aap/job_template.yml
+      loop: "{{ sn_templates }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    # ---- Change-gated demo workflow: rebuilt from scratch each run ----
+    - name: Gated template {{ sn_gate_template }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/job_templates/?name={{ sn_gate_template | urlencode }}"
+      register: sn_gate
+      failed_when: sn_gate.json.count != 1
+
+    - name: Workflow exists?
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/workflow_job_templates/?name={{ ('ServiceNow change-gated: ' ~ sn_gate_template) | urlencode }}"
+      register: sn_wf_q
+
+    - name: Create or update the workflow
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/workflow_job_templates/{{ (sn_wf_q.json.results[0].id ~ '/') if sn_wf_q.json.count else '' }}"
+        method: "{{ 'PATCH' if sn_wf_q.json.count else 'POST' }}"
+        body:
+          name: "ServiceNow change-gated: {{ sn_gate_template }}"
+          description: "Standard change opened before, closed after (successful / unsuccessful) {{ sn_gate_template }}"
+          organization: "{{ sn_project.json.results[0].organization }}"
+      register: sn_wf
+      changed_when: true
+
+    - name: Old nodes
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/workflow_job_templates/{{ sn_wf.json.id }}/workflow_nodes/?page_size=200"
+      register: sn_wf_nodes
+
+    - name: Remove old nodes
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/workflow_job_template_nodes/{{ item.id }}/"
+        method: DELETE
+      loop: "{{ sn_wf_nodes.json.results }}"
+      loop_control:
+        label: "{{ item.id }}"
+      changed_when: true
+
+    - name: Nodes
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/workflow_job_templates/{{ sn_wf.json.id }}/workflow_nodes/"
+        method: POST
+        body: "{{ {'unified_job_template': item.jt | int, 'identifier': item.id}
+                  | combine({'extra_data': item.extra} if item.extra is defined else {}) }}"
+      loop:
+        - {id: open, jt: "{{ sn_jt_ids['ServiceNow change open'] }}"}
+        - {id: run, jt: "{{ sn_gate.json.results[0].id }}"}
+        - {id: close_ok, jt: "{{ sn_jt_ids['ServiceNow change close'] }}", extra: {sn_change_result: successful}}
+        - {id: close_failed, jt: "{{ sn_jt_ids['ServiceNow change close'] }}", extra: {sn_change_result: unsuccessful}}
+      loop_control:
+        label: "{{ item.id }}"
+      register: sn_nodes
+      changed_when: true
+
+    - name: Links
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/workflow_job_template_nodes/{{ sn_node[item.0] }}/{{ item.1 }}_nodes/"
+        method: POST
+        body: {id: "{{ sn_node[item.2] | int }}"}
+      vars:
+        sn_node: "{{ dict(sn_nodes.results | map(attribute='item.id') | zip(sn_nodes.results | map(attribute='json.id'))) }}"
+      loop:
+        - [open, success, run]
+        - [run, success, close_ok]
+        - [run, failure, close_failed]
+      loop_control:
+        label: "{{ item | join(' ') }}"
+      changed_when: true
+
+    - name: Next
+      ansible.builtin.debug:
+        msg: >-
+          Templates: {{ sn_jt_ids.keys() | join(', ') }}. Run "ServiceNow deploy rules" once, then
+          "ServiceNow PDI watchdog". EDA (alerts -> incidents) and the standard change template:
+          servicenow/README.md.

@@ -1,0 +1,13 @@
+---
+# Last workflow node(s) of a change-gated run: close the change opened by sn_change_open.yml.
+# The success branch sets sn_change_result=successful, the failure branch unsuccessful
+# (node extra data; the template prompts for variables). Credential: ServiceNow ITSM.
+- name: Close change
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Close
+      ansible.builtin.include_role:
+        name: sn_change
+        tasks_from: close

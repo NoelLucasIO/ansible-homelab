@@ -1,0 +1,125 @@
+---
+# NetBox (source of truth) -> ServiceNow CMDB. One CI per NetBox device and VM, keyed by
+# correlation_id "netbox:device:<id>" / "netbox:vm:<id>", so renames update the same CI.
+# Creates missing CIs, updates changed ones, and marks CIs whose NetBox object is gone as
+# Retired (sn_cmdb_retire_missing). The class is chosen once, at create time.
+# AAP: "ServiceNow CMDB sync (NetBox)", credentials NetBox API + ServiceNow ITSM, daily.
+# svc_aap needs CMDB write access (cmdb_inst_admin) in addition to itil.
+- name: NetBox to ServiceNow CMDB
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - vars/defaults.yml
+  vars:
+    nb_api: "{{ lookup('ansible.builtin.env', 'NETBOX_API') | regex_replace('/+$', '') }}"
+    nb_token: "{{ lookup('ansible.builtin.env', 'NETBOX_TOKEN') }}"
+    nb_auth: "{{ ('Bearer ' if nb_token is match('nbt_') else 'Token ') ~ nb_token }}"
+    sn_cmdb_validate_certs: true
+  tasks:
+    - name: Inputs
+      ansible.builtin.assert:
+        that: [nb_api | length > 0, nb_token | length > 0]
+        fail_msg: Attach the "NetBox API" credential (NETBOX_API, NETBOX_TOKEN) and "ServiceNow ITSM".
+        quiet: true
+
+    - name: NetBox devices and VMs
+      ansible.builtin.uri:
+        url: "{{ nb_api }}/api/{{ item }}/?limit=1000&fields=id,name,status,role,platform,serial,primary_ip4,device_type,cluster,vcpus,memory"
+        headers: {Authorization: "{{ nb_auth }}", Accept: application/json}
+        validate_certs: "{{ sn_cmdb_validate_certs }}"
+        return_content: true
+      loop: [dcim/devices, virtualization/virtual-machines]
+      register: nb
+      no_log: true
+
+    - name: More than one page
+      ansible.builtin.assert:
+        that: nb.results | map(attribute='json.next') | select | list | length == 0
+        fail_msg: Over 1000 objects of one kind; add paging.
+        quiet: true
+
+    - name: CIs NetBox wants
+      ansible.builtin.set_fact:
+        sn_cmdb_wanted: >-
+          {%- set ns = namespace(cis=[]) -%}
+          {%- for kind, res in [('device', nb.results[0]), ('vm', nb.results[1])] -%}
+          {%- for o in res.json.results if o.name -%}
+          {%- set plat = (o.platform or {}).slug | default('') -%}
+          {%- set role = (o.role or {}).slug | default('') -%}
+          {%- if 'windows' in plat -%}{%- set cls = sn_cmdb_windows_class -%}
+          {%- elif kind == 'vm' -%}{%- set cls = sn_cmdb_vm_class -%}
+          {%- else -%}{%- set cls = sn_cmdb_device_class_by_role.get(role, sn_cmdb_device_class_default) -%}{%- endif -%}
+          {%- set ci = {
+                'correlation_id': sn_cmdb_correlation_prefix ~ kind ~ ':' ~ o.id,
+                'sys_class_name': cls,
+                'name': o.name,
+                'ip_address': ((o.primary_ip4 or {}).address | default('')).split('/') | first,
+                'serial_number': o.serial | default('') or '',
+                'install_status': sn_cmdb_status_map.get(o.status.value, '1'),
+                'short_description': 'NetBox ' ~ kind ~ ': ' ~ ((o.role or {}).name | default('no role'))
+                    ~ ((', ' ~ (o.device_type.manufacturer or {}).name | default('') ~ ' ' ~ o.device_type.model | default(''))
+                       if kind == 'device' and o.device_type else '')
+                    ~ ((', cluster ' ~ o.cluster.name) if kind == 'vm' and o.cluster else '')
+                    ~ ((', ' ~ o.platform.name) if o.platform else ''),
+              } -%}
+          {%- if kind == 'vm' -%}
+          {%- set ci = ci | combine({'virtual': 'true', 'cpu_count': (o.vcpus or 0) | int | string, 'ram': (o.memory or 0) | int | string}) -%}
+          {%- endif -%}
+          {%- set ns.cis = ns.cis + [ci] -%}
+          {%- endfor -%}
+          {%- endfor -%}
+          {{ ns.cis }}
+
+    - name: CIs this sync owns
+      servicenow.itsm.api_info:
+        resource: cmdb_ci
+        sysparm_query: "correlation_idSTARTSWITH{{ sn_cmdb_correlation_prefix }}"
+        columns: [sys_id, sys_class_name, correlation_id, name, ip_address, serial_number, install_status, short_description]
+      register: sn_cis
+
+    - name: Plan
+      ansible.builtin.set_fact:
+        sn_have: "{{ sn_cis.record | items2dict(key_name='correlation_id', value_name='sys_id') }}"
+        sn_have_rec: "{{ dict(sn_cis.record | map(attribute='correlation_id') | zip(sn_cis.record)) }}"
+        sn_cmp: [name, ip_address, serial_number, install_status, short_description]
+
+    - name: Create
+      servicenow.itsm.api:
+        resource: "{{ item.sys_class_name }}"
+        action: post
+        data: "{{ item | dict2items | rejectattr('key', 'equalto', 'sys_class_name') | items2dict }}"
+      loop: "{{ sn_cmdb_wanted | rejectattr('correlation_id', 'in', sn_have.keys() | list) | list }}"
+      loop_control:
+        label: "{{ item.name }} ({{ item.sys_class_name }})"
+
+    - name: Update
+      servicenow.itsm.api:
+        resource: "{{ sn_have_rec[item.correlation_id].sys_class_name }}"
+        action: patch
+        sys_id: "{{ sn_have[item.correlation_id] }}"
+        data: "{{ item | dict2items | rejectattr('key', 'equalto', 'sys_class_name') | items2dict }}"
+      loop: "{{ sn_cmdb_wanted | selectattr('correlation_id', 'in', sn_have.keys() | list) | list }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when: >-
+        sn_cmp | map('extract', item) | map('string') | list
+        != sn_cmp | map('extract', sn_have_rec[item.correlation_id]) | map('string') | list
+
+    - name: Retire CIs gone from NetBox
+      servicenow.itsm.api:
+        resource: cmdb_ci
+        action: patch
+        sys_id: "{{ item.sys_id }}"
+        data:
+          install_status: "7"
+      loop: "{{ sn_cis.record
+                | rejectattr('correlation_id', 'in', sn_cmdb_wanted | map(attribute='correlation_id') | list)
+                | rejectattr('install_status', 'equalto', '7') | list }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when: sn_cmdb_retire_missing | bool
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg: "NetBox: {{ sn_cmdb_wanted | length }} CIs; CMDB had {{ sn_cis.record | length }} from this sync before the run."

@@ -1,0 +1,32 @@
+---
+# Closes sn_change_sys_id: Implement -> Review -> Closed with sn_change_result.
+- name: Inputs
+  ansible.builtin.assert:
+    that:
+      - sn_change_sys_id | default('') | length > 0
+      - sn_change_result in ['successful', 'successful_issues', 'unsuccessful']
+    fail_msg: Needs sn_change_sys_id (from the open step) and sn_change_result (successful, successful_issues, unsuccessful).
+    quiet: true
+
+- name: Review, with the result
+  servicenow.itsm.api:
+    resource: change_request
+    action: patch
+    sys_id: "{{ sn_change_sys_id }}"
+    data:
+      state: "0"
+      close_code: "{{ sn_change_result }}"
+      close_notes: "{{ sn_change_close_notes }}"
+
+- name: Closed
+  servicenow.itsm.api:
+    resource: change_request
+    action: patch
+    sys_id: "{{ sn_change_sys_id }}"
+    data:
+      state: "3"
+  register: sn_change_closed
+
+- name: Result
+  ansible.builtin.debug:
+    msg: "{{ sn_change_closed.record.number }}: state {{ sn_change_closed.record.state }}, {{ sn_change_result }}"

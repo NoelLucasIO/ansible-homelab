@@ -1,0 +1,58 @@
+---
+# Opens a standard change from sn_change_template and moves it to Implement.
+# Sets sn_change_sys_id / sn_change_number (facts and, for workflows, set_stats artifacts).
+- name: Standard change template {{ sn_change_template }}
+  servicenow.itsm.api_info:
+    resource: std_change_record_producer
+    sysparm_query: "name={{ sn_change_template }}^active=true"
+    columns: [sys_id, name]
+  register: sn_change_tpl
+
+- name: Template exists
+  ansible.builtin.assert:
+    that: sn_change_tpl.record | length == 1
+    fail_msg: >-
+      Found {{ sn_change_tpl.record | length }} active standard change templates named
+      '{{ sn_change_template }}'. Create it in the PDI (see servicenow/README.md) or set sn_change_template.
+    quiet: true
+
+- name: Create the change (Change Management API)
+  servicenow.itsm.api:
+    api_path: "api/sn_change_rest/change/standard/{{ sn_change_tpl.record[0].sys_id }}"
+    action: post
+    data:
+      short_description: "{{ sn_change_short_description[:160] }}"
+      description: "{{ sn_change_description }}"
+  register: sn_change_new
+
+# sn_change_rest returns each field as {value, display_value}; the Table API returns plain values.
+- name: Change number and sys_id
+  ansible.builtin.set_fact:
+    sn_change_sys_id: "{{ sn_change_new.record.sys_id.value | default(sn_change_new.record.sys_id) }}"
+    sn_change_number: "{{ sn_change_new.record.number.value | default(sn_change_new.record.number) }}"
+
+- name: Move to Implement
+  servicenow.itsm.api:
+    resource: change_request
+    action: patch
+    sys_id: "{{ sn_change_sys_id }}"
+    data:
+      state: "-1"
+  register: sn_change_impl
+
+- name: It is in Implement
+  ansible.builtin.assert:
+    that: sn_change_impl.record.state | string == '-1'
+    fail_msg: "{{ sn_change_number }} is in state {{ sn_change_impl.record.state }}, not Implement (-1); the state model refused the move."
+    quiet: true
+
+- name: Hand the change to later workflow nodes
+  ansible.builtin.set_stats:
+    data:
+      sn_change_sys_id: "{{ sn_change_sys_id }}"
+      sn_change_number: "{{ sn_change_number }}"
+    per_host: false
+
+- name: Opened
+  ansible.builtin.debug:
+    msg: "{{ sn_change_number }} opened from '{{ sn_change_template }}', now Implement."

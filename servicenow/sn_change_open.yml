@@ -1,0 +1,12 @@
+---
+# Workflow node 1 of a change-gated run: open a standard change, move it to Implement and pass
+# sn_change_sys_id / sn_change_number on as workflow artifacts. Credential: ServiceNow ITSM.
+- name: Open change
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Open
+      ansible.builtin.include_role:
+        name: sn_change
+        tasks_from: open

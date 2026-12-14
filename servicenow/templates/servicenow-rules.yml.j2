@@ -1,0 +1,49 @@
+# {{ ansible_managed }}
+groups:
+  - name: servicenow-pdi
+    rules:
+      - alert: ServiceNowPDIHibernating
+        expr: servicenow_pdi_state{state="hibernating"} == 1
+        for: 0m
+        labels: { severity: warning, servicenow: skip }
+        annotations:
+          summary: "ServiceNow PDI {% raw %}{{ $labels.instance }}{% endraw %} is hibernating"
+          description: "Wake it from developer.servicenow.com (Manage instance), then log in to reset the 10-day clock."
+      - alert: ServiceNowPDIDown
+        expr: servicenow_pdi_state{state=~"auth_failed|unreachable|error"} == 1
+        for: 6h
+        labels: { severity: critical, servicenow: skip }
+        annotations:
+          summary: "ServiceNow PDI {% raw %}{{ $labels.instance }}{% endraw %} answers '{% raw %}{{ $labels.state }}{% endraw %}'"
+          description: "auth_failed usually means the PDI was reclaimed (svc_aap went with it). Check developer.servicenow.com."
+      - alert: ServiceNowPDILoginDue
+        expr: time() - servicenow_pdi_last_login_timestamp_seconds > {{ sn_login_warn_days | int }} * 86400
+        for: 0m
+        labels: { severity: warning, servicenow: skip }
+        annotations:
+          summary: "Log in to ServiceNow PDI {% raw %}{{ $labels.instance }}{% endraw %}: no login by {% raw %}{{ $labels.user }}{% endraw %} for {{ sn_login_warn_days }}+ days"
+          description: "PDIs are reclaimed after 10 days without activity."
+      - alert: ServiceNowPDILoginOverdue
+        expr: time() - servicenow_pdi_last_login_timestamp_seconds > {{ sn_login_crit_days | int }} * 86400
+        for: 0m
+        labels: { severity: critical, servicenow: skip }
+        annotations:
+          summary: "ServiceNow PDI {% raw %}{{ $labels.instance }}{% endraw %} is about to be reclaimed: log in now"
+      - alert: ServiceNowPDILoginUnknown
+        expr: servicenow_pdi_login_known == 0 and on(instance) servicenow_pdi_state{state="up"} == 1
+        for: 1d
+        labels: { severity: info, servicenow: skip }
+        annotations:
+          summary: "The watchdog can't read {% raw %}{{ $labels.user }}{% endraw %}'s last login (field ACL?); login alerts are blind"
+      - alert: ServiceNowWatchdogStale
+        expr: time() - servicenow_pdi_check_timestamp_seconds > {{ sn_watchdog_stale_hours | int }} * 3600
+        for: 30m
+        labels: { severity: warning, servicenow: skip }
+        annotations:
+          summary: "The ServiceNow PDI watchdog hasn't run for {{ sn_watchdog_stale_hours }}+ hours (AAP schedule)"
+      - alert: ServiceNowWatchdogMissing
+        expr: absent(servicenow_pdi_check_timestamp_seconds)
+        for: 1d
+        labels: { severity: warning, servicenow: skip }
+        annotations:
+          summary: "No ServiceNow PDI watchdog metrics at all"

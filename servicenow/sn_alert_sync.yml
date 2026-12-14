@@ -1,0 +1,89 @@
+---
+# Alertmanager alerts -> ServiceNow incidents, one open incident per alert fingerprint.
+#   firing   + no open incident  -> create one (correlation_id = prefix + fingerprint)
+#   firing   + open incident     -> nothing (already tracked)
+#   resolved + open incident     -> resolve it (raw Table API: the collection's close_code
+#                                   mapping doesn't know this instance's values)
+# Launched by the EDA rulebook rulebooks/servicenow-alerts.yml with sn_alerts = the webhook's
+# alerts list; also runnable by hand with -e @some-alertmanager-payload.json (key sn_alerts).
+# AAP: "ServiceNow alert sync", credential ServiceNow ITSM, prompt for extra vars on launch.
+- name: Alerts to incidents
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - vars/defaults.yml
+  vars:
+    sn_alerts: []
+    # alerts labelled servicenow=skip (the PDI's own watchdog alerts) never become incidents
+    sn_wanted: >-
+      {%- set ns = namespace(keep=[]) -%}
+      {%- for a in sn_alerts if (a.labels | default({})).get('servicenow', '') != 'skip' -%}
+      {%- set ns.keep = ns.keep + [a] -%}
+      {%- endfor -%}
+      {{ ns.keep }}
+  tasks:
+    - name: Nothing to do
+      ansible.builtin.meta: end_play
+      when: sn_wanted | length == 0
+
+    - name: Open incidents this sync owns
+      servicenow.itsm.api_info:
+        resource: incident
+        sysparm_query: "correlation_idSTARTSWITH{{ sn_alert_correlation_prefix }}^stateNOT IN6,7,8"
+        columns: [sys_id, number, correlation_id]
+      register: sn_open
+
+    - name: Index by correlation id
+      ansible.builtin.set_fact:
+        sn_open_by_corr: "{{ sn_open.record | items2dict(key_name='correlation_id', value_name='sys_id') }}"
+        sn_number_by_corr: "{{ sn_open.record | items2dict(key_name='correlation_id', value_name='number') }}"
+
+    - name: Create incidents for new firing alerts
+      servicenow.itsm.incident:
+        state: new
+        caller: "{{ sn_alert_caller }}"
+        short_description: >-
+          {{ ('[' ~ item.labels.alertname ~ '] ' ~ (item.annotations.summary | default(item.labels.instance | default(''))))[:160] }}
+        description: |
+          {{ item.annotations.description | default('') }}
+
+          Labels:
+          {% for k, v in item.labels | dictsort %}
+            {{ k }}: {{ v }}
+          {% endfor %}
+          Started: {{ item.startsAt | default('') }}
+          Source: {{ item.generatorURL | default('') }}
+        impact: "{{ (sn_alert_severity_map[item.labels.severity | default('warning')] | default(sn_alert_severity_map.warning)).impact }}"
+        urgency: "{{ (sn_alert_severity_map[item.labels.severity | default('warning')] | default(sn_alert_severity_map.warning)).urgency }}"
+        other:
+          correlation_id: "{{ sn_alert_correlation_prefix ~ item.fingerprint }}"
+          correlation_display: Alertmanager
+      loop: "{{ sn_wanted | selectattr('status', 'equalto', 'firing')
+                | rejectattr('fingerprint', 'in', sn_open_by_corr.keys() | map('replace', sn_alert_correlation_prefix, '') | list)
+                | unique(attribute='fingerprint') | list }}"
+      loop_control:
+        label: "{{ item.labels.alertname }} {{ item.fingerprint }}"
+      register: sn_created
+
+    - name: Resolve incidents whose alert resolved
+      servicenow.itsm.api:
+        resource: incident
+        action: patch
+        sys_id: "{{ sn_open_by_corr[sn_alert_correlation_prefix ~ item.fingerprint] }}"
+        data:
+          state: "6"
+          close_code: "{{ sn_alert_close_code }}"
+          close_notes: "Alert {{ item.labels.alertname }} resolved at {{ item.endsAt | default('') }} (Alertmanager)."
+      loop: "{{ sn_wanted | selectattr('status', 'equalto', 'resolved')
+                | selectattr('fingerprint', 'in', sn_open_by_corr.keys() | map('replace', sn_alert_correlation_prefix, '') | list)
+                | unique(attribute='fingerprint') | list }}"
+      loop_control:
+        label: "{{ item.labels.alertname }} -> {{ sn_number_by_corr[sn_alert_correlation_prefix ~ item.fingerprint] }}"
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg: >-
+          {{ sn_wanted | length }} alert(s) in; created
+          {{ sn_created.results | default([]) | map(attribute='record.number') | list }};
+          {{ sn_open.record | length }} open before this run.

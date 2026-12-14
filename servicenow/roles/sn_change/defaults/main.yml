@@ -1,0 +1,9 @@
+---
+# Standard change template (Standard Change Catalog) the automated changes are created from.
+sn_change_template: AAP automated change
+sn_change_short_description: "AAP: {{ awx_job_template_name | default(tower_job_template_name | default('automation run')) }}"
+sn_change_description: >-
+  Opened by AAP job {{ awx_job_id | default(tower_job_id | default('local')) }}
+  ({{ awx_workflow_job_name | default('no workflow') }}).
+sn_change_result: successful      # successful | successful_issues | unsuccessful
+sn_change_close_notes: "Closed by AAP job {{ awx_job_id | default(tower_job_id | default('local')) }}: {{ sn_change_result }}."

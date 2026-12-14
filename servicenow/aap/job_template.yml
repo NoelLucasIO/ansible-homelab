@@ -1,0 +1,60 @@
+---
+# One job template (create or update), its credentials and optional schedule.
+# item: {name, playbook, description, inventory, credentials: [names], ask_vars, schedule: {name, rrule}}
+- name: Job template exists - {{ item.name }}
+  ansible.builtin.uri:
+    url: "{{ aap_api }}/job_templates/?name={{ item.name | urlencode }}"
+  register: sn_jt_q
+
+- name: Create or update {{ item.name }}
+  ansible.builtin.uri:
+    url: "{{ aap_api }}/job_templates/{{ (sn_jt_q.json.results[0].id ~ '/') if sn_jt_q.json.count else '' }}"
+    method: "{{ 'PATCH' if sn_jt_q.json.count else 'POST' }}"
+    body: "{{ sn_jt_body | combine({'execution_environment': sn_ee_id} if sn_ee_id | default(0) | int > 0 else {}) }}"
+  vars:
+    sn_jt_body:
+      name: "{{ item.name }}"
+      description: "{{ item.description }}"
+      job_type: run
+      project: "{{ sn_project_id | int }}"
+      inventory: "{{ sn_inventory_ids[item.inventory | default(sn_inventory)] | int }}"
+      playbook: "{{ item.playbook }}"
+      become_enabled: false
+      ask_variables_on_launch: "{{ item.ask_vars | default(false) }}"
+      timeout: 1800
+  register: sn_jt
+  changed_when: true
+
+- name: Credentials for {{ item.name }}
+  ansible.builtin.uri:
+    url: "{{ aap_api }}/job_templates/{{ sn_jt.json.id }}/credentials/"
+    method: POST
+    body: {id: "{{ sn_credential_ids[cred] | int }}"}
+    status_code: [204, 400]               # 400: already attached
+  loop: "{{ item.credentials }}"
+  loop_control:
+    loop_var: cred
+  changed_when: false
+
+- name: Schedule for {{ item.name }}
+  when: item.schedule is defined
+  block:
+    - name: Schedule exists?
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/job_templates/{{ sn_jt.json.id }}/schedules/?name={{ item.schedule.name | urlencode }}"
+      register: sn_sched_q
+
+    - name: Create or update the schedule
+      ansible.builtin.uri:
+        url: "{{ (aap_api ~ '/schedules/' ~ sn_sched_q.json.results[0].id ~ '/') if sn_sched_q.json.count
+                 else (aap_api ~ '/job_templates/' ~ sn_jt.json.id ~ '/schedules/') }}"
+        method: "{{ 'PATCH' if sn_sched_q.json.count else 'POST' }}"
+        body:
+          name: "{{ item.schedule.name }}"
+          rrule: "{{ item.schedule.rrule }}"
+          enabled: true
+      changed_when: true
+
+- name: Remember the template id
+  ansible.builtin.set_fact:
+    sn_jt_ids: "{{ sn_jt_ids | default({}) | combine({item.name: sn_jt.json.id}) }}"

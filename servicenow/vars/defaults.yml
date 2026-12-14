@@ -1,0 +1,49 @@
+---
+# Defaults for the servicenow/ playbooks. Inventory or template extra vars override them.
+# Store-host settings fall back to Tideline's, which AAP already keeps in the homelab inventory.
+
+# --- Store host: node_exporter textfile collector + Prometheus rules ---------------------
+sn_store_host: "{{ tideline_store_host | default('') }}"
+sn_owner: "{{ tideline_owner | default('') }}"
+sn_textfile_dir: "{{ tideline_textfile_dir | default('/var/lib/node_exporter/textfile_collector') }}"
+sn_prom_rules_dir: "{{ tideline_prom_rules_dir | default('') }}"
+sn_prom_rules_container_dir: "{{ tideline_prom_rules_container_dir | default('/etc/prometheus/rules.d') }}"
+sn_prom_container: "{{ tideline_prom_container | default('prometheus') }}"
+sn_prom_url: "{{ tideline_prom_url | default('http://127.0.0.1:9090') }}"
+
+# --- Watchdog ---------------------------------------------------------------------------
+sn_login_user: admin              # account whose last UI login stands in for "PDI activity"
+sn_login_warn_days: 7             # PDIs are reclaimed after 10 days without activity
+sn_login_crit_days: 9
+sn_watchdog_stale_hours: 13       # runs every 6 h
+
+# --- Alerts -> incidents ----------------------------------------------------------------
+sn_alert_caller: abel.tuter       # demo user; any sys_user user_name
+sn_alert_correlation_prefix: "alertmanager:"
+sn_alert_close_code: Resolved by caller   # a raw incident close_code value (see README)
+sn_alert_severity_map:            # Alertmanager severity -> incident impact/urgency
+  critical: {impact: high, urgency: high}
+  warning: {impact: medium, urgency: medium}
+  info: {impact: low, urgency: low}
+
+# --- NetBox -> CMDB ---------------------------------------------------------------------
+sn_cmdb_correlation_prefix: "netbox:"
+sn_cmdb_retire_missing: true      # CIs whose NetBox object is gone -> install_status Retired
+sn_cmdb_device_class_by_role:     # NetBox device role slug -> CMDB class (others: default)
+  server: cmdb_ci_linux_server
+  hypervisor: cmdb_ci_linux_server
+  workstation: cmdb_ci_computer
+  switch: cmdb_ci_netgear
+  router: cmdb_ci_netgear
+  firewall: cmdb_ci_netgear
+sn_cmdb_device_class_default: cmdb_ci_hardware
+sn_cmdb_vm_class: cmdb_ci_linux_server
+sn_cmdb_windows_class: cmdb_ci_win_server   # platform slug contains "windows"
+sn_cmdb_status_map:               # NetBox status -> CMDB install_status
+  active: "1"                     # Installed
+  planned: "4"                    # Pending install
+  staged: "4"
+  failed: "5"                     # Pending repair
+  inventory: "6"                  # In stock
+  offline: "100"                  # Absent
+  decommissioning: "7"            # Retired

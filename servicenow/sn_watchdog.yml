@@ -1,0 +1,97 @@
+---
+# PDI watchdog: is the instance up, hibernating or gone, and when did someone last log in?
+# Writes servicenow_pdi.prom for node_exporter's textfile collector on the store host; the
+# alert rules (sn_deploy_rules.yml) turn it into "wake it" / "log in before day 10" alerts.
+# It does NOT keep the PDI alive: only a login does (developer portal or instance UI).
+# AAP: "ServiceNow PDI watchdog", inventory homelab, credentials homelab-ssh + ServiceNow ITSM,
+# every 6 h. The probe runs on the store host; SN_* come from the credential (controller env).
+- name: ServiceNow PDI watchdog
+  hosts: all
+  gather_facts: false
+  vars_files:
+    - vars/defaults.yml
+  vars:
+    sn_host: "{{ lookup('ansible.builtin.env', 'SN_HOST') | regex_replace('/+$', '') }}"
+    sn_user: "{{ lookup('ansible.builtin.env', 'SN_USERNAME') }}"
+    sn_password: "{{ lookup('ansible.builtin.env', 'SN_PASSWORD') }}"
+  tasks:
+    - name: Only on the store host
+      ansible.builtin.meta: end_host
+      when: inventory_hostname != sn_store_host
+
+    - name: Inputs
+      ansible.builtin.assert:
+        that:
+          - sn_host | length > 0
+          - sn_user | length > 0
+        fail_msg: Attach the "ServiceNow ITSM" credential (SN_HOST, SN_USERNAME, SN_PASSWORD).
+        quiet: true
+
+    - name: Ask the instance for the last login of {{ sn_login_user }}
+      ansible.builtin.uri:
+        url: "{{ sn_host }}/api/now/table/sys_user?sysparm_query=user_name={{ sn_login_user | urlencode }}&sysparm_fields=last_login_time&sysparm_limit=1"
+        url_username: "{{ sn_user }}"
+        url_password: "{{ sn_password }}"
+        force_basic_auth: true
+        headers: {Accept: application/json}
+        follow_redirects: none
+        return_content: true
+        timeout: 60
+      register: sn_probe
+      failed_when: false
+      no_log: true
+
+    # up: JSON answer. hibernating: the PDI's wake-up page or a redirect to the developer site.
+    # auth_failed: 401/403, usually a reclaimed instance (svc_aap is gone with it).
+    - name: Classify
+      vars:
+        sn_code: "{{ sn_probe.status | default(-1) }}"
+      ansible.builtin.set_fact:
+        sn_state: >-
+          {{ 'up' if sn_code | int == 200 and sn_probe.json is defined
+             else 'hibernating' if sn_probe.content | default('') is search('(?i)hibernat')
+                                   or sn_probe.location | default('') is search('developer[.]servicenow[.]com')
+             else 'auth_failed' if sn_code | int in [401, 403]
+             else 'unreachable' if sn_code | int < 0
+             else 'error' }}
+        sn_last_login: >-
+          {{ ((sn_probe.json.result | default([{}]) + [{}]) | first).last_login_time | default('') }}
+
+    - name: Last login as epoch seconds (Table API values are UTC)
+      ansible.builtin.set_fact:
+        sn_last_login_ts: "{{ ((sn_last_login ~ '+0000') | to_datetime('%Y-%m-%d %H:%M:%S%z')).timestamp() | int }}"
+      when: sn_last_login | length > 0
+
+    - name: Metrics file
+      ansible.builtin.copy:
+        dest: "{{ sn_textfile_dir }}/servicenow_pdi.prom"
+        mode: "0644"
+        content: |
+          # HELP servicenow_pdi_state 1 for the PDI's current state (up, hibernating, auth_failed, unreachable, error).
+          # TYPE servicenow_pdi_state gauge
+          {% for s in ['up', 'hibernating', 'auth_failed', 'unreachable', 'error'] %}
+          servicenow_pdi_state{instance="{{ sn_host | urlsplit('hostname') }}",state="{{ s }}"} {{ 1 if s == sn_state else 0 }}
+          {% endfor %}
+          # HELP servicenow_pdi_http_status HTTP status of the last probe (-1: no connection).
+          # TYPE servicenow_pdi_http_status gauge
+          servicenow_pdi_http_status{instance="{{ sn_host | urlsplit('hostname') }}"} {{ sn_probe.status | default(-1) }}
+          # HELP servicenow_pdi_login_known 1 when the last login of the watched account could be read.
+          # TYPE servicenow_pdi_login_known gauge
+          servicenow_pdi_login_known{instance="{{ sn_host | urlsplit('hostname') }}",user="{{ sn_login_user }}"} {{ 1 if sn_last_login_ts is defined else 0 }}
+          {% if sn_last_login_ts is defined %}
+          # HELP servicenow_pdi_last_login_timestamp_seconds Last UI login of the watched account.
+          # TYPE servicenow_pdi_last_login_timestamp_seconds gauge
+          servicenow_pdi_last_login_timestamp_seconds{instance="{{ sn_host | urlsplit('hostname') }}",user="{{ sn_login_user }}"} {{ sn_last_login_ts }}
+          {% endif %}
+          # HELP servicenow_pdi_check_timestamp_seconds When the watchdog last ran.
+          # TYPE servicenow_pdi_check_timestamp_seconds gauge
+          servicenow_pdi_check_timestamp_seconds{instance="{{ sn_host | urlsplit('hostname') }}"} {{ now(utc=true).timestamp() | int }}
+      become: true
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: >-
+          {{ sn_host }}: {{ sn_state }} (HTTP {{ sn_probe.status | default(-1) }});
+          {{ sn_login_user }} last login:
+          {{ (sn_last_login ~ ' UTC, ' ~ ((now(utc=true).timestamp() - sn_last_login_ts | int) / 86400) | round(1) ~ ' days ago')
+             if sn_last_login_ts is defined else 'unknown' }}
