@@ -10,3 +10,4 @@ collections:
   - name: netbox.netbox
   - name: microsoft.ad
   - name: middleware_automation.keycloak
+  - name: servicenow.itsm
