@@ -16,29 +16,43 @@
       '{{ sn_change_template }}'. Create it in the PDI (see servicenow/README.md) or set sn_change_template.
     quiet: true
 
+# The Change Management API, called directly: servicenow.itsm.api's POST to this path
+# returns 400 "Requested URI does not represent any resource" (curl works).
 - name: Create the change (Change Management API)
-  servicenow.itsm.api:
-    api_path: "api/sn_change_rest/change/standard/{{ sn_change_tpl.record[0].sys_id }}"
-    action: post
-    data:
+  ansible.builtin.uri:
+    url: "{{ lookup('ansible.builtin.env', 'SN_HOST') | regex_replace('/+$', '') }}/api/sn_chg_rest/v1/change/standard/{{ sn_change_tpl.record[0].sys_id }}"
+    method: POST
+    url_username: "{{ lookup('ansible.builtin.env', 'SN_USERNAME') }}"
+    url_password: "{{ lookup('ansible.builtin.env', 'SN_PASSWORD') }}"
+    force_basic_auth: true
+    headers: {Accept: application/json}
+    body_format: json
+    body:
       short_description: "{{ sn_change_short_description[:160] }}"
       description: "{{ sn_change_description }}"
+    status_code: [200, 201]
   register: sn_change_new
 
-# sn_change_rest returns each field as {value, display_value}; the Table API returns plain values.
+# sn_chg_rest returns each field as {value, display_value}.
 - name: Change number and sys_id
   ansible.builtin.set_fact:
-    sn_change_sys_id: "{{ sn_change_new.record.sys_id.value | default(sn_change_new.record.sys_id) }}"
-    sn_change_number: "{{ sn_change_new.record.number.value | default(sn_change_new.record.number) }}"
+    sn_change_sys_id: "{{ sn_change_new.json.result.sys_id.value }}"
+    sn_change_number: "{{ sn_change_new.json.result.number.value }}"
 
-- name: Move to Implement
+# A new standard change starts in New (-5); the state model goes New -> Scheduled -> Implement.
+- name: Scheduled, then Implement
   servicenow.itsm.api:
     resource: change_request
     action: patch
     sys_id: "{{ sn_change_sys_id }}"
     data:
-      state: "-1"
-  register: sn_change_impl
+      state: "{{ item }}"
+  loop: ["-2", "-1"]
+  register: sn_change_steps
+
+- name: Last step
+  ansible.builtin.set_fact:
+    sn_change_impl: "{{ sn_change_steps.results[-1] }}"
 
 - name: It is in Implement
   ansible.builtin.assert:
