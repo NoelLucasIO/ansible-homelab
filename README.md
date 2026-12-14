@@ -2,8 +2,8 @@
 
 **Ansible content for my home lab, run from Ansible Automation Platform 2.7** with a custom
 execution environment (ansible-core 2.22). It covers VMs on KVM, the lab CA, identity, backups,
-load balancing, IPAM, security scanning and observability, and every piece reports to Prometheus,
-Loki and Grafana.
+load balancing, IPAM, security scanning, observability and ITSM, and every piece reports to
+Prometheus, Loki and Grafana. Alerts page through PagerDuty and open incidents in ServiceNow.
 
 [![ci](https://github.com/NoelLucasIO/ansible-homelab/actions/workflows/ci.yml/badge.svg)](https://github.com/NoelLucasIO/ansible-homelab/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/NoelLucasIO/ansible-homelab/badge)](https://scorecard.dev/viewer/?uri=github.com/NoelLucasIO/ansible-homelab)
@@ -66,6 +66,15 @@ flowchart LR
   OPN --- CS["CrowdSec LAPI"]
 
   VMs1 & VMs2 & Pods --> OBS["📊 Prometheus · Loki · Grafana · Splunk"]
+
+  subgraph Alerting["Alerting & ITSM"]
+    AM["🔔 Alertmanager"] -->|page · ticket| PD["PagerDuty"]
+    AM -->|dead man's switch| HC["healthchecks.io"]
+    AM -->|event stream| EDA["⚡ Event-Driven Ansible"]
+    EDA -->|incidents open & resolve| SNOW["☁️ ServiceNow PDI<br/>ITSM · CMDB"]
+  end
+  OBS --> AM
+  AAP -.->|change gates · CMDB sync from NetBox| SNOW
 ```
 
 ---
@@ -118,6 +127,12 @@ Every directory has its own README with the details: surveys, variables and the 
 | [`nut/`](nut/README.md) | NUT on hosts with a UPS on USB: guests then host shut down cleanly at 50 % battery, killpower for auto power-on, metrics and alerts |
 | [`tideline/`](tideline/README.md) | Every pending update in one Grafana dashboard: packages, containers, firmware, appliances, with advisories |
 | [`grafana/`](grafana/README.md) | Lab Grafana as code: the shared Loki datasource, read-only lab dashboards (Lab health home, Keycloak, Frigate...), Q-Feeds alert, nightly drift check against git |
+| [`alertmanager/`](alertmanager/README.md) | The lab's Alertmanager as a Quadlet: PagerDuty page/ticket, a healthchecks.io dead man's switch and ServiceNow incidents; config and every route checked with amtool before it goes live |
+
+### 🎫 ITSM
+| Path | What it does |
+|---|---|
+| [`servicenow/`](servicenow/README.md) | AAP ↔ ServiceNow (developer instance): alerts become incidents and resolve themselves through Event-Driven Ansible, jobs gated by standard changes, NetBox devices and VMs synced to the CMDB, and a watchdog that warns before the instance is reclaimed |
 
 ### 🧠 AI & knowledge
 | Path | What it does |
@@ -162,8 +177,8 @@ ansible-playbook -i inventory.yml playbooks/provision.yml \
 ```
 
 CLI runs need these collections from `ci/requirements.yml`: ansible.posix, community.general,
-containers.podman, community.crypto, ansible.windows, microsoft.ad, netbox.netbox and
-middleware_automation.keycloak. `ipam-vm/`
+containers.podman, community.crypto, ansible.windows, microsoft.ad, netbox.netbox,
+middleware_automation.keycloak and servicenow.itsm. `ipam-vm/`
 needs `ansible.windows` only for Windows guests.
 
 Each area has an `ansible.cfg` that turns on SSH pipelining. That also stops the "junk after the
