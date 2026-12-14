@@ -10,8 +10,8 @@
 # The playbook downloads rhino-kvm-build.py at this commit and checks its SHA-256, so a
 # change upstream never reaches a build until both values here are updated together.
 rhino_tool_raw: https://raw.githubusercontent.com/NoelLucasIO/Utilities
-rhino_tool_version: 07f1fd550e4822a84b4b27aa70e94f74a9c92b8f   # full commit SHA, never a branch
-rhino_tool_sha256: 9166612d6c0d11ac1846ce22b67e8f0320ce5bc39da4e043f8d496e7fa2d2d11
+rhino_tool_version: e1313b2f95e49f25316aa26bf48136dcfb1d46bb   # full commit SHA, never a branch
+rhino_tool_sha256: 33357a95d5060a0944ea91e09773332f1059d2b232808bd159b135a8c3ec4302
 rhino_tool_dir: /opt/rhino-kvm-build          # script + overlay-4.4.1 link, on the hypervisor
 
 # --- Where the VM is built (per-host paths go in host_vars) ----------------------------
@@ -20,8 +20,8 @@ rhino_iso: /var/lib/libvirt/images/iso/rhino-4.4.1.iso         # installer ISO, 
 # vm-*.jar and rhino.override, extracted from the 3.2 demo OVF's /vm-3.2.0.32.tgz (Hitachi
 # Vantara files, never committed). See the Utilities rhino-kvm-build README.
 rhino_overlay_dir: /var/lib/libvirt/images/rhino-overlay-4.4.1
-rhino_disk_dir: /var/lib/libvirt/images       # each VM gets <dir>/<name>/: OS + DB disks, ISO copy, answers, log
-rhino_data_dir: ""                            # data disks (data0.qcow2...); blank = the VM's own directory
+rhino_disk_dir: /var/lib/libvirt/images       # each VM gets <dir>/<name>/: OS + DB disks (SSD/flash if you can), ISO copy, answers, log
+rhino_data_dir: ""                            # data disks (<name>-data0.qcow2...); bulk storage is fine, may be shared by VMs; blank = the VM's own directory
 # Packages that provide virsh, virt-install, virt-xml, virt-customize, qemu-img, xorriso, ping.
 rhino_hypervisor_packages:
   RedHat: [libvirt-client, virt-install, guestfs-tools, qemu-img, xorriso, iputils]
