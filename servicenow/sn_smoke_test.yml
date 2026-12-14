@@ -1,0 +1,12 @@
+- name: ServiceNow PDI smoke test
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Read one incident
+      servicenow.itsm.incident_info:
+        number: INC0000060
+      register: inc
+
+    - name: Show it
+      ansible.builtin.debug:
+        msg: "{{ inc.records[0].number }} | {{ inc.records[0].state }} | {{ inc.records[0].short_description }}"
