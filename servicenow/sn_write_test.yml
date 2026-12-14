@@ -18,15 +18,17 @@
       ansible.builtin.debug:
         msg: "Created {{ created.record.number }} (sys_id {{ created.record.sys_id }})"
 
-    - name: Resolve it
-      servicenow.itsm.incident:
-        number: "{{ created.record.number }}"
-        state: resolved
-        close_notes: "Automated write test; resolved by AAP."
-        other:
+    - name: Resolve it (raw Table API, no choice mapping)
+      servicenow.itsm.api:
+        resource: incident
+        action: patch
+        sys_id: "{{ created.record.sys_id }}"
+        data:
+          state: "6"
           close_code: "Resolved by caller"
+          close_notes: "Automated write test; resolved by AAP."
       register: resolved
 
     - name: Show final state
       ansible.builtin.debug:
-        msg: "{{ resolved.record.number }} -> {{ resolved.record.state }}"
+        msg: "{{ resolved.record.number }} -> state {{ resolved.record.state }} / {{ resolved.record.close_code }}"
