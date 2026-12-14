@@ -27,7 +27,7 @@
     grafana_secrets_type: Grafana secrets
     grafana_aap_host: "{{ grafana_host }}"
     grafana_drift_schedule: "DTSTART;TZID=America/New_York:20261213T032300 RRULE:FREQ=DAILY;INTERVAL=1"   # 03:23 nightly
-    grafana_site_keys: [grafana_owner, grafana_provisioning, grafana_prom_config_dir, grafana_domain, grafana_site_vhost,
+    grafana_site_keys: [grafana_host, grafana_owner, grafana_provisioning, grafana_prom_config_dir, grafana_domain, grafana_site_vhost,
                         grafana_podman_host, grafana_workstation, grafana_lan_host_ip, grafana_wan_primary, grafana_wan_backup,
                         grafana_qbt_ip, grafana_qbt_host_ip, grafana_qbt_port, grafana_kea_pool_size,
                         grafana_qfeeds_out_rule, grafana_qfeeds_in_rule, grafana_crowdsec_in_rules, grafana_crowdsec_out_rules]
@@ -185,4 +185,5 @@
           name: Grafana drift check nightly
           rrule: "{{ grafana_drift_schedule }}"
           enabled: true
+          extra_data: {grafana_host: "{{ grafana_aap_host }}"}   # the survey's required answer
       changed_when: true
