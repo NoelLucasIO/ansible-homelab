@@ -29,16 +29,22 @@ sn_alert_severity_map:            # Alertmanager severity -> incident impact/urg
 # --- NetBox -> CMDB ---------------------------------------------------------------------
 sn_cmdb_correlation_prefix: "netbox:"
 sn_cmdb_retire_missing: true      # CIs whose NetBox object is gone -> install_status Retired
-sn_cmdb_device_class_by_role:     # NetBox device role slug -> CMDB class (others: default)
+# Class, decided in this order: platform slug (regex -> class), then role, then the default.
+# NetBox objects without a platform fall through to their role.
+sn_cmdb_class_by_platform:
+  windows: cmdb_ci_win_server
+  esxi|vmware: cmdb_ci_esx_server
+  fedora|redhat|rhel|centos|rocky|alma|debian|arch|cachy|linux|proxmox: cmdb_ci_linux_server
+sn_cmdb_class_by_role:            # NetBox role slug -> CMDB class
   server: cmdb_ci_linux_server
   hypervisor: cmdb_ci_linux_server
   workstation: cmdb_ci_computer
   switch: cmdb_ci_netgear
   router: cmdb_ci_netgear
   firewall: cmdb_ci_netgear
-sn_cmdb_device_class_default: cmdb_ci_hardware
-sn_cmdb_vm_class: cmdb_ci_linux_server
-sn_cmdb_windows_class: cmdb_ci_win_server   # platform slug contains "windows"
+  camera: cmdb_ci_hardware
+sn_cmdb_class_default: cmdb_ci_server   # OS unknown (e.g. role Appliance, no platform)
+sn_cmdb_reclassify: true          # a CI whose class no longer matches is deleted and recreated
 sn_cmdb_status_map:               # NetBox status -> CMDB install_status
   active: "1"                     # Installed
   planned: "4"                    # Pending install

@@ -2,7 +2,8 @@
 # NetBox (source of truth) -> ServiceNow CMDB. One CI per NetBox device and VM, keyed by
 # correlation_id "netbox:device:<id>" / "netbox:vm:<id>", so renames update the same CI.
 # Creates missing CIs, updates changed ones, and marks CIs whose NetBox object is gone as
-# Retired (sn_cmdb_retire_missing). The class is chosen once, at create time.
+# Retired (sn_cmdb_retire_missing). A CI whose class no longer matches (platform or role
+# changed in NetBox) is deleted and recreated in the right class (sn_cmdb_reclassify).
 # AAP: "ServiceNow CMDB sync (NetBox)", credentials homelab-netbox-api + ServiceNow ITSM, daily.
 # svc_aap needs CMDB write access (cmdb_inst_admin) in addition to itil.
 - name: NetBox to ServiceNow CMDB
@@ -47,9 +48,11 @@
           {%- for o in res.json.results if o.name -%}
           {%- set plat = (o.platform or {}).slug | default('') -%}
           {%- set role = (o.role or {}).slug | default('') -%}
-          {%- if 'windows' in plat -%}{%- set cls = sn_cmdb_windows_class -%}
-          {%- elif kind == 'vm' -%}{%- set cls = sn_cmdb_vm_class -%}
-          {%- else -%}{%- set cls = sn_cmdb_device_class_by_role.get(role, sn_cmdb_device_class_default) -%}{%- endif -%}
+          {%- set ns2 = namespace(cls='') -%}
+          {%- for pat, c in sn_cmdb_class_by_platform.items() if plat and not ns2.cls and plat is search(pat) -%}
+          {%- set ns2.cls = c -%}
+          {%- endfor -%}
+          {%- set cls = ns2.cls or sn_cmdb_class_by_role.get(role, sn_cmdb_class_default) -%}
           {%- set ci = {
                 'correlation_id': sn_cmdb_correlation_prefix ~ kind ~ ':' ~ o.id,
                 'sys_class_name': cls,
@@ -83,6 +86,30 @@
         sn_have: "{{ sn_cis.record | items2dict(key_name='correlation_id', value_name='sys_id') }}"
         sn_have_rec: "{{ dict(sn_cis.record | map(attribute='correlation_id') | zip(sn_cis.record)) }}"
         sn_cmp: [name, ip_address, serial_number, install_status, short_description]
+
+    - name: CIs in the wrong class
+      ansible.builtin.set_fact:
+        sn_wrong_class: >-
+          {%- set ns = namespace(out=[]) -%}
+          {%- for ci in sn_cmdb_wanted if ci.correlation_id in sn_have
+              and sn_have_rec[ci.correlation_id].sys_class_name != ci.sys_class_name -%}
+          {%- set ns.out = ns.out + [ci] -%}
+          {%- endfor -%}
+          {{ ns.out if sn_cmdb_reclassify | bool else [] }}
+
+    - name: Delete CIs whose class changed
+      servicenow.itsm.api:
+        resource: "{{ sn_have_rec[item.correlation_id].sys_class_name }}"
+        action: delete
+        sys_id: "{{ sn_have[item.correlation_id] }}"
+      loop: "{{ sn_wrong_class }}"
+      loop_control:
+        label: "{{ item.name }}: {{ sn_have_rec[item.correlation_id].sys_class_name }} -> {{ item.sys_class_name }}"
+      register: sn_deleted
+
+    - name: Forget deleted CIs
+      ansible.builtin.set_fact:
+        sn_have: "{{ sn_have | dict2items | rejectattr('key', 'in', sn_wrong_class | map(attribute='correlation_id') | list) | items2dict }}"
 
     - name: Create
       servicenow.itsm.api:
