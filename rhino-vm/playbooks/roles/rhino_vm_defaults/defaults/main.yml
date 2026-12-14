@@ -24,7 +24,7 @@ rhino_disk_dir: /var/lib/libvirt/images       # each VM gets <dir>/<name>/: OS +
 rhino_data_dir: ""                            # data disks (<name>-data0.qcow2...); bulk storage is fine, may be shared by VMs; blank = the VM's own directory
 # Packages that provide virsh, virt-install, virt-xml, virt-customize, qemu-img, xorriso, ping.
 rhino_hypervisor_packages:
-  RedHat: [libvirt-client, virt-install, guestfs-tools, qemu-img, xorriso, iputils]
+  RedHat: [libvirt-client, virt-install, guestfs-tools, qemu-img, xorriso, iputils, policycoreutils-python-utils]
   Archlinux: [libvirt, virt-install, guestfs-tools, qemu-img, libisoburn, iputils]
   Debian: [libvirt-clients, virtinst, guestfs-tools, qemu-utils, xorriso, iputils-ping]
   default: [virt-install, guestfs-tools, xorriso]
@@ -37,8 +37,8 @@ rhino_data_count: 3                           # protection class on a VM is RS 2
 rhino_data_gb: 100                            # each, thin
 
 # --- Identity ------------------------------------------------------------------------
-rhino_name: rhino-lab                         # libvirt name
-rhino_hostname: ""                            # blank = the name without dashes
+rhino_name: rhino-lab                         # libvirt name (capitals allowed); hostname is its lowercase
+rhino_hostname: ""                            # blank = the name in lowercase, without dashes
 rhino_fqdn: rhino.example.com                 # node domain = S3 base name; needs a wildcard A *.<fqdn> -> access VIP
 rhino_serial: LABV000000001                   # four capitals + nine digits (the UI wizard's format)
 

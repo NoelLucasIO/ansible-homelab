@@ -27,7 +27,10 @@ runs the script with `--config … --yes`. The Utilities README explains how the
    - **resume**: the domain exists and "Start at" is `customize`, `genesis` or `finish`.
 2. **Builder**: `rhino-kvm-build.py` at `rhino_tool_version` into `/opt/rhino-kvm-build`, verified against
    `rhino_tool_sha256`, with `overlay-4.4.1` linked to `rhino_overlay_dir`.
-3. **Build**: an owner marker and the answers file go into `<rhino_disk_dir>/<name>/`, then the script
+3. **Build**: the data-disk directory is created and, on SELinux hosts, labelled `virt_image_t` (a
+   persistent file-context rule plus `restorecon`), so it can sit anywhere, for example on a RAID volume
+   while the OS and DB disks stay on SSD. An owner marker and the answers file go into
+   `<rhino_disk_dir>/<name>/`, then the script
    runs as root (async, up to `rhino_build_timeout`). It installs from the ISO over the serial console,
    customizes the disk offline, adds the DB and data disks, runs genesis, waits for the UI and, if asked,
    takes a `clean-install` snapshot. Everything it prints goes to `<rhino_disk_dir>/<name>/rhino-kvm-build.log`.
@@ -74,7 +77,7 @@ survey uses the same tasks.
 | Warning | "This VM is ONLY for NON-PRODUCTION DEV USE": the one choice must be picked on every launch |
 | Placement and lifecycle | hypervisor, start at (install / customize / genesis / finish), replace existing, snapshot before the wizard |
 | Sizing | vCPUs (≥4), RAM GiB (≥8), DB disk GiB, data disks (≥3) and their size, data disk directory, ISO path, overlay directory |
-| Identity | VM name, short hostname, node domain (FQDN), serial (`LABV000000001` format) |
+| Identity | VM name (capitals allowed), short hostname (blank = the name in lowercase), node domain (FQDN), serial (`LABV000000001` format) |
 | Networks | bridges for access, management and interconnect; access IP/prefix, gateway, VIP and module-2 placeholders; management IP/prefix, gateway and placeholder; interconnect IP/prefix, gateway, database VIP and placeholder; BMC IP/prefix |
 | DNS and time | DNS servers, NTP servers, time zone |
 

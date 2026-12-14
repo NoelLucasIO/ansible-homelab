@@ -11,7 +11,7 @@
 - name: Check inputs
   ansible.builtin.assert:
     that:
-      - rhino_name is match('^[a-z][a-z0-9-]{0,62}$')
+      - rhino_name is match('^[A-Za-z][A-Za-z0-9-]{0,62}$')
       - rhino_hostname | length == 0 or rhino_hostname is match('^[a-z0-9-]{1,63}$')
       - rhino_serial is match('^[A-Z]{4}[0-9]{9}$')
       - rhino_vcpus | int >= 4
@@ -28,7 +28,7 @@
       - rhino_bmc is match(rhino_cidr_re)
       - (rhino_disk_dir | string) is match('^/.+')
     fail_msg: >-
-      Check the survey: lowercase name; serial like LABV000000001; at least 4 vCPU, 8 GiB RAM,
+      Check the survey: name of letters, digits and dashes; serial like LABV000000001; at least 4 vCPU, 8 GiB RAM,
       20 GiB DB disk, 3-16 data disks of 20+ GiB; addresses as IP/prefix; a lowercase FQDN.
       The builder checks subnets, gateways and duplicate addresses itself.
   vars:
@@ -67,7 +67,7 @@
       ntp: "{{ rhino_ntp | regex_replace('\\s+', '') }}"
       timezone: "{{ rhino_timezone }}"
       fqdn: "{{ rhino_fqdn | lower }}"
-      hostname: "{{ rhino_hostname if rhino_hostname | length > 0 else rhino_name | replace('-', '') }}"
+      hostname: "{{ rhino_hostname if rhino_hostname | length > 0 else rhino_name | lower | replace('-', '') }}"
       serial: "{{ rhino_serial }}"
       snapshot: "{{ rhino_snapshot | bool }}"
 

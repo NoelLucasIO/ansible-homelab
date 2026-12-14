@@ -10,6 +10,34 @@
     group: root
     mode: "0755"
 
+- name: Data-disk directory
+  ansible.builtin.file:
+    path: "{{ rhino_answers.data_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: SELinux enabled?
+  ansible.builtin.command: selinuxenabled
+  register: rhino_selinux
+  changed_when: false
+  failed_when: false
+
+- name: Data-disk directory labelled for VM images (QEMU cannot open unlabelled files)
+  when:
+    - rhino_selinux.rc == 0
+    - not rhino_answers.data_dir.startswith('/var/lib/libvirt/images')
+  block:
+    - name: File context rule for {{ rhino_answers.data_dir }}
+      community.general.sefcontext:
+        target: "{{ rhino_answers.data_dir | regex_replace('/+$', '') }}(/.*)?"
+        setype: virt_image_t
+        state: present
+
+    - name: Apply it
+      ansible.builtin.command: restorecon -Rv {{ rhino_answers.data_dir | quote }}
+      register: rhino_restorecon
+      changed_when: rhino_restorecon.stdout | length > 0
+
 - name: Owner marker (destroy and replace only touch VMs that carry it)
   ansible.builtin.copy:
     dest: "{{ rhino_pool }}/{{ rhino_owner_marker }}"
