@@ -6,7 +6,10 @@
 #             the deployment server pushes the inputs/outputs apps (same as fedora/workstation)
 #
 # Target hosts in the 'log_agents' inventory group. fedora (runs the stack) and the
-# workstation (hand-tuned Codex/LLM pipeline) are deliberately NOT in that group.
+# workstation (hand-tuned Codex/LLM pipeline) are deliberately NOT in that group: they run
+# their own rootless, user-level Alloy quadlets. The second play keeps those on the same
+# alloy_image (Image= line only, config validated first) on the hosts in 'alloy_user_hosts'
+# (default: the inventory group 'alloy_user'; e.g. -e alloy_user_hosts=fedora.example.com,ws.example.com).
 #
 # Survey / extra vars:
 #   splunk_uf_url              download URL of the UF .tgz (Linux x86_64) - required for UF
@@ -270,3 +273,46 @@
           {{ ['Grafana -> Explore -> Loki: {host="' ~ ansible_facts['nodename'] ~ '", job="journal"}']
              + (['Splunk -> Settings -> Agent management: ' ~ inventory_hostname ~ ' should check in within a minute']
                 if (install_splunk_uf | bool and not (splunk_enterprise.stat.exists | default(false))) else []) }}
+
+- name: Keep user-level Alloy quadlets on alloy_image
+  hosts: "{{ alloy_user_hosts | default('alloy_user') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - observability_agents_defaults
+  tasks:
+    - name: User-level Alloy
+      when: install_alloy | bool
+      block:
+        - name: Read local accounts
+          ansible.builtin.getent:
+            database: passwd
+
+        - name: Look for user-level Alloy quadlets
+          ansible.builtin.stat:
+            path: "{{ item.value[4] }}/.config/containers/systemd/alloy.container"
+          loop: "{{ ansible_facts['getent_passwd'] | dict2items | selectattr('value.4', 'match', '^/(var/)?home/') | list }}"
+          loop_control:
+            label: "{{ item.key }}"
+          register: alloy_user_quadlets
+
+        - name: Found any?
+          ansible.builtin.assert:
+            that: alloy_user_found | length > 0
+            fail_msg: "{{ inventory_hostname }} has no ~/.config/containers/systemd/alloy.container under /home or /var/home."
+            quiet: true
+          vars:
+            alloy_user_found: "{{ alloy_user_quadlets.results | selectattr('stat.exists') | list }}"
+
+        - name: Update each one
+          ansible.builtin.include_tasks: tasks/alloy_user_quadlet.yml
+          loop: "{{ alloy_user_quadlets.results | selectattr('stat.exists') | list }}"
+          loop_control:
+            loop_var: alloy_uq_r
+            label: "{{ alloy_uq_r.item.key }}"
+          vars:
+            alloy_uq:
+              user: "{{ alloy_uq_r.item.key }}"
+              uid: "{{ alloy_uq_r.item.value[1] }}"
+              home: "{{ alloy_uq_r.item.value[4] }}"
+              path: "{{ alloy_uq_r.stat.path }}"

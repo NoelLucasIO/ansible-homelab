@@ -1,0 +1,76 @@
+---
+# One user's rootless Alloy quadlet (alloy_uq: {user, home, uid, path}): move its Image= to
+# alloy_image. Only the Image= line changes; the rest of the hand-written quadlet is left alone.
+# Order: pull, validate every *.alloy file with the new image ('alloy fmt'), edit, restart,
+# wait for /-/ready. A config the new image rejects stops here, before the edit.
+- name: Read the quadlet
+  ansible.builtin.slurp:
+    src: "{{ alloy_uq.path }}"
+  register: alloy_uq_raw
+
+- name: Parse the quadlet
+  ansible.builtin.set_fact:
+    alloy_uq_image: "{{ alloy_uq_text | regex_findall('(?m)^Image=(\\S+)') | first | default('') }}"
+    # host side of the volume mounted at /etc/alloy, %h expanded
+    alloy_uq_confdir: >-
+      {{ (alloy_uq_text | regex_findall('(?m)^Volume=([^:\s]+):/etc/alloy(?::\S*)?\s*$') | first | default(''))
+         | replace('%h', alloy_uq.home) }}
+    alloy_uq_listen: "{{ alloy_uq_text | regex_findall('--server\\.http\\.listen-addr=(\\S+)') | first | default('127.0.0.1:12345') }}"
+  vars:
+    alloy_uq_text: "{{ alloy_uq_raw.content | b64decode }}"
+
+- name: Update the user's Alloy when its image differs
+  when: alloy_uq_image != alloy_image
+  become: true
+  become_user: "{{ alloy_uq.user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ alloy_uq.uid }}"
+  block:
+    - name: Pull the new image
+      containers.podman.podman_image:
+        name: "{{ alloy_image }}"
+
+    - name: Validate the config with the new image (alloy fmt on each *.alloy)
+      ansible.builtin.shell:
+        cmd: >-
+          set -e; n=0; for f in {{ alloy_uq_confdir | quote }}/*.alloy; do [ -e "$f" ] || continue; n=$((n+1));
+          podman run --rm --security-opt label=disable -v {{ alloy_uq_confdir | quote }}:/etc/alloy:ro
+          {{ alloy_image | quote }} fmt "/etc/alloy/$(basename "$f")" > /dev/null; done; echo "$n"
+        executable: /bin/bash
+        chdir: "{{ alloy_uq.home }}"
+      register: alloy_uq_fmt
+      changed_when: false
+      when: alloy_uq_confdir | trim | length > 0
+
+    - name: Config checked?
+      ansible.builtin.debug:
+        msg: >-
+          {{ ('validated ' ~ alloy_uq_fmt.stdout ~ ' file(s) in ' ~ alloy_uq_confdir)
+             if alloy_uq_confdir | trim | length > 0 else
+             'no Volume=...:/etc/alloy in the quadlet: config not validated, relying on the ready check' }}
+
+    - name: Set Image= in the quadlet
+      ansible.builtin.lineinfile:
+        path: "{{ alloy_uq.path }}"
+        regexp: '^Image='
+        line: "Image={{ alloy_image }}"
+
+    - name: Restart the user's alloy.service
+      ansible.builtin.systemd_service:
+        name: alloy.service
+        scope: user
+        state: restarted
+        daemon_reload: true
+
+    - name: Wait for Alloy to report ready
+      ansible.builtin.uri:
+        url: "http://{{ alloy_uq_listen }}/-/ready"
+        status_code: 200
+      register: alloy_uq_ready
+      retries: 12
+      delay: 5
+      until: alloy_uq_ready.status == 200
+
+- name: Result
+  ansible.builtin.debug:
+    msg: "{{ alloy_uq.path }}: {{ 'already on ' ~ alloy_image if alloy_uq_image == alloy_image else alloy_uq_image ~ ' -> ' ~ alloy_image }}"
