@@ -22,7 +22,9 @@ sn_alert_caller: abel.tuter       # demo user; any sys_user user_name
 sn_alert_correlation_prefix: "alertmanager:"
 sn_alert_close_code: Resolved by caller   # a raw incident close_code value (see README)
 sn_alert_severity_map:            # Alertmanager severity -> incident impact/urgency
-  critical: {impact: high, urgency: high}
+  page: {impact: high, urgency: high}        # sre-lab SLO alerts
+  ticket: {impact: medium, urgency: medium}
+  critical: {impact: high, urgency: high}    # lab rules (nut, tideline, ...)
   warning: {impact: medium, urgency: medium}
   info: {impact: low, urgency: low}
 

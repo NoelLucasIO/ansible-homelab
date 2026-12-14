@@ -1,0 +1,97 @@
+# {{ ansible_managed }}
+# ansible-homelab alertmanager/ (playbooks/deploy.yml checks it with amtool before installing).
+#   Watchdog                          -> healthchecks.io ping every minute (external dead man's switch)
+#   page|ticket|critical|warning      -> ServiceNow PDI incident (AAP EDA event stream), then on:
+#   severity=page                     -> PagerDuty page service, severity critical
+#   severity=ticket, anything else    -> PagerDuty ticket service (low urgency)
+#   info / none                       -> nowhere
+# Routing keys, the ping URL and the event stream URL/password are Podman secrets mounted as files.
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: pagerduty-ticket
+  group_by: [alertname, sloth_slo, instance, severity]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers: ['alertname="Watchdog"']
+      receiver: heartbeat
+      group_wait: 0s
+      group_interval: 1m
+      repeat_interval: 1m
+    # continue: true so the routes below still page/ticket. The PDI's own watchdog alerts carry
+    # servicenow="skip" (they're about the PDI being down or asleep).
+    - matchers: ['severity=~"{{ alertmanager_servicenow_severities }}"', 'servicenow!="skip"']
+      receiver: servicenow
+      continue: true
+    - matchers: ['severity="page"']
+      receiver: pagerduty-page
+      repeat_interval: 1h
+    - matchers: ['severity="ticket"']
+      receiver: pagerduty-ticket
+      repeat_interval: 24h
+    - matchers: ['severity=~"info|none"']
+      receiver: blackhole
+    # Explicit catch-all: once the continue route has matched, the root receiver no longer
+    # applies, so without this critical/warning alerts would reach ServiceNow only.
+    - receiver: pagerduty-ticket
+
+inhibit_rules:
+  # A page already covers the same SLO: drop its ticket.
+  - source_matchers: ['severity="page"']
+    target_matchers: ['severity="ticket"']
+    equal: [alertname, sloth_slo, instance]
+
+receivers:
+  - name: pagerduty-page
+    pagerduty_configs:
+      - routing_key_file: /run/secrets/pagerduty-routing-key
+        client: Lab Alertmanager (Grafana)
+        client_url: {{ alertmanager_pagerduty_client_url }}
+        severity: critical
+{% raw %}
+        description: '{{ .CommonLabels.alertname }}: {{ .CommonAnnotations.summary }}'
+        links:
+          - href: '{{ .CommonAnnotations.runbook_url }}'
+            text: Runbook
+        details:
+          slo: '{{ .CommonLabels.sloth_slo }}'
+          instance: '{{ .CommonLabels.instance }}'
+          severity: '{{ .CommonLabels.severity }}'
+          firing: '{{ .Alerts.Firing | len }}'
+{% endraw %}
+  - name: pagerduty-ticket
+    pagerduty_configs:
+      - routing_key_file: /run/secrets/pagerduty-ticket-routing-key
+        client: Lab Alertmanager (Grafana)
+        client_url: {{ alertmanager_pagerduty_client_url }}
+        severity: warning
+{% raw %}
+        description: '{{ .CommonLabels.alertname }}: {{ .CommonAnnotations.summary }}'
+        links:
+          - href: '{{ .CommonAnnotations.runbook_url }}'
+            text: Runbook
+        details:
+          slo: '{{ .CommonLabels.sloth_slo }}'
+          instance: '{{ .CommonLabels.instance }}'
+          severity: '{{ .CommonLabels.severity }}'
+          firing: '{{ .Alerts.Firing | len }}'
+{% endraw %}
+  - name: heartbeat
+    webhook_configs:
+      - url_file: /run/secrets/healthchecks-watchdog-url
+        send_resolved: false
+        max_alerts: 1
+        timeout: 10s
+  - name: servicenow
+    webhook_configs:
+      - url_file: /run/secrets/servicenow-eda-url
+        send_resolved: true
+        timeout: 30s
+        http_config:
+          basic_auth:
+            username: {{ alertmanager_servicenow_user }}
+            password_file: /run/secrets/servicenow-eda-password
+  - name: blackhole

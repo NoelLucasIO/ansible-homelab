@@ -1,0 +1,82 @@
+---
+# Brings AAP in line with alertmanager/ (controller API, built-in modules only). Safe to rerun.
+#   * job template "Alertmanager deploy" on inventory "homelab" with credential "homelab-ssh"
+#   ansible-playbook alertmanager/playbooks/aap-setup.yml -e @hcp-vm/aap.local.yml
+- name: AAP setup for alertmanager
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    aap_api: "{{ aap_url }}/api/controller/v2"
+    aap_project: ansible-homelab
+    aap_ee: homelab-ee-next
+    am_template: Alertmanager deploy
+  module_defaults:
+    ansible.builtin.uri:
+      headers: "{{ {'Authorization': 'Bearer ' ~ aap_token} if aap_token | default('') | length > 0 else omit }}"
+      user: "{{ omit if aap_token | default('') | length > 0 else aap_user }}"
+      password: "{{ omit if aap_token | default('') | length > 0 else aap_password }}"
+      force_basic_auth: "{{ aap_token | default('') | length == 0 }}"
+      validate_certs: "{{ aap_validate_certs | default(false) }}"
+      body_format: json
+      return_content: true
+      status_code: [200, 201, 202, 204]
+  tasks:
+    - name: Lookups
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/{{ item.kind }}/?name={{ item.name | urlencode }}"
+      loop:
+        - {kind: projects, name: "{{ aap_project }}"}
+        - {kind: inventories, name: homelab}
+        - {kind: credentials, name: homelab-ssh}
+        - {kind: execution_environments, name: "{{ aap_ee }}"}
+        - {kind: job_templates, name: "{{ am_template }}"}
+      loop_control:
+        label: "{{ item.kind }}"
+      register: am_q
+      failed_when: am_q.json.count != 1 and item.kind != 'job_templates'
+
+    - name: Ids
+      ansible.builtin.set_fact:
+        am_ids: "{{ dict(am_q.results | map(attribute='item.kind') | zip(am_q.results | map(attribute='json.results'))) }}"
+
+    - name: Sync the project
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/projects/{{ am_ids.projects[0].id }}/update/"
+        method: POST
+      register: am_sync
+      changed_when: true
+
+    - name: Wait for the sync
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/project_updates/{{ am_sync.json.id }}/"
+      register: am_sync_job
+      until: am_sync_job.json.status in ['successful', 'failed', 'error', 'canceled']
+      retries: 60
+      delay: 5
+      failed_when: am_sync_job.json.status != 'successful'
+
+    - name: Create or update {{ am_template }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/job_templates/{{ (am_ids.job_templates[0].id ~ '/') if am_ids.job_templates else '' }}"
+        method: "{{ 'PATCH' if am_ids.job_templates else 'POST' }}"
+        body:
+          name: "{{ am_template }}"
+          description: "Alertmanager Quadlet + config (amtool-checked): PagerDuty, heartbeat, ServiceNow"
+          job_type: run
+          project: "{{ am_ids.projects[0].id }}"
+          inventory: "{{ am_ids.inventories[0].id }}"
+          playbook: alertmanager/playbooks/deploy.yml
+          execution_environment: "{{ am_ids.execution_environments[0].id }}"
+          become_enabled: false
+          timeout: 900
+      register: am_jt
+      changed_when: true
+
+    - name: Attach homelab-ssh
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/job_templates/{{ am_jt.json.id }}/credentials/"
+        method: POST
+        body: {id: "{{ am_ids.credentials[0].id }}"}
+        status_code: [204, 400]
+      changed_when: false

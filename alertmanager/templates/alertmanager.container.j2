@@ -1,0 +1,39 @@
+# {{ ansible_managed }}
+# ~/.config/containers/systemd/alertmanager.container (rootless, linger). ansible-homelab alertmanager/.
+[Unit]
+Description=Alertmanager
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=alertmanager
+Image={{ alertmanager_image }}
+# Host network: Prometheus (host network) reaches it on {{ alertmanager_listen }}.
+Network=host
+# Single instance: no gossip cluster.
+Exec=--config.file=/etc/alertmanager/alertmanager.yml --storage.path=/alertmanager --web.listen-address={{ alertmanager_listen }} --cluster.listen-address=
+# The directory, not the file: a single-file bind mount keeps the old inode when the file is
+# replaced, so a reload would silently keep the old config.
+Volume={{ alertmanager_config_dir }}:/etc/alertmanager:ro,Z
+# Silences and notification log survive restarts; :U gives the directory to the container's user.
+Volume={{ alertmanager_data_dir }}:/alertmanager:Z,U
+{% for s in alertmanager_secrets %}
+Secret={{ s }},type=mount,uid=65534,mode=0400
+{% endfor %}
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=ALL
+HealthCmd=["wget", "-q", "-O", "/dev/null", "http://{{ alertmanager_listen }}/-/healthy"]
+HealthInterval=60s
+HealthStartPeriod=20s
+HealthOnFailure=kill
+
+[Service]
+{% if alertmanager_mountpoint | length > 0 %}
+ExecStartPre=/usr/bin/mountpoint -q {{ alertmanager_mountpoint }}
+{% endif %}
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

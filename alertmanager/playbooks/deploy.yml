@@ -1,0 +1,157 @@
+---
+# Alertmanager on the Prometheus host as a rootless Quadlet. Renders the config into a staging
+# directory, checks it with amtool (check-config + the routing assertions in
+# alertmanager_route_tests, with the real secrets mounted), and only then installs it.
+# Quadlet change -> daemon-reload + restart; config-only change -> hot reload.
+# AAP: "Alertmanager deploy" (inventory homelab, credential homelab-ssh).
+#   CLI: ansible-playbook alertmanager/playbooks/deploy.yml -i inventory.yml -e @site-vars.yml -K
+- name: Alertmanager
+  hosts: all
+  gather_facts: false
+  roles:
+    - alertmanager
+  tasks:
+    - name: Only on the Prometheus host
+      ansible.builtin.meta: end_host
+      when: inventory_hostname != alertmanager_host
+
+    - name: Inputs
+      ansible.builtin.assert:
+        that: [alertmanager_owner | length > 0]
+        fail_msg: Set alertmanager_owner (or Tideline's tideline_owner) and alertmanager_host.
+        quiet: true
+
+    - name: Owner
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ alertmanager_owner }}"
+
+    - name: Run as the owner
+      become: true
+      become_user: "{{ alertmanager_owner }}"
+      vars:
+        am_home: "{{ ansible_facts.getent_passwd[alertmanager_owner][4] }}"
+        am_env:
+          XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[alertmanager_owner][1] }}"
+          DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts.getent_passwd[alertmanager_owner][1] }}/bus"
+        am_amtool: >-
+          podman run --rm --network none -v {{ am_stage.path }}:/cfg:ro,Z
+          {% for s in alertmanager_secrets %}--secret {{ s }},type=mount,uid=65534 {% endfor %}
+          --entrypoint amtool {{ alertmanager_image }}
+      environment: "{{ am_env }}"
+      block:
+        - name: Podman secrets exist
+          ansible.builtin.command:
+            cmd: podman secret inspect --format '{{ '{{' }}.Spec.Name{{ '}}' }}' {{ item }}
+            chdir: "{{ am_home }}"
+          loop: "{{ alertmanager_secrets }}"
+          register: am_secrets
+          changed_when: false
+          failed_when: false
+          check_mode: false
+
+        - name: None missing
+          ansible.builtin.assert:
+            that: am_missing | length == 0
+            fail_msg: >-
+              Missing Podman secrets for {{ alertmanager_owner }}: {{ am_missing | join(', ') }}.
+              Create each once: printf '%s' '<value>' | podman secret create <name> -
+            quiet: true
+          vars:
+            am_missing: "{{ am_secrets.results | rejectattr('rc', 'equalto', 0) | map(attribute='item') | list }}"
+
+        - name: Staging directory
+          ansible.builtin.tempfile:
+            state: directory
+            prefix: alertmanager.
+          register: am_stage
+          check_mode: false
+
+        - name: Render the config into staging
+          ansible.builtin.template:
+            src: "{{ playbook_dir | dirname }}/templates/alertmanager.yml.j2"
+            dest: "{{ am_stage.path }}/alertmanager.yml"
+            mode: "0644"
+          check_mode: false
+
+        - name: Check, test, install
+          block:
+            - name: Amtool check-config
+              ansible.builtin.command:
+                cmd: "{{ am_amtool }} check-config /cfg/alertmanager.yml"
+                chdir: "{{ am_home }}"
+              changed_when: false
+              check_mode: false
+
+            - name: Routing assertions
+              ansible.builtin.command:
+                cmd: "{{ am_amtool }} config routes test --config.file=/cfg/alertmanager.yml {{ item.labels }}"
+                chdir: "{{ am_home }}"
+              loop: "{{ alertmanager_route_tests }}"
+              loop_control:
+                label: "{{ item.labels }} -> {{ item.want }}"
+              register: am_routes
+              changed_when: false
+              check_mode: false
+              failed_when: >-
+                am_routes.rc != 0 or
+                (am_routes.stdout_lines | last | default('') | regex_replace('\s', '')) != item.want
+
+            - name: Config directory
+              ansible.builtin.file:
+                path: "{{ item }}"
+                state: directory
+                mode: "0755"
+              loop: ["{{ alertmanager_config_dir }}", "{{ alertmanager_data_dir }}", "{{ am_home }}/.config/containers/systemd"]
+
+            - name: Install the config
+              ansible.builtin.copy:
+                src: "{{ am_stage.path }}/alertmanager.yml"
+                dest: "{{ alertmanager_config_dir }}/alertmanager.yml"
+                remote_src: true
+                mode: "0644"
+              register: am_config
+
+            - name: Quadlet
+              ansible.builtin.template:
+                src: "{{ playbook_dir | dirname }}/templates/alertmanager.container.j2"
+                dest: "{{ am_home }}/.config/containers/systemd/alertmanager.container"
+                mode: "0644"
+              register: am_quadlet
+
+            - name: Restart (Quadlet changed)
+              ansible.builtin.systemd_service:
+                name: alertmanager.service
+                scope: user
+                state: restarted
+                daemon_reload: true
+              when: am_quadlet is changed  # noqa: no-handler
+
+            - name: Reload (config changed)
+              ansible.builtin.uri:
+                url: "http://{{ alertmanager_listen }}/-/reload"
+                method: POST
+              when: am_config is changed and am_quadlet is not changed  # noqa: no-handler
+
+            - name: Healthy, running the new config
+              ansible.builtin.uri:
+                url: "http://{{ alertmanager_listen }}/api/v2/status"
+                return_content: true
+              register: am_status
+              until: "am_status.status == 200 and 'name: servicenow' in (am_status.json.config.original | default(''))"
+              retries: 12
+              delay: 5
+              check_mode: false
+          always:
+            - name: Remove staging
+              ansible.builtin.file:
+                path: "{{ am_stage.path }}"
+                state: absent
+              check_mode: false
+
+    - name: Done
+      ansible.builtin.debug:
+        msg: >-
+          Alertmanager {{ alertmanager_image | regex_replace('^.*:', '') }} on {{ alertmanager_listen }}:
+          {{ alertmanager_route_tests | length }} routing assertions passed;
+          {{ 'restarted' if am_quadlet is changed else ('reloaded' if am_config is changed else 'unchanged') }}.

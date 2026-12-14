@@ -1,0 +1,34 @@
+---
+# Defaults only: inventory values (AAP's included) override them.
+
+# --- Where ------------------------------------------------------------------------------
+alertmanager_host: "{{ tideline_store_host | default('') }}"   # inventory name of the Prometheus host
+alertmanager_owner: "{{ tideline_owner | default('') }}"       # rootless Quadlet owner (linger on)
+alertmanager_image: quay.io/prometheus/alertmanager:v0.35.1
+alertmanager_listen: 127.0.0.1:9095          # Prometheus' alerting target; 9093 is taken (Kafka KRaft)
+alertmanager_config_dir: /990/alertmanager/config
+alertmanager_data_dir: /990/alertmanager/data
+alertmanager_mountpoint: /990                # unit waits for it; "" to skip
+
+# --- Receivers --------------------------------------------------------------------------
+# Podman secrets (owner's store), created once by hand; the playbook only checks they exist.
+alertmanager_secrets:
+  - pagerduty-routing-key          # PagerDuty Events API v2, page service
+  - pagerduty-ticket-routing-key   # PagerDuty Events API v2, ticket service
+  - healthchecks-watchdog-url      # https://hc-ping.com/<uuid>
+  - servicenow-eda-url             # AAP EDA event stream URL
+  - servicenow-eda-password        # its Basic Event Stream password
+alertmanager_pagerduty_client_url: https://grafana.example.com/alerting/groups
+alertmanager_servicenow_user: alertmanager
+alertmanager_servicenow_severities: page|ticket|critical|warning
+
+# Routing assertions run (amtool) before anything is installed: labels -> receivers.
+alertmanager_route_tests:
+  - {labels: alertname=AnyPage severity=page, want: "servicenow,pagerduty-page"}
+  - {labels: alertname=AnyTicket severity=ticket, want: "servicenow,pagerduty-ticket"}
+  - {labels: alertname=UPSLowBattery severity=critical, want: "servicenow,pagerduty-ticket"}
+  - {labels: alertname=TidelineHighSecurityUpdate severity=warning, want: "servicenow,pagerduty-ticket"}
+  - {labels: alertname=ServiceNowPDIDown severity=critical servicenow=skip, want: pagerduty-ticket}
+  - {labels: alertname=Watchdog severity=none, want: heartbeat}
+  - {labels: alertname=AnyInfo severity=info, want: blackhole}
+  - {labels: alertname=SomethingNew, want: pagerduty-ticket}
