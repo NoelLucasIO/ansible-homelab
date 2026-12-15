@@ -1,0 +1,29 @@
+---
+# Run tl_sql (one statement returning one value) in Tideline's database on the store host, as
+# the Quadlets' owner, inside the Postgres container. tl_sql_json is passed in a dollar-quote
+# with a random tag (no escaping needed) wherever tl_sql says %JSON%. Result: tl_psql.stdout.
+- name: Store host environment
+  ansible.builtin.include_tasks: owner_env.yml
+  when: tl_owner_env is not defined
+
+- name: Dollar-quote tag
+  ansible.builtin.set_fact:
+    tl_psql_tag: "tl_{{ lookup('ansible.builtin.password', '/dev/null', chars=['ascii_lowercase', 'digits'], length=24) }}"
+    tl_psql_json: "{{ tl_sql_json | default({}) | to_json }}"
+
+- name: The tag doesn't occur in the JSON
+  ansible.builtin.assert:
+    that: ('$' ~ tl_psql_tag ~ '$') not in tl_psql_json
+    quiet: true
+
+- name: "{{ tl_sql_label | default('SQL') }}"
+  ansible.builtin.command:
+    cmd: podman exec -i {{ tideline_pg_container }} psql -U postgres -d {{ tideline_db }} -X -At -v ON_ERROR_STOP=1
+    stdin: "{{ tl_sql | replace('%JSON%', '$' ~ tl_psql_tag ~ '$' ~ tl_psql_json ~ '$' ~ tl_psql_tag ~ '$::jsonb') }};"
+    chdir: /
+  delegate_to: "{{ tideline_store_host }}"
+  become: true
+  become_user: "{{ tideline_owner }}"
+  environment: "{{ tl_owner_env }}"
+  register: tl_psql
+  changed_when: tl_sql_changes | default(false) | bool

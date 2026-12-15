@@ -4,8 +4,12 @@
 #     (other keys untouched; tideline_appliances only seeded when absent, so your AAP edits win)
 #   * credential type "Tideline secrets" + credential "homelab-tideline" (prompted; Enter skips)
 #   * credential "<firewall>-tideline-api" of type "OPNsense API" (prompted; Enter skips)
-#   * job templates "Tideline deploy", "Tideline collect", "Tideline OPNsense"
-#   * workflow "Tideline" (collect, then OPNsense) on a 6-hourly schedule
+#     (tideline_policy and tideline_hold are seeded the same way)
+#   * job templates "Tideline deploy", "Tideline collect", "Tideline OPNsense", "Tideline plan",
+#     "Tideline apply"
+#   * workflow "Tideline" (collect, OPNsense, plan) on a 6-hourly schedule
+#   * workflow "Tideline apply" (collect, plan, apply, collect again) on a nightly schedule that
+#     is created DISABLED: run it by hand first, then enable it in AAP
 #
 #   ansible-playbook playbooks/aap-setup.yml -e @../hcp-vm/aap.local.yml -e @../site-vars.yml
 - name: AAP setup for Tideline
@@ -42,11 +46,13 @@
     tl_firewall: "{{ opnsense_firewall | default('gw.example.com') }}"
     tl_fw_credential: "{{ tl_firewall.split('.')[0] }}-tideline-api"
     tl_schedule: "DTSTART;TZID=America/New_York:20261126T051300 RRULE:FREQ=HOURLY;INTERVAL=6"   # 05:13, 11:13, 17:13, 23:13
+    tl_apply_schedule: "DTSTART;TZID=America/New_York:20261215T033700 RRULE:FREQ=DAILY;INTERVAL=1"  # 03:37
     # Site values copied into the inventories (from -e @../site-vars.yml); everything else
     # keeps its role default, so later default changes in the repo still apply.
     tl_site_keys: [tideline_store_host, tideline_owner, tideline_textfile_dir, tideline_prom_rules_dir,
                    tideline_prom_url, tideline_grafana_provisioning, tideline_grafana_folder,
-                   tideline_container_users, tideline_appliances, tideline_keep_days]
+                   tideline_container_users, tideline_appliances, tideline_keep_days,
+                   tideline_policy, tideline_hold]
     tl_site: >-
       {{ dict(tl_site_keys | zip(query('ansible.builtin.vars', *tl_site_keys))) }}
   module_defaults:
@@ -101,7 +107,7 @@
       vars:
         tl_inv_name: homelab
         tl_inv_vars: "{{ tl_site }}"
-        tl_inv_seed_only: [tideline_appliances]
+        tl_inv_seed_only: [tideline_appliances, tideline_policy, tideline_hold]
 
     - name: Site values into inventory "network"
       ansible.builtin.include_tasks: ../tasks/aap_inventory_vars.yml
@@ -235,6 +241,37 @@
           playbook: tideline/playbooks/opnsense.yml
           timeout: 900
           credentials: ["{{ tl_machine_credential }}", "{{ tl_fw_credential }}"]
+        - key: plan
+          name: Tideline plan
+          description: "Tideline: sort open updates into tiers (auto/approve/manual/hold); changes nothing"
+          inventory: "{{ tl_inv_ids.homelab }}"
+          playbook: tideline/playbooks/plan.yml
+          timeout: 600
+          credentials: ["{{ tl_machine_credential }}"]
+        - key: apply
+          name: Tideline apply
+          description: "Tideline: apply the auto tier (PBS snapshot, dnf, container rebuilds with rollback)"
+          inventory: "{{ tl_inv_ids.homelab }}"
+          playbook: tideline/playbooks/apply.yml
+          timeout: 25200
+          credentials: ["{{ tl_machine_credential }}"]
+          survey:
+            name: ""
+            description: ""
+            spec:
+              - question_name: Systems
+                question_description: Inventory pattern of hosts this run may change
+                variable: tideline_apply_hosts
+                type: text
+                required: true
+                default: all
+              - question_name: Dry run
+                question_description: Show what would happen; take no snapshot and change nothing
+                variable: tideline_apply_dry_run
+                type: multiplechoice
+                choices: ["false", "true"]
+                required: true
+                default: "false"
       loop_control:
         loop_var: tl_jt
         label: "{{ tl_jt.name }}"
@@ -266,7 +303,7 @@
         url: "{{ aap_api }}/workflow_job_templates/{{ tl_wf.json.id }}/workflow_nodes/"
         method: POST
         body: {identifier: "{{ item }}", unified_job_template: "{{ tl_jt_ids[item] }}"}
-      loop: [collect, opnsense]
+      loop: [collect, opnsense, plan]
       when: item not in (tl_nodes.json.results | map(attribute='identifier') | list)
       changed_when: true
 
@@ -282,6 +319,16 @@
         url: "{{ aap_api }}/workflow_job_template_nodes/{{ tl_by_id.collect }}/always_nodes/"
         method: POST
         body: {id: "{{ tl_by_id.opnsense }}"}
+        status_code: [204, 400]       # 400: already linked
+      changed_when: false
+
+    - name: Plan runs after OPNsense, whatever its result
+      vars:
+        tl_by_id: "{{ tl_nodes.json.results | items2dict(key_name='identifier', value_name='id') }}"
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/workflow_job_template_nodes/{{ tl_by_id.opnsense }}/always_nodes/"
+        method: POST
+        body: {id: "{{ tl_by_id.plan }}"}
         status_code: [204, 400]       # 400: already linked
       changed_when: false
 
@@ -302,9 +349,85 @@
           enabled: true
       changed_when: true
 
+    # --- Workflow "Tideline apply" ---------------------------------------------------
+    - name: Workflow exists? Tideline apply
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/workflow_job_templates/?name={{ 'Tideline apply' | urlencode }}"
+      register: tl_awf_q
+
+    - name: Create or update workflow Tideline apply
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/workflow_job_templates/{{ (tl_awf_q.json.results[0].id ~ '/') if tl_awf_q.json.count else '' }}"
+        method: "{{ 'PATCH' if tl_awf_q.json.count else 'POST' }}"
+        body:
+          name: Tideline apply
+          description: Fresh collect and plan, apply the auto tier, then collect again so the dashboard shows the result
+          organization: "{{ tl_org | int }}"
+      register: tl_awf
+      changed_when: true
+
+    - name: Apply workflow nodes
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/workflow_job_templates/{{ tl_awf.json.id }}/workflow_nodes/"
+      register: tl_anodes
+
+    - name: Node for each step (verify is a second collect)
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/workflow_job_templates/{{ tl_awf.json.id }}/workflow_nodes/"
+        method: POST
+        body: {identifier: "{{ item.id }}", unified_job_template: "{{ tl_jt_ids[item.jt] }}"}
+      loop:
+        - {id: collect, jt: collect}
+        - {id: plan, jt: plan}
+        - {id: apply, jt: apply}
+        - {id: verify, jt: collect}
+      loop_control:
+        label: "{{ item.id }}"
+      when: item.id not in (tl_anodes.json.results | map(attribute='identifier') | list)
+      changed_when: true
+
+    - name: Apply workflow nodes, now
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/workflow_job_templates/{{ tl_awf.json.id }}/workflow_nodes/"
+      register: tl_anodes
+
+    - name: "Links: collect -success-> plan -success-> apply -always-> verify"
+      vars:
+        tl_by_id: "{{ tl_anodes.json.results | items2dict(key_name='identifier', value_name='id') }}"
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/workflow_job_template_nodes/{{ tl_by_id[item.from] }}/{{ item.how }}_nodes/"
+        method: POST
+        body: {id: "{{ tl_by_id[item.to] }}"}
+        status_code: [204, 400]       # 400: already linked
+      loop:
+        - {from: collect, to: plan, how: success}
+        - {from: plan, to: apply, how: success}
+        - {from: apply, to: verify, how: always}
+      loop_control:
+        label: "{{ item.from }} -> {{ item.to }}"
+      changed_when: false
+
+    - name: Nightly schedule exists?
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/workflow_job_templates/{{ tl_awf.json.id }}/schedules/?name={{ 'Tideline apply nightly' | urlencode }}"
+      register: tl_asched_q
+
+    - name: Nightly schedule (created disabled; an existing one keeps its enabled state)
+      ansible.builtin.uri:
+        url: >-
+          {{ aap_api }}/{{ ('schedules/' ~ tl_asched_q.json.results[0].id ~ '/') if tl_asched_q.json.count
+             else ('workflow_job_templates/' ~ tl_awf.json.id ~ '/schedules/') }}
+        method: "{{ 'PATCH' if tl_asched_q.json.count else 'POST' }}"
+        body: >-
+          {{ {'name': 'Tideline apply nightly', 'rrule': tl_apply_schedule}
+             | combine({} if tl_asched_q.json.count else {'enabled': false}) }}
+      changed_when: true
+
     - name: Next
       ansible.builtin.debug:
         msg: >-
           Run "Tideline deploy" once, then launch the "Tideline" workflow (or wait for the
           schedule). Edit the appliance catalog in Inventories > homelab > Variables
-          (tideline_appliances).
+          (tideline_appliances), and the update policy there too (tideline_policy, tideline_hold).
+          Try "Tideline apply" with Dry run = true, then run the "Tideline apply" workflow, then
+          enable its schedule "Tideline apply nightly".

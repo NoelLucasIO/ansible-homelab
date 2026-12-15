@@ -75,6 +75,38 @@ tideline_alert_critical_days: 3             # critical security update waiting l
 tideline_alert_high_days: 14
 tideline_alert_reboot_days: 14
 
+# --- Approve & automate (plan.yml, apply.yml) ----------------------------------------
+# Each open update gets a tier: auto (apply.yml installs it), approve (waits for you), manual
+# (report only), hold (never touched). tideline_hold is checked first, then tideline_policy,
+# first match wins; nothing matching is manual. Fields a rule may name (globs or lists):
+#   host, source, name, arch, type (advisory_type), severity, container (a container's name),
+#   security (true/false); plus tier and why (shown in the Planned panel).
+# Both are seeded into AAP (Inventories > homelab > Variables) once; edit them there.
+tideline_policy:
+  - {source: dnf, name: ["kernel*", "kmod-*"], tier: approve, why: needs a reboot}
+  - {source: dnf, type: [security, bugfix], tier: auto, why: "dnf security/bugfix"}
+  - {source: container, type: rebuild, tier: auto, why: same tag, new build}
+  - {source: container, type: [patch, minor], tier: approve, why: newer tag}
+  - {type: major, tier: manual, why: major version}
+tideline_hold:
+  - {source: container, container: postgres, why: Tideline's own database (and others'); upgrade by hand}
+  - {host: "aap*", source: container, why: AAP restarting its own containers would kill the job}
+# What apply.yml knows how to do: source -> advisory types ([] = all). An auto-tier update
+# outside this is planned as manual. Tag bumps (patch/minor) come with the approval tier.
+tideline_apply_methods:
+  dnf: []
+  container: [rebuild]
+tideline_apply_hosts: all                   # inventory pattern apply.yml may touch
+tideline_apply_snapshot: true               # PBS file backup (database dumps included) first
+tideline_apply_require_snapshot: true       # no snapshot (no unit, or it failed): change nothing
+tideline_apply_snapshot_unit: pbs-backup-host.service
+tideline_apply_snapshot_timeout: 14400
+tideline_apply_health_timeout: 180          # seconds for a restarted container to be active/healthy
+tideline_apply_timeout: 21600               # whole run per host (async)
+tideline_apply_dry_run: false               # true: snapshot skipped, nothing changed, plan marked skipped
+tideline_plan_max_age_hours: 12             # apply.yml skips a plan older than this
+tideline_apply_path: /usr/local/libexec/tideline/apply.py
+
 # --- Vendor appliances: a catalog you keep -------------------------------------------
 # Edit in AAP (Inventories > homelab > Variables) or site-vars.yml. installed/latest are
 # yours to maintain; a probe, when given and answering, replaces "installed" with what the

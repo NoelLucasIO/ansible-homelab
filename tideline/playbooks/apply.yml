@@ -1,0 +1,152 @@
+---
+# Tideline apply: carry out the auto tier of the current plan (plan.yml), host by host.
+#   1. Claim the auto-tier rows (planned within tideline_plan_max_age_hours, update still open).
+#   2. On each host with work: PBS file backup first (tideline_apply_snapshot), then dnf, then
+#      same-tag container rebuilds with a health check and rollback (files/tideline_apply.py).
+#   3. Record every outcome; the job fails when anything failed or was rolled back.
+# Run collect.yml afterwards (the "Tideline apply" workflow does) so applied rows resolve.
+#   ansible-playbook playbooks/apply.yml -i inventory.yml -e @../site-vars.yml -K [-e tideline_apply_dry_run=true]
+- name: Claim the plan
+  hosts: localhost              # implicit localhost: local connection, delegation keeps its own
+  gather_facts: false
+  roles:
+    - tideline_defaults
+  tasks:
+    - name: Hosts this run may touch
+      ansible.builtin.set_fact:
+        tl_apply_targets: "{{ query('ansible.builtin.inventory_hostnames', tideline_apply_hosts) }}"
+        tl_job: "{{ awx_job_id | default('cli-' ~ now(utc=true, fmt='%Y%m%dT%H%M%S')) | string }}"
+
+    - name: Claim
+      ansible.builtin.include_tasks: ../tasks/psql.yml
+      vars:
+        # A dry run claims too (and records "skipped"), so it shows exactly what would happen.
+        tl_sql: >-
+          SELECT tideline.claim('{{ tl_job | regex_replace("[^A-Za-z0-9_.:-]", "") }}',
+          {{ tideline_plan_max_age_hours | int }},
+          ARRAY(SELECT jsonb_array_elements_text(%JSON%)))
+        tl_sql_json: "{{ tl_apply_targets }}"
+        tl_sql_label: Claim the auto tier
+        tl_sql_changes: true
+
+    - name: Claimed
+      ansible.builtin.set_fact:
+        tl_claimed: "{{ tl_psql.stdout | from_json }}"
+
+    - name: Work
+      ansible.builtin.debug:
+        msg: >-
+          {{ tl_claimed | length }} change(s) on
+          {{ tl_claimed | map(attribute='host') | unique | join(', ') or 'no host' }}{{ ' (dry run)' if tideline_apply_dry_run | bool else '' }}
+
+- name: Apply on each host
+  hosts: "{{ tideline_apply_hosts | default('all') }}"
+  gather_facts: false
+  become: true
+  roles:
+    - tideline_defaults
+  tasks:
+    - name: This host's share
+      ansible.builtin.set_fact:
+        tl_mine: "{{ hostvars['localhost'].tl_claimed | default([]) | selectattr('host', 'eq', inventory_hostname) | list }}"
+
+    - name: Nothing for this host
+      ansible.builtin.meta: end_host
+      when: tl_mine | length == 0
+
+    - name: Apply script directory
+      ansible.builtin.file:
+        path: "{{ tideline_apply_path | dirname }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Apply script
+      ansible.builtin.copy:
+        src: "{{ playbook_dir | dirname }}/files/tideline_apply.py"
+        dest: "{{ tideline_apply_path }}"
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Apply (snapshot, dnf, containers)
+      ansible.builtin.command:
+        argv: [/usr/bin/python3, "{{ tideline_apply_path }}"]
+        stdin: >-
+          {{ {'actions': tl_mine,
+              'snapshot': tideline_apply_snapshot | bool and not tideline_apply_dry_run | bool,
+              'require_snapshot': tideline_apply_require_snapshot | bool,
+              'snapshot_unit': tideline_apply_snapshot_unit,
+              'snapshot_timeout': tideline_apply_snapshot_timeout | int,
+              'health_timeout': tideline_apply_health_timeout | int,
+              'dry_run': tideline_apply_dry_run | bool} | to_json }}
+        chdir: /
+      async: "{{ tideline_apply_timeout | int }}"
+      poll: 15
+      register: tl_apply
+      changed_when: (tl_apply.stdout | default('{}') | from_json).results | default([]) | selectattr('status', 'eq', 'applied') | list | length > 0
+      failed_when: false
+
+    - name: Outcome
+      ansible.builtin.set_fact:
+        tl_outcome: >-
+          {{ tl_apply.stdout | from_json
+             if (tl_apply.rc | default(1)) == 0 and (tl_apply.stdout | default('')) is match('\s*\{')
+             else {'snapshot': '', 'results': tl_mine | map('combine', {'status': 'failed',
+                   'detail': 'apply script failed (rc=' ~ (tl_apply.rc | default('?')) ~ '): '
+                             ~ ((tl_apply.stderr | default(tl_apply.msg | default('')))[-400:])}) | list} }}
+
+    - name: Results
+      ansible.builtin.debug:
+        msg: >-
+          {{ ['snapshot: ' ~ (tl_outcome.snapshot or 'not taken')]
+             + (tl_outcome.results | map(attribute='status') | zip(tl_outcome.results | map(attribute='detail'))
+                | map('join', ': ') | list) }}
+
+- name: Record
+  hosts: localhost
+  gather_facts: false
+  roles:
+    - tideline_defaults
+  tasks:
+    - name: All results
+      ansible.builtin.set_fact:
+        tl_results: >-
+          {{ tl_results | default([]) + hostvars[item].tl_outcome.results | default([]) }}
+      loop: "{{ tl_claimed | map(attribute='host') | unique | list }}"
+      when: hostvars[item].tl_outcome is defined
+
+    - name: Into the database
+      ansible.builtin.include_tasks: ../tasks/psql.yml
+      vars:
+        tl_sql: SELECT tideline.record(%JSON%)
+        tl_sql_json: {job: "{{ tl_job }}", results: "{{ tl_results | default([]) }}"}
+        tl_sql_label: Record the outcomes
+        tl_sql_changes: true
+
+    - name: Recorded
+      ansible.builtin.debug:
+        msg: "{{ tl_psql.stdout }}"
+
+    - name: Metrics
+      ansible.builtin.include_tasks: ../tasks/psql.yml
+      vars:
+        tl_sql: SELECT tideline.metrics()
+        tl_sql_label: Metrics from the database
+
+    - name: Textfile for node_exporter
+      ansible.builtin.copy:
+        dest: "{{ tideline_textfile_dir }}/tideline.prom"
+        content: "{{ tl_psql.stdout }}\n"
+        mode: "0644"
+      delegate_to: "{{ tideline_store_host }}"
+      become: true
+
+    - name: Fail the job when something failed or was rolled back
+      ansible.builtin.assert:
+        that: tl_bad | length == 0
+        fail_msg: "{{ tl_bad | length }} change(s) failed or were rolled back; see the Apply log panel."
+        quiet: true
+      vars:
+        tl_bad: "{{ tl_results | default([]) | selectattr('status', 'in', ['failed', 'rolled_back']) | list }}"

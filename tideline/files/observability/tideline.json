@@ -5,7 +5,8 @@
   "tags": [
     "tideline",
     "updates",
-    "security"
+    "security",
+    "lab"
   ],
   "timezone": "browser",
   "schemaVersion": 39,
@@ -15,7 +16,36 @@
     "to": "now"
   },
   "graphTooltip": 1,
-  "links": [],
+  "links": [
+    {
+      "type": "dashboards",
+      "title": "Lab dashboards",
+      "tags": [
+        "lab"
+      ],
+      "asDropdown": true,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "external link",
+      "targetBlank": false,
+      "tooltip": "",
+      "url": ""
+    },
+    {
+      "type": "dashboards",
+      "title": "Security",
+      "tags": [
+        "security"
+      ],
+      "asDropdown": true,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "external link",
+      "targetBlank": false,
+      "tooltip": "",
+      "url": ""
+    }
+  ],
   "templating": {
     "list": [
       {
@@ -580,6 +610,224 @@
     },
     {
       "type": "table",
+      "title": "Planned",
+      "description": "What the next \"Tideline apply\" run would do with each open update. auto: applied by the nightly workflow (PBS snapshot first). approve: waits for your approval. manual: report only. hold: on tideline_hold. Rules: tideline_policy / tideline_hold in AAP > Inventories > homelab > Variables.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "tideline"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT a.tier AS \"Tier\", a.host AS \"System\", a.source AS \"Source\", a.name AS \"Package\",\n  a.from_version AS \"Installed\", a.to_version AS \"Available\", a.advisory_type AS \"Type\",\n  CASE WHEN a.security THEN coalesce(a.severity, 'unrated') END AS \"Severity\",\n  a.reason AS \"Why\", a.planned_at AS \"Planned\"\nFROM tideline.actions a\nWHERE a.status = 'planned'\n  AND a.host IN (${host:sqlstring}) AND a.source IN (${source:sqlstring})\nORDER BY array_position(ARRAY['auto','approve','manual','hold'], a.tier), a.host, a.source, a.name\nLIMIT 2000"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": []
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Tier"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "auto": {
+                        "color": "green",
+                        "index": 0
+                      },
+                      "approve": {
+                        "color": "yellow",
+                        "index": 1
+                      },
+                      "manual": {
+                        "color": "blue",
+                        "index": 2
+                      },
+                      "hold": {
+                        "color": "purple",
+                        "index": 3
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Planned"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 24,
+        "h": 9
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "tideline"
+      },
+      "id": 9
+    },
+    {
+      "type": "table",
+      "title": "Apply log (in the time range)",
+      "description": "Every change \"Tideline apply\" made or tried. rolled_back: a rebuilt container didn't come up healthy and runs the previous image again. Undo a dnf transaction with the command in Detail.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "tideline"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT coalesce(a.finished_at, a.started_at) AS \"When\", a.status AS \"Outcome\", a.host AS \"System\",\n  a.source AS \"Source\", a.name AS \"Package\", a.from_version AS \"From\", a.to_version AS \"To\",\n  a.detail AS \"Detail\", a.apply_job AS \"AAP job\"\nFROM tideline.actions a\nWHERE a.status <> 'planned'\n  AND coalesce(a.finished_at, a.started_at) BETWEEN $__timeFrom() AND $__timeTo()\n  AND a.host IN (${host:sqlstring}) AND a.source IN (${source:sqlstring})\nORDER BY 1 DESC\nLIMIT 2000"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": []
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Outcome"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "applied": {
+                        "color": "green",
+                        "index": 0
+                      },
+                      "rolled_back": {
+                        "color": "orange",
+                        "index": 1
+                      },
+                      "failed": {
+                        "color": "red",
+                        "index": 2
+                      },
+                      "skipped": {
+                        "color": "text",
+                        "index": 3
+                      },
+                      "running": {
+                        "color": "blue",
+                        "index": 4
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "When"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 24,
+        "h": 9
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "tideline"
+      },
+      "id": 10
+    },
+    {
+      "type": "table",
       "title": "Pending updates",
       "description": "Package links to its distro page; Advisory to the erratum, security advisory or release notes; Notes to the package's change history. Hover a cell and use Inspect to read long text.",
       "targets": [
@@ -801,7 +1049,7 @@
       "id": 4,
       "gridPos": {
         "x": 0,
-        "y": 13,
+        "y": 31,
         "w": 24,
         "h": 15
       },
@@ -1007,7 +1255,7 @@
       "id": 5,
       "gridPos": {
         "x": 0,
-        "y": 28,
+        "y": 46,
         "w": 24,
         "h": 14
       },
@@ -1236,7 +1484,7 @@
       "id": 6,
       "gridPos": {
         "x": 0,
-        "y": 42,
+        "y": 60,
         "w": 24,
         "h": 8
       },
@@ -1295,7 +1543,7 @@
       "id": 7,
       "gridPos": {
         "x": 0,
-        "y": 50,
+        "y": 68,
         "w": 24,
         "h": 8
       },
@@ -1444,7 +1692,7 @@
       "id": 8,
       "gridPos": {
         "x": 0,
-        "y": 58,
+        "y": 76,
         "w": 24,
         "h": 9
       },

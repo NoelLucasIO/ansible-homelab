@@ -172,6 +172,122 @@ BEGIN
 END
 $fn$;
 
+-- Approve & automate. Every planned and applied change, one row per update. plan.yml replaces
+-- the rows still 'planned' on each run; apply.yml claims the auto-tier ones ('running') and
+-- records how each went. tier: auto | approve | manual | hold.
+-- status: planned | running | applied | rolled_back | failed | skipped
+CREATE TABLE IF NOT EXISTS tideline.actions (
+  id            bigserial PRIMARY KEY,
+  update_id     bigint REFERENCES tideline.updates (id) ON DELETE SET NULL,
+  host          text NOT NULL,
+  source        text NOT NULL,
+  name          text NOT NULL,
+  arch          text NOT NULL DEFAULT '',
+  from_version  text,
+  to_version    text,
+  advisory_type text,
+  security      boolean NOT NULL DEFAULT false,
+  severity      text,
+  tier          text NOT NULL,
+  reason        text,
+  status        text NOT NULL DEFAULT 'planned',
+  detail        text,
+  plan_job      text,
+  apply_job     text,
+  planned_at    timestamptz NOT NULL DEFAULT now(),
+  started_at    timestamptz,
+  finished_at   timestamptz
+);
+CREATE INDEX IF NOT EXISTS actions_status ON tideline.actions (status);
+CREATE INDEX IF NOT EXISTS actions_finished ON tideline.actions (finished_at) WHERE finished_at IS NOT NULL;
+
+-- Open updates as JSON for plan.yml to sort into tiers.
+CREATE OR REPLACE FUNCTION tideline.open_updates() RETURNS jsonb
+LANGUAGE sql STABLE AS $fn$
+SELECT coalesce(jsonb_agg(jsonb_build_object(
+         'id', id, 'host', host, 'source', source, 'name', name, 'arch', arch,
+         'installed_version', installed_version, 'new_version', new_version,
+         'advisory_type', advisory_type, 'security', security, 'severity', severity,
+         'summary', summary) ORDER BY host, source, name), '[]'::jsonb)
+  FROM tideline.updates WHERE resolved_at IS NULL;
+$fn$;
+
+-- p: {"job": "...", "items": [{update_id, tier, reason}], "keep_days": n}
+-- Replaces the plan. A claim older than a day ('running', the apply job died) becomes failed.
+CREATE OR REPLACE FUNCTION tideline.set_plan(p jsonb) RETURNS text
+LANGUAGE plpgsql AS $fn$
+DECLARE
+  n int;
+  tiers text;
+BEGIN
+  UPDATE tideline.actions SET status = 'failed', finished_at = now(),
+         detail = coalesce(detail || ' ', '') || '(interrupted: the apply job never reported back)'
+   WHERE status = 'running' AND started_at < now() - interval '1 day';
+  DELETE FROM tideline.actions WHERE status = 'planned';
+  INSERT INTO tideline.actions (update_id, host, source, name, arch, from_version, to_version,
+                                advisory_type, security, severity, tier, reason, plan_job)
+  SELECT u.id, u.host, u.source, u.name, u.arch, u.installed_version, u.new_version,
+         u.advisory_type, u.security, u.severity, x.tier, x.reason, p->>'job'
+    FROM jsonb_to_recordset(coalesce(p->'items', '[]')) AS x(update_id bigint, tier text, reason text)
+    JOIN tideline.updates u ON u.id = x.update_id AND u.resolved_at IS NULL;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  DELETE FROM tideline.actions
+   WHERE finished_at < now() - make_interval(days => coalesce((p->>'keep_days')::int, 365));
+  SELECT string_agg(tier || '=' || c, ' ' ORDER BY tier) INTO tiers
+    FROM (SELECT tier, count(*) c FROM tideline.actions WHERE status = 'planned' GROUP BY tier) t;
+  RETURN format('planned=%s %s', n, coalesce(tiers, ''));
+END
+$fn$;
+
+-- Claim the auto-tier plan for apply.yml: rows planned within max_age_hours whose update is
+-- still open become 'running' and are returned; the rest of the auto tier is skipped.
+CREATE OR REPLACE FUNCTION tideline.claim(job text, max_age_hours int, hosts text[]) RETURNS jsonb
+LANGUAGE plpgsql AS $fn$
+DECLARE
+  r jsonb;
+BEGIN
+  UPDATE tideline.actions a SET status = 'skipped', finished_at = now(), apply_job = job,
+         detail = CASE WHEN a.planned_at < now() - make_interval(hours => max_age_hours)
+                       THEN 'plan too old; the next plan run replans it'
+                       ELSE 'already resolved before apply' END
+   WHERE a.status = 'planned' AND a.tier = 'auto'
+     AND (hosts IS NULL OR a.host = ANY (hosts))
+     AND (a.planned_at < now() - make_interval(hours => max_age_hours)
+          OR NOT EXISTS (SELECT 1 FROM tideline.updates u WHERE u.id = a.update_id AND u.resolved_at IS NULL));
+  WITH c AS (
+    UPDATE tideline.actions a SET status = 'running', started_at = now(), apply_job = job
+     WHERE a.status = 'planned' AND a.tier = 'auto' AND (hosts IS NULL OR a.host = ANY (hosts))
+    RETURNING a.*)
+  SELECT coalesce(jsonb_agg(jsonb_build_object(
+           'id', c.id, 'host', c.host, 'source', c.source, 'name', c.name, 'arch', c.arch,
+           'from_version', c.from_version, 'to_version', c.to_version,
+           'advisory_type', c.advisory_type, 'summary', u.summary) ORDER BY c.host, c.source, c.name), '[]'::jsonb)
+    INTO r
+    FROM c LEFT JOIN tideline.updates u ON u.id = c.update_id;
+  RETURN r;
+END
+$fn$;
+
+-- p: {"job": "...", "results": [{id, status, detail}]}. A claimed row with no result is failed.
+CREATE OR REPLACE FUNCTION tideline.record(p jsonb) RETURNS text
+LANGUAGE plpgsql AS $fn$
+DECLARE
+  n int;
+  m int;
+BEGIN
+  UPDATE tideline.actions a SET status = x.status, detail = x.detail, finished_at = now()
+    FROM jsonb_to_recordset(coalesce(p->'results', '[]')) AS x(id bigint, status text, detail text)
+   WHERE a.id = x.id AND a.status = 'running'
+     AND x.status IN ('applied', 'rolled_back', 'failed', 'skipped');
+  GET DIAGNOSTICS n = ROW_COUNT;
+  UPDATE tideline.actions SET status = 'failed', finished_at = now(),
+         detail = 'no result from the host (unreachable, or the play failed there; see the job output)'
+   WHERE status = 'running' AND apply_job = p->>'job';
+  GET DIAGNOSTICS m = ROW_COUNT;
+  RETURN format('recorded=%s no_result=%s', n, m);
+END
+$fn$;
+
 -- Prometheus exposition text for node_exporter's textfile collector, from the database's
 -- current state (so the OPNsense job and the Linux job both rewrite one consistent file).
 CREATE OR REPLACE FUNCTION tideline.metrics() RETURNS text
@@ -217,6 +333,20 @@ lines AS (
   UNION ALL SELECT 21, format('tideline_appliance_update_available{appliance="%s"} %s', replace(name, '"', ''),
                               CASE WHEN update_available THEN 1 ELSE 0 END)
     FROM tideline.appliances WHERE update_available IS NOT NULL
+  UNION ALL SELECT 22, '# HELP tideline_planned Updates in the current plan, by host and tier (auto, approve, manual, hold).'
+  UNION ALL SELECT 23, '# TYPE tideline_planned gauge'
+  UNION ALL SELECT 24, format('tideline_planned{host="%s",tier="%s"} %s', h.host, t.tier, count(a.id))
+    FROM tideline.hosts h
+    CROSS JOIN (VALUES ('auto'), ('approve'), ('manual'), ('hold')) t(tier)
+    LEFT JOIN tideline.actions a ON a.host = h.host AND a.tier = t.tier AND a.status = 'planned'
+   GROUP BY h.host, t.tier
+  UNION ALL SELECT 25, '# HELP tideline_actions_finished_24h Applied changes that finished in the last 24 hours, by host and outcome.'
+  UNION ALL SELECT 26, '# TYPE tideline_actions_finished_24h gauge'
+  UNION ALL SELECT 27, format('tideline_actions_finished_24h{host="%s",status="%s"} %s', h.host, s.status, count(a.id))
+    FROM tideline.hosts h
+    CROSS JOIN (VALUES ('applied'), ('rolled_back'), ('failed'), ('skipped')) s(status)
+    LEFT JOIN tideline.actions a ON a.host = h.host AND a.status = s.status AND a.finished_at > now() - interval '24 hours'
+   GROUP BY h.host, s.status
 )
 SELECT string_agg(l, E'\n' ORDER BY o, l) || E'\n' FROM lines;
 $fn$;

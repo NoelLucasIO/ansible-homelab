@@ -34,3 +34,10 @@ groups:
         labels: { severity: info }
         annotations:
           summary: "{% raw %}{{ $labels.host }}{% endraw %} has needed a reboot for over {{ tideline_alert_reboot_days }} days"
+      - alert: TidelineApplyFailed
+        expr: sum by (host) (tideline_actions_finished_24h{status=~"failed|rolled_back"}) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{% raw %}{{ $labels.host }}{% endraw %}: an automatic update failed or was rolled back in the last 24 hours"
+          description: "See the Apply log panel on the Tideline dashboard and the \"Tideline apply\" job output."

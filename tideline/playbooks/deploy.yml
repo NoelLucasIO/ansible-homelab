@@ -139,11 +139,14 @@
       changed_when: false
       when: tl_rules is changed  # noqa: no-handler
 
-    - name: Reload Prometheus
-      ansible.builtin.uri:
-        url: "{{ tideline_prom_url }}/-/reload"
-        method: POST
-        status_code: [200]
+    - name: Reload Prometheus (SIGHUP; works without --web.enable-lifecycle)
+      ansible.builtin.command:
+        cmd: podman kill --signal HUP {{ tideline_prom_container }}
+        chdir: /
+      become: true
+      become_user: "{{ tideline_owner }}"
+      environment: "{{ tl_owner_env }}"
+      changed_when: true
       when: tl_rules is changed  # noqa: no-handler
 
     # --- Grafana --------------------------------------------------------------------

@@ -1,0 +1,62 @@
+---
+# Tideline plan: sort every open update into a tier (auto / approve / manual / hold) by
+# tideline_hold and tideline_policy, and replace the plan in the database. Changes nothing on
+# any system; the dashboard's Planned panel shows the result and apply.yml acts on the auto tier.
+#   ansible-playbook playbooks/plan.yml -i inventory.yml -e @../site-vars.yml -K
+- name: Plan updates
+  hosts: localhost              # implicit localhost: local connection, delegation keeps its own
+  gather_facts: false
+  roles:
+    - tideline_defaults
+  tasks:
+    - name: Rules are lists
+      ansible.builtin.assert:
+        that:
+          - tideline_policy is sequence and tideline_policy is not string
+          - tideline_hold is sequence and tideline_hold is not string
+          - tideline_policy | rejectattr('tier', 'defined') | list | length == 0
+        fail_msg: tideline_policy and tideline_hold are lists of rules; every policy rule needs a tier.
+        quiet: true
+
+    - name: Open updates
+      ansible.builtin.include_tasks: ../tasks/psql.yml
+      vars:
+        tl_sql: SELECT tideline.open_updates()
+        tl_sql_label: Read the open updates
+
+    - name: Tiers
+      ansible.builtin.set_fact:
+        tl_items: >-
+          {{ (tl_psql.stdout | from_json)
+             | tideline_tier(tideline_policy, tideline_hold, tideline_apply_methods) }}
+
+    - name: Replace the plan
+      ansible.builtin.include_tasks: ../tasks/psql.yml
+      vars:
+        tl_sql: SELECT tideline.set_plan(%JSON%)
+        tl_sql_json:
+          job: "{{ awx_job_id | default('cli') | string }}"
+          items: "{{ tl_items }}"
+          keep_days: "{{ tideline_keep_days | int }}"
+        tl_sql_label: Store the plan
+        tl_sql_changes: true
+
+    - name: Metrics
+      ansible.builtin.include_tasks: ../tasks/psql.yml
+      vars:
+        tl_sql: SELECT tideline.metrics()
+        tl_sql_label: Metrics from the database
+
+    - name: Textfile for node_exporter
+      ansible.builtin.copy:
+        dest: "{{ tideline_textfile_dir }}/tideline.prom"
+        content: "{{ tl_psql.stdout }}\n"
+        mode: "0644"
+      delegate_to: "{{ tideline_store_host }}"
+      become: true
+
+    - name: Plan
+      ansible.builtin.debug:
+        msg: >-
+          {{ tl_items | length }} open updates:
+          {% for t in ['auto', 'approve', 'manual', 'hold'] %}{{ t }}={{ tl_items | selectattr('tier', 'eq', t) | list | length }} {% endfor %}

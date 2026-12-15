@@ -2,8 +2,8 @@
 
 What can be updated, everywhere, in one Grafana dashboard: for every system, each pending
 update with the **installed version and when it was installed**, the **version on offer**,
-and **the advisory or release notes behind it** (text and link). Read-only: Tideline never
-installs, upgrades or removes anything.
+and **the advisory or release notes behind it** (text and link). Collecting is read-only;
+installing is a separate, policy-driven step (see *Approve & automate*).
 
 | Source | Where | What it reads | Notes / links |
 |---|---|---|---|
@@ -93,6 +93,46 @@ probe falls back to `installed` and shows its error in the Appliances table. Hos
 catalog are never treated as Linux hosts, even if they are in the inventory; `tideline_skip: true`
 leaves out any other host.
 
+## Approve & automate
+
+`plan.yml` sorts every open update into a **tier**; `apply.yml` installs the **auto** tier.
+Nothing outside the auto tier is ever touched.
+
+| Tier | Default rules (`tideline_policy`, first match wins) | What happens |
+|---|---|---|
+| `auto` | dnf `security` / `bugfix` (not kernels); container same-tag `rebuild` | installed by the nightly *Tideline apply* workflow |
+| `approve` | dnf `kernel*` / `kmod-*` (reboot); container `patch` / `minor` (newer tag) | shown as waiting; the approval step comes in phase 2 |
+| `manual` | `major` versions; anything no rule matches (AUR, pacman, appliances, ...) | report only |
+| `hold` | `tideline_hold`, checked before the policy: the `postgres` container, AAP's own containers | never touched |
+
+A rule names any of `host`, `source`, `name`, `arch`, `type` (advisory type), `severity`,
+`container` (a container's name), `security` (true/false), as globs or lists of globs, plus
+`tier` and `why` (shown in the Planned panel). An auto-tier update that `apply.yml` has no method
+for (`tideline_apply_methods`) is planned as manual. Both lists are seeded into AAP once
+(Inventories > homelab > Variables); edit them there.
+
+What `apply.yml` does on each host with work (`files/tideline_apply.py`, as root):
+
+1. **Snapshot:** starts `pbs-backup-host.service` (the backup project's nightly file backup,
+   database dumps included) and waits. No unit, or it failed: nothing changes on that host
+   (`tideline_apply_require_snapshot`).
+2. **dnf:** one `dnf upgrade` of every planned `name.arch`. The transaction id goes in the log;
+   undo with `dnf history undo <id>`.
+3. **Containers (same-tag rebuilds):** pull the tag, restart the systemd units (Quadlets) of the
+   containers on the old image, wait until each unit is active and its container running and
+   healthy (`tideline_apply_health_timeout`). If not, the tag goes back to the old image and the
+   units restart on it (**rolled_back**). Containers not started by systemd are skipped.
+4. Every outcome goes into `tideline.actions` (dashboard: **Planned** and **Apply log**). The
+   job fails when anything failed or was rolled back, and `TidelineApplyFailed` fires.
+
+The plan is only acted on while fresh (`tideline_plan_max_age_hours`), and only for updates
+still open. A dry run (`-e tideline_apply_dry_run=true`, or the survey) takes no snapshot,
+changes nothing, and logs what it would have done as `skipped`.
+
+Not yet (phase 2): the AAP approval node for the approve tier, reboots, and tag bumps (images
+from others: tags pinned in inventory variables and bumped by the job; your own images: a patch
+for you to commit).
+
 ## Running it
 
 ### In AAP
@@ -117,6 +157,11 @@ key (Enter skips any of them), then creates or updates:
 
 Then run **Tideline deploy** once and launch the **Tideline** workflow.
 
+**Workflows.** *Tideline* (every 6 h) is collect, OPNsense, then plan, so the Planned panel stays
+current. *Tideline apply* is collect, plan, apply, then collect again (always), so applied
+updates resolve on the dashboard. Its schedule, *Tideline apply nightly* (03:37), is created
+**disabled**: run *Tideline apply* with Dry run = true, then the workflow by hand, then enable it.
+
 ### On the CLI
 
 ```bash
@@ -126,6 +171,8 @@ cp playbooks/group_vars/all/vault.yml.example playbooks/group_vars/all/vault.yml
 ansible-vault encrypt playbooks/group_vars/all/vault.yml
 ansible-playbook -i inventory.yml playbooks/deploy.yml  -e @../site-vars.yml --ask-vault-pass -K
 ansible-playbook -i inventory.yml playbooks/collect.yml -e @../site-vars.yml --ask-vault-pass -K
+ansible-playbook -i inventory.yml playbooks/plan.yml    -e @../site-vars.yml -K
+ansible-playbook -i inventory.yml playbooks/apply.yml   -e @../site-vars.yml -K -e tideline_apply_dry_run=true
 ```
 
 The collector also runs by hand on any host (it is installed at `tideline_collector_path`):
@@ -174,11 +221,13 @@ All defaults are in `playbooks/roles/tideline_defaults/defaults/main.yml`. The o
 | `TidelineCriticalSecurityUpdate` | a critical security update has waited over `tideline_alert_critical_days` (3) |
 | `TidelineHighSecurityUpdate` | a high/important one over `tideline_alert_high_days` (14) |
 | `TidelineRebootPending` | a reboot has been needed for `tideline_alert_reboot_days` (14) |
+| `TidelineApplyFailed` | an automatic update failed or was rolled back in the last 24 h |
 
 Metrics: `tideline_updates_pending{host,kind,source}`, `tideline_security_pending{host,severity}`,
 `tideline_security_oldest_timestamp_seconds{host,severity}`, `tideline_reboot_required{host}`,
 `tideline_last_success_timestamp_seconds{host,kind}`, `tideline_collect_errors{host}`,
-`tideline_appliance_update_available{appliance}`.
+`tideline_appliance_update_available{appliance}`, `tideline_planned{host,tier}`,
+`tideline_actions_finished_24h{host,status}`.
 
 ## Limits worth knowing
 
