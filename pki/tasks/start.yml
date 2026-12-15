@@ -14,7 +14,13 @@
   ansible.builtin.systemd_service:
     name: "{{ pki_name }}-pod.service"
     scope: user
-    state: "{{ 'restarted' if pki_units.results[0] is changed and pki_pod_state.status.ActiveState | default('') == 'active' else 'started' }}"
+    # Restart the whole pod when any unit changed: restarting one container of a
+    # Quadlet pod whose other container unit also changed takes the pod down
+    # (seen 2026-12-15 when image pins changed both containers), and the
+    # BindsTo= start of the container then fails on the stopped pod.
+    state: >-
+      {{ 'restarted' if (pki_units.results | select('changed') | list | length > 0)
+                        and pki_pod_state.status.ActiveState | default('') == 'active' else 'started' }}
   become: true
   become_user: "{{ pki_owner }}"
   environment: "{{ pki_user_env }}"
@@ -29,6 +35,7 @@
   become_user: "{{ pki_owner }}"
   environment: "{{ pki_user_env }}"
   when: pki_restart_ca | bool and pki_pod_state.status.ActiveState | default('') == 'active'
+    and not (pki_pod_started is changed)
 
 - name: Restart the landing page
   ansible.builtin.systemd_service:
@@ -39,6 +46,7 @@
   become_user: "{{ pki_owner }}"
   environment: "{{ pki_user_env }}"
   when: pki_restart_web | bool and pki_pod_state.status.ActiveState | default('') == 'active'
+    and not (pki_pod_started is changed)
 
 - name: Step-ca answers /health
   ansible.builtin.uri:
