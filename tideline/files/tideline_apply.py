@@ -3,19 +3,24 @@
 
 stdin:  {"actions": [{id, source, name, arch, advisory_type, ...}],
          "snapshot": true, "require_snapshot": true, "snapshot_unit": "pbs-backup-host.service",
-         "snapshot_timeout": 14400, "health_timeout": 180, "dry_run": false}
+         "snapshot_timeout": 14400, "health_timeout": 180, "dry_run": false,
+         "restart_first": ["postgres", "pg-*", "*-db", ...]}
 stdout: {"snapshot": "...", "results": [{"id": n, "status": "...", "detail": "..."}]}
 status: applied | rolled_back | failed | skipped
 
 Order: a PBS file backup first (database dumps included), then dnf, then container rebuilds.
  dnf        one transaction for every planned package (name.arch); undo with
             `dnf history undo <id>` (the id is in the detail).
- container  same-tag rebuilds only: pull the tag, restart the systemd units (Quadlets) of the
+ container  same-tag rebuilds only, databases and caches first (restart_first: globs on the
+            image name, e.g. pg-gvm in .../community/pg-gvm:stable), so the services that use
+            them restart onto a database that is already back. Each: pull the tag, restart the
+            systemd units (Quadlets) of the
             containers that ran the old image, wait until each unit is active and its container
             healthy. If it isn't, the tag goes back to the old image and the units restart again
             (rolled_back). Containers not started by systemd are skipped, never touched.
 Standard library only, Python 3.6+.
 """
+import fnmatch
 import json
 import os
 import pwd
@@ -183,6 +188,23 @@ def container_apply(a, cfg):
                                              "back on %s" % old[:12] if back else "ROLLBACK ALSO FAILED: " + why3))
 
 
+def image_base(ref):
+    """pg-gvm from registry.example.net/community/pg-gvm:stable (or @sha256:...)."""
+    last = ref.rsplit("/", 1)[-1]
+    return last.split("@", 1)[0].split(":", 1)[0]
+
+
+def restart_order(acts, first):
+    """Stable sort: images matching a restart_first glob, in glob order, before the rest."""
+    def rank(a):
+        base = image_base(a["name"])
+        for i, g in enumerate(first):
+            if fnmatch.fnmatchcase(base, g):
+                return i
+        return len(first)
+    return sorted(acts, key=rank)
+
+
 def main():
     cfg = json.load(sys.stdin)
     acts = cfg.get("actions") or []
@@ -202,7 +224,8 @@ def main():
     if dnf:
         for i, st, d in dnf_apply(dnf, cfg):
             out["results"].append({"id": i, "status": st, "detail": d})
-    for a in (a for a in acts if a["source"] == "container"):
+    first = cfg.get("restart_first") or []
+    for a in restart_order([a for a in acts if a["source"] == "container"], first):
         try:
             st, d = container_apply(a, cfg)
         except Exception as e:  # one image never stops the others

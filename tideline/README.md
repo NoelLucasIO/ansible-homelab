@@ -118,7 +118,9 @@ What `apply.yml` does on each host with work (`files/tideline_apply.py`, as root
    (`tideline_apply_require_snapshot`).
 2. **dnf:** one `dnf upgrade` of every planned `name.arch`. The transaction id goes in the log;
    undo with `dnf history undo <id>`.
-3. **Containers (same-tag rebuilds):** pull the tag, restart the systemd units (Quadlets) of the
+3. **Containers (same-tag rebuilds):** databases and caches first (`tideline_apply_restart_first`,
+   globs on the image name: `pg-*`, `postgres`, `valkey`, ...), so applications restart onto a
+   database that's already back. For each: pull the tag, restart the systemd units (Quadlets) of the
    containers on the old image, wait until each unit is active and its container running and
    healthy (`tideline_apply_health_timeout`). If not, the tag goes back to the old image and the
    units restart on it (**rolled_back**). Containers not started by systemd are skipped.

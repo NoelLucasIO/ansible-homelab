@@ -102,6 +102,10 @@ tideline_apply_require_snapshot: true       # no snapshot (no unit, or it failed
 tideline_apply_snapshot_unit: pbs-backup-host.service
 tideline_apply_snapshot_timeout: 14400
 tideline_apply_health_timeout: 180          # seconds for a restarted container to be active/healthy
+# Container rebuilds whose image name (last path part, no tag) matches one of these go first,
+# in this order, so applications restart onto databases/caches that are already back up.
+tideline_apply_restart_first: [postgres, "pg-*", "*-pg", "*postgres*", mariadb, mysql, "*-db", "*-database",
+                               valkey, redis, "*-redis", "*clickhouse*", opensearch, elasticsearch]
 tideline_apply_timeout: 21600               # whole run per host (async)
 tideline_apply_dry_run: false               # true: snapshot skipped, nothing changed, plan marked skipped
 tideline_plan_max_age_hours: 12             # apply.yml skips a plan older than this

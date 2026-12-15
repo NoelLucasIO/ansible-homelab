@@ -80,6 +80,7 @@
               'snapshot_unit': tideline_apply_snapshot_unit,
               'snapshot_timeout': tideline_apply_snapshot_timeout | int,
               'health_timeout': tideline_apply_health_timeout | int,
+              'restart_first': tideline_apply_restart_first,
               'dry_run': tideline_apply_dry_run | bool} | to_json }}
         chdir: /
       async: "{{ tideline_apply_timeout | int }}"
