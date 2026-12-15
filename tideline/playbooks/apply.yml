@@ -1,9 +1,15 @@
 ---
-# Tideline apply: carry out the auto tier of the current plan (plan.yml), host by host.
-#   1. Claim the auto-tier rows (planned within tideline_plan_max_age_hours, update still open).
+# Tideline apply: carry out one tier of the plan (plan.yml), host by host.
+#   tideline_apply_tier=auto     (nightly) the auto-tier rows planned within
+#                                tideline_plan_max_age_hours whose update is still open
+#   tideline_apply_tier=approve  only inside the "Tideline approve" workflow, after its approval:
+#                                exactly the rows that approval was asked for
+#   1. Claim those rows.
 #   2. On each host with work: PBS file backup first (tideline_apply_snapshot), then dnf, then
 #      same-tag container rebuilds with a health check and rollback (files/tideline_apply.py).
-#   3. Record every outcome; the job fails when anything failed or was rolled back.
+#   3. Record every outcome. Tag bumps of Ansible-managed Quadlets go into image_pins in AAP
+#      (Tideline AAP credential) so a redeploy keeps them. The job fails when anything failed or
+#      was rolled back, or a pin couldn't be recorded.
 # Run collect.yml afterwards (the "Tideline apply" workflow does) so applied rows resolve.
 #   ansible-playbook playbooks/apply.yml -i inventory.yml -e @../site-vars.yml -K [-e tideline_apply_dry_run=true]
 - name: Claim the plan
@@ -12,6 +18,16 @@
   roles:
     - tideline_defaults
   tasks:
+    - name: Tier
+      ansible.builtin.assert:
+        that:
+          - tideline_apply_tier in ['auto', 'approve']
+          - tideline_apply_tier == 'auto' or awx_workflow_job_id is defined
+        fail_msg: >-
+          tideline_apply_tier is auto or approve; the approve tier runs only inside the
+          "{{ tideline_approval_workflow }}" workflow (after its approval).
+        quiet: true
+
     - name: Hosts this run may touch
       ansible.builtin.set_fact:
         tl_apply_targets: "{{ query('ansible.builtin.inventory_hostnames', tideline_apply_hosts) }}"
@@ -24,9 +40,11 @@
         tl_sql: >-
           SELECT tideline.claim('{{ tl_job | regex_replace("[^A-Za-z0-9_.:-]", "") }}',
           {{ tideline_plan_max_age_hours | int }},
-          ARRAY(SELECT jsonb_array_elements_text(%JSON%)))
+          ARRAY(SELECT jsonb_array_elements_text(%JSON%)), '{{ tideline_apply_tier }}',
+          {{ ("'" ~ (awx_workflow_job_id | string | regex_replace('[^0-9]', '')) ~ "'")
+             if tideline_apply_tier == 'approve' else 'NULL' }})
         tl_sql_json: "{{ tl_apply_targets }}"
-        tl_sql_label: Claim the auto tier
+        tl_sql_label: Claim the {{ tideline_apply_tier }} tier
         tl_sql_changes: true
 
     - name: Claimed
@@ -130,6 +148,30 @@
       ansible.builtin.debug:
         msg: "{{ tl_psql.stdout }}"
 
+    - name: Tag bumps to pin
+      ansible.builtin.set_fact:
+        tl_pins: "{{ tl_results | default([]) | selectattr('pin', 'defined') | map(attribute='pin') | list }}"
+        tl_aap_ok: "{{ aap_hostname | default('') | length > 0 and aap_token | default('') | length > 0 }}"
+
+    - name: Pins into image_pins, so a redeploy keeps the new tags - {{ tideline_pin_inventory }}
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", "{{ playbook_dir }}/../files/tideline_aap.py", pins]
+        stdin: "{{ {'inventory': tideline_pin_inventory, 'changes': tl_pins} | to_json }}"
+      environment:
+        AAP_HOSTNAME: "{{ aap_hostname | default('') }}"
+        AAP_TOKEN: "{{ aap_token | default('') }}"
+        AAP_VALIDATE_CERTS: "{{ aap_validate_certs | default(false) | string }}"
+      register: tl_pin_out
+      changed_when: (tl_pin_out.stdout | from_json).changed
+      failed_when: false
+      when: tl_pins | length > 0 and tl_aap_ok | bool
+
+    - name: Pins
+      ansible.builtin.debug:
+        msg: >-
+          {{ tl_pins | map(attribute='from') | zip(tl_pins | map(attribute='to')) | map('join', ' -> ') | list
+             if tl_pins | length > 0 else 'no tag bumps to pin' }}
+
     - name: Metrics
       ansible.builtin.include_tasks: ../tasks/psql.yml
       vars:
@@ -148,6 +190,16 @@
       ansible.builtin.assert:
         that: tl_bad | length == 0
         fail_msg: "{{ tl_bad | length }} change(s) failed or were rolled back; see the Apply log panel."
+        quiet: true
+
+    - name: Fail the job when a pin wasn't recorded (a redeploy would undo that bump)
+      ansible.builtin.assert:
+        that: tl_pins | length == 0 or (tl_aap_ok | bool and tl_pin_out.rc | default(1) == 0)
+        fail_msg: >-
+          Couldn't record {{ tl_pins | length }} image pin(s) in {{ tideline_pin_inventory }}
+          ({{ tl_pin_out.stderr | default('no Tideline AAP credential on this job') }}). The live
+          Quadlets run the new tags, but redeploying their project would go back: add the pins by hand
+          (image_pins, Inventories > {{ tideline_pin_inventory }} > Variables): {{ tl_pins | to_json }}
         quiet: true
       vars:
         tl_bad: "{{ tl_results | default([]) | selectattr('status', 'in', ['failed', 'rolled_back']) | list }}"

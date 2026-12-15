@@ -10,6 +10,8 @@ install_alloy: true
 install_splunk_uf: true
 
 alloy_image: docker.io/grafana/alloy:v1.23.0
+# What actually runs: alloy_image, unless Tideline pinned a newer tag (image_pins, AAP inventory).
+alloy_image_run: "{{ (image_pins | default({})).get(alloy_image, alloy_image) }}"
 alloy_loki_push_url: http://192.0.2.45:3500/loki/api/v1/push
 alloy_http_port: 12345
 alloy_journal_max_age: 12h

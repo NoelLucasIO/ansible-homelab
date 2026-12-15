@@ -6,7 +6,7 @@ Wants=network-online.target
 After=network-online.target
 
 [Container]
-Image={{ alloy_image }}
+Image={{ alloy_image_run }}
 ContainerName=alloy
 Network=host
 # read-only access to the host journal; skip SELinux relabelling of system paths

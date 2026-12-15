@@ -1,0 +1,73 @@
+---
+# Approval bookkeeping for plan.yml (tl_approval_step: reconcile | launch). AAP calls go through
+# files/tideline_aap.py with the Tideline AAP credential (tl_aap_env).
+- name: Approval state
+  ansible.builtin.include_tasks: psql.yml
+  vars:
+    tl_sql: SELECT tideline.approve_pending()
+    tl_sql_label: Approval state
+
+- name: Approval state, parsed
+  ansible.builtin.set_fact:
+    tl_appr: "{{ tl_psql.stdout | from_json }}"
+
+# --- reconcile: what became of each open approval -------------------------------------
+- name: Ask AAP about open approvals
+  ansible.builtin.command:
+    argv: ["{{ ansible_playbook_python }}", "{{ playbook_dir }}/../files/tideline_aap.py", reconcile]
+    stdin: "{{ {'jobs': tl_appr.awaiting_jobs} | to_json }}"
+  environment: "{{ tl_aap_env }}"
+  register: tl_rec
+  changed_when: false
+  when:
+    - tl_approval_step == 'reconcile'
+    - tl_appr.awaiting_jobs | length > 0
+
+- name: Resolve the ones that ended
+  ansible.builtin.include_tasks: psql.yml
+  vars:
+    tl_sql: SELECT tideline.resolve_awaiting(%JSON%)
+    tl_sql_json: "{{ tl_rec.stdout | from_json }}"
+    tl_sql_label: Resolve ended approvals
+    tl_sql_changes: true
+  when:
+    - tl_approval_step == 'reconcile'
+    - tl_rec.stdout is defined
+    - tl_rec.stdout | from_json | rejectattr('state', 'eq', 'waiting') | list | length > 0
+
+- name: Approvals
+  ansible.builtin.debug:
+    msg: "{{ tl_rec.stdout | from_json | map(attribute='job') | zip(tl_rec.stdout | from_json | map(attribute='state')) | map('join', ': ') | list }}"
+  when: tl_approval_step == 'reconcile' and tl_rec.stdout is defined
+
+# --- launch: one approval for the approve tier -----------------------------------------
+- name: Launch {{ tideline_approval_workflow }}
+  ansible.builtin.command:
+    argv: ["{{ ansible_playbook_python }}", "{{ playbook_dir }}/../files/tideline_aap.py", launch]
+    stdin: "{{ {'workflow': tideline_approval_workflow} | to_json }}"
+  environment: "{{ tl_aap_env }}"
+  register: tl_launch
+  changed_when: true
+  when:
+    - tl_approval_step == 'launch'
+    - tl_appr.planned | int > 0
+    - tl_appr.awaiting_jobs | length == 0
+
+- name: Rows now await that workflow
+  ansible.builtin.include_tasks: psql.yml
+  vars:
+    tl_sql: "SELECT tideline.mark_awaiting('{{ (tl_launch.stdout | from_json).job | regex_replace('[^0-9]', '') }}')"
+    tl_sql_label: Mark awaiting
+    tl_sql_changes: true
+  when: tl_launch is changed  # noqa: no-handler
+
+- name: Approval
+  ansible.builtin.debug:
+    msg: >-
+      {{ ('Approval requested: workflow job ' ~ (tl_launch.stdout | from_json).job ~ ' for '
+          ~ tl_appr.planned ~ ' update(s); approve it in AAP (Jobs, or the bell).') if tl_launch is changed
+         else ('Approval already open (' ~ tl_appr.awaiting_jobs | join(', ') ~ '); '
+               ~ tl_appr.planned ~ ' newer approve-tier update(s) wait for the next round')
+         if tl_appr.awaiting_jobs | length > 0 and tl_appr.planned | int > 0
+         else 'Nothing needs approval.' }}
+  when: tl_approval_step == 'launch'

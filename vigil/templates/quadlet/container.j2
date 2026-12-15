@@ -16,7 +16,7 @@ StartLimitBurst=60
 
 [Container]
 ContainerName={{ c.name }}
-Image={{ c.image }}
+Image={{ (image_pins | default({})).get(c.image, c.image) }}
 Pod={{ vigil_name }}.pod
 {% if c.kind == 'job' %}
 StartWithPod=false

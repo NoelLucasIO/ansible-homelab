@@ -6,7 +6,7 @@ After=postgres.service
 
 [Container]
 ContainerName={{ pki_name }}-ca
-Image={{ pki_stepca_image }}
+Image={{ (image_pins | default({})).get(pki_stepca_image, pki_stepca_image) }}
 Pod={{ pki_name }}.pod
 LogDriver=journald
 Environment=TZ={{ pki_tz }}

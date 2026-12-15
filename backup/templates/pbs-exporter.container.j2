@@ -6,7 +6,7 @@ After=network-online.target
 
 [Container]
 ContainerName=pbs-exporter
-Image={{ pbs_exporter_image }}
+Image={{ (image_pins | default({})).get(pbs_exporter_image, pbs_exporter_image) }}
 Network=host
 LogDriver=journald
 EnvironmentFile={{ pbs_exporter_conf_dir }}/env

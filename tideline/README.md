@@ -95,13 +95,13 @@ leaves out any other host.
 
 ## Approve & automate
 
-`plan.yml` sorts every open update into a **tier**; `apply.yml` installs the **auto** tier.
-Nothing outside the auto tier is ever touched.
+`plan.yml` sorts every open update into a **tier**; `apply.yml` installs the **auto** tier every
+night, and the **approve** tier once you approve it in AAP. Manual and hold are never touched.
 
 | Tier | Default rules (`tideline_policy`, first match wins) | What happens |
 |---|---|---|
 | `auto` | dnf `security` / `bugfix` (not kernels); container same-tag `rebuild` | installed by the nightly *Tideline apply* workflow |
-| `approve` | dnf `kernel*` / `kmod-*` (reboot); container `patch` / `minor` (newer tag) | shown as waiting; the approval step comes in phase 2 |
+| `approve` | dnf `kernel*` / `kmod-*` (reboot); container `patch` / `minor` (newer tag) | installed after you approve the *Tideline approve* workflow (see *Approvals*) |
 | `manual` | `major` versions; anything no rule matches (AUR, pacman, appliances, ...) | report only |
 | `hold` | `tideline_hold`, checked before the policy: the `postgres` container, AAP's own containers | never touched |
 
@@ -118,12 +118,16 @@ What `apply.yml` does on each host with work (`files/tideline_apply.py`, as root
    (`tideline_apply_require_snapshot`).
 2. **dnf:** one `dnf upgrade` of every planned `name.arch`. The transaction id goes in the log;
    undo with `dnf history undo <id>`.
-3. **Containers (same-tag rebuilds):** databases and caches first (`tideline_apply_restart_first`,
+3. **Containers:** databases and caches first (`tideline_apply_restart_first`,
    globs on the image name: `pg-*`, `postgres`, `valkey`, ...), so applications restart onto a
    database that's already back. For each: pull the tag, restart the systemd units (Quadlets) of the
    containers on the old image, wait until each unit is active and its container running and
    healthy (`tideline_apply_health_timeout`). If not, the tag goes back to the old image and the
    units restart on it (**rolled_back**). Containers not started by systemd are skipped.
+   **Tag bumps** (`patch` / `minor`, approve tier): every Quadlet of that user with the line
+   `Image=<old ref>` gets the new tag (the new image is pulled first, so a failed pull changes
+   nothing), then daemon-reload, restart and the same health check; on failure the files are
+   restored and the units restart on the old image.
 4. Every outcome goes into `tideline.actions` (dashboard: **Planned** and **Apply log**). The
    job fails when anything failed or was rolled back, and `TidelineApplyFailed` fires.
 
@@ -131,9 +135,46 @@ The plan is only acted on while fresh (`tideline_plan_max_age_hours`), and only 
 still open. A dry run (`-e tideline_apply_dry_run=true`, or the survey) takes no snapshot,
 changes nothing, and logs what it would have done as `skipped`.
 
-Not yet (phase 2): the AAP approval node for the approve tier, reboots, and tag bumps (images
-from others: tags pinned in inventory variables and bumped by the job; your own images: a patch
-for you to commit).
+Tideline **never reboots**. A dnf transaction that leaves the host needing one says
+`REBOOT NEEDED` in the Apply log, and `TidelineRebootPending` keeps reminding you.
+
+### Approvals
+
+Each *Tideline plan* run (every 6 h and nightly) checks the approve tier:
+
+* approve-tier updates planned and **no approval open** → it launches the *Tideline approve*
+  workflow (approval node → apply of the approve tier → collect) and marks those rows
+  **awaiting** that workflow job (Planned panel: *awaiting approval*; alert
+  `TidelineApprovalWaiting`). Approve it in AAP (Jobs, or the notification bell).
+* **approved** → the apply step installs exactly the rows that approval was asked for (not
+  anything planned since), PBS snapshot first, as above.
+* **denied** → those versions stay `manual` ("approval denied <date>"); a newer version is asked
+  about again.
+* **timed out** (`tideline_approval_timeout`, 7 days) or cancelled → asked again next plan run.
+* an approval is already open → newer approve-tier updates wait for the next round.
+
+The plan and apply jobs reach AAP as **`tideline-bot`**, a service account with exactly two
+roles: *WorkflowJobTemplate Execute* on *Tideline approve* and *Inventory Admin* on the pin
+inventory. `aap-setup.yml` creates it and puts its token into the credential
+`homelab-tideline-aap` (`-e tl_rotate_bot_token=true` mints a new one).
+
+### Image pins
+
+A tag bump changes the live Quadlet, but the next deploy of that project would render the old
+tag again. So every applied bump is recorded in **`image_pins`** (AAP > Inventories > homelab >
+Variables), which maps the image a template asks for to the image that runs:
+
+```yaml
+image_pins:
+  quay.io/keycloak/keycloak:26.8.2: quay.io/keycloak/keycloak:26.8.3
+```
+
+Every Quadlet template in this repo renders
+`Image={{ (image_pins | default({})).get(<image var>, <image var>) }}` (Alloy uses
+`alloy_image_run`, Vigil's feed list uses the same lookup), so a redeploy keeps the bumped tag. A
+later bump of the same image moves the entry on (26.8.2 → 26.8.4). Committing the new tag as the
+project's default retires the pin by itself: its key no longer matches anything. Pins are recorded
+for hand-made Quadlets too (harmless, and the Alloy user-Quadlet play reads them).
 
 ## Running it
 
@@ -160,7 +201,7 @@ key (Enter skips any of them), then creates or updates:
 Then run **Tideline deploy** once and launch the **Tideline** workflow.
 
 **Workflows.** *Tideline* (every 6 h) is collect, OPNsense, then plan, so the Planned panel stays
-current. *Tideline apply* is collect, plan, apply, then collect again (always), so applied
+current (and approvals get requested). *Tideline approve* has no schedule: plan launches it. *Tideline apply* is collect, plan, apply, then collect again (always), so applied
 updates resolve on the dashboard. Its schedule, *Tideline apply nightly* (03:37), is created
 **disabled**: run *Tideline apply* with Dry run = true, then the workflow by hand, then enable it.
 
@@ -224,12 +265,13 @@ All defaults are in `playbooks/roles/tideline_defaults/defaults/main.yml`. The o
 | `TidelineHighSecurityUpdate` | a high/important one over `tideline_alert_high_days` (14) |
 | `TidelineRebootPending` | a reboot has been needed for `tideline_alert_reboot_days` (14) |
 | `TidelineApplyFailed` | an automatic update failed or was rolled back in the last 24 h |
+| `TidelineApprovalWaiting` | updates have waited 30 min for your approval in AAP |
 
 Metrics: `tideline_updates_pending{host,kind,source}`, `tideline_security_pending{host,severity}`,
 `tideline_security_oldest_timestamp_seconds{host,severity}`, `tideline_reboot_required{host}`,
 `tideline_last_success_timestamp_seconds{host,kind}`, `tideline_collect_errors{host}`,
 `tideline_appliance_update_available{appliance}`, `tideline_planned{host,tier}`,
-`tideline_actions_finished_24h{host,status}`.
+`tideline_actions_finished_24h{host,status}`, `tideline_awaiting_approval{host}`.
 
 ## Limits worth knowing
 

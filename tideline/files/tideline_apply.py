@@ -5,12 +5,15 @@ stdin:  {"actions": [{id, source, name, arch, advisory_type, ...}],
          "snapshot": true, "require_snapshot": true, "snapshot_unit": "pbs-backup-host.service",
          "snapshot_timeout": 14400, "health_timeout": 180, "dry_run": false,
          "restart_first": ["postgres", "pg-*", "*-db", ...]}
-stdout: {"snapshot": "...", "results": [{"id": n, "status": "...", "detail": "..."}]}
+stdout: {"snapshot": "...", "results": [{"id": n, "status": "...", "detail": "...",
+                                         "pin": {"from": ref, "to": ref}}]}   (pin: every applied
+        tag bump, so apply.yml records it in image_pins and a redeploy keeps the new tag)
 status: applied | rolled_back | failed | skipped
 
 Order: a PBS file backup first (database dumps included), then dnf, then container rebuilds.
  dnf        one transaction for every planned package (name.arch); undo with
-            `dnf history undo <id>` (the id is in the detail).
+            `dnf history undo <id>` (the id is in the detail). Never reboots: when the host
+            needs one afterwards the detail says so.
  container  same-tag rebuilds only, databases and caches first (restart_first: globs on the
             image name, e.g. pg-gvm in .../community/pg-gvm:stable), so the services that use
             them restart onto a database that is already back. Each: pull the tag, restart the
@@ -18,11 +21,16 @@ Order: a PBS file backup first (database dumps included), then dnf, then contain
             containers that ran the old image, wait until each unit is active and its container
             healthy. If it isn't, the tag goes back to the old image and the units restart again
             (rolled_back). Containers not started by systemd are skipped, never touched.
+ tag bump   (patch/minor, approved): every Quadlet file of that user with the line
+            Image=<old ref> gets Image=<new ref>; the new image is pulled first, then
+            daemon-reload, restart and the same health check. On failure the files are restored
+            and the units restart on the old image (rolled_back).
 Standard library only, Python 3.6+.
 """
 import fnmatch
 import json
 import os
+import re
 import pwd
 import subprocess
 import sys
@@ -92,6 +100,9 @@ def dnf_apply(acts, cfg):
             tid = first
             break
     detail = "dnf transaction %s (undo: dnf history undo %s)" % (tid, tid) if tid else "dnf upgrade done"
+    rc, _, _ = run(["dnf", "needs-restarting", "-r"], timeout=120)
+    if rc == 1:
+        detail += "; REBOOT NEEDED (Tideline never reboots)"
     return [(a["id"], "applied", detail) for a in acts]
 
 
@@ -101,13 +112,16 @@ def image_id(user, ref):
     return out.strip() if rc == 0 else ""
 
 
-def containers_of(user, img):
+def containers_of(user, img, ref):
+    """Containers created from ref that run image img. Matching the reference too matters:
+    nginx:alpine and nginx:1.31.11-alpine can be the same image, but only containers created
+    from the tag being changed may restart."""
     rc, out, err = run(as_user(user, ["podman", "ps", "-a", "--format", "json"]), timeout=120)
     if rc != 0:
         raise RuntimeError("podman ps: " + tail(err, 200))
     found = []
     for c in json.loads(out or "[]"):
-        if c.get("ImageID") == img:
+        if c.get("ImageID") == img and c.get("Image") == ref:
             names = c.get("Names") or []
             found.append({"name": names[0] if names else c.get("Id", "")[:12],
                           "unit": (c.get("Labels") or {}).get("PODMAN_SYSTEMD_UNIT", "")})
@@ -159,7 +173,7 @@ def container_apply(a, cfg):
     old = image_id(user, ref)
     if not old:
         return "failed", "no local image %s for %s" % (ref, user)
-    users_of = containers_of(user, old)
+    users_of = containers_of(user, old, ref)
     if not users_of:
         return "skipped", "no container runs %s any more" % ref
     loose = [c["name"] for c in users_of if not c["unit"]]
@@ -205,6 +219,91 @@ def restart_order(acts, first):
     return sorted(acts, key=rank)
 
 
+# --------------------------------------------------------------------------- tag bumps
+def quadlet_dirs(user):
+    if user in ("root", ""):
+        return ["/etc/containers/systemd"]
+    return [os.path.join(pwd.getpwnam(user).pw_dir, ".config/containers/systemd")]
+
+
+def quadlet_files(user, ref):
+    """Quadlet files of this user (searched recursively) whose Image= line is exactly ref."""
+    line = re.compile(r"^Image=" + re.escape(ref) + r"\s*$", re.M)
+    found = []
+    for d in quadlet_dirs(user):
+        for root, _, files in os.walk(d):
+            for f in files:
+                if f.endswith((".container", ".pod", ".kube", ".image")):
+                    path = os.path.join(root, f)
+                    try:
+                        with open(path) as fh:
+                            text = fh.read()
+                    except OSError:
+                        continue
+                    if line.search(text):
+                        found.append((path, text))
+    return found
+
+
+def write_keep(path, text):
+    """Rewrite in place: same inode, so owner, group and mode stay as they were."""
+    with open(path, "r+") as fh:
+        fh.seek(0)
+        fh.write(text)
+        fh.truncate()
+
+
+def container_bump(a, cfg):
+    user, old_ref = a.get("arch") or "root", a["name"]
+    new_tag = (a.get("to_version") or "").strip()
+    if ":" not in old_ref.rsplit("/", 1)[-1] or not re.match(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$", new_tag):
+        return "failed", "can't build the new reference from %r and %r" % (old_ref, a.get("to_version")), None
+    new_ref = old_ref.rsplit(":", 1)[0] + ":" + new_tag
+    try:
+        pwd.getpwnam(user)
+    except KeyError:
+        return "failed", "no user %s here" % user, None
+    files = quadlet_files(user, old_ref)
+    if not files:
+        return "skipped", "no Quadlet of %s has Image=%s; bump it by hand" % (user, old_ref), None
+    old = image_id(user, old_ref)
+    running = containers_of(user, old, old_ref) if old else []
+    loose = [c["name"] for c in running if not c["unit"]]
+    if loose:
+        return "skipped", "not started by systemd, left alone: " + ", ".join(loose), None
+    units = sorted({c["unit"] for c in running})
+    names = [c["name"] for c in running]      # Quadlet containers keep their names across restarts
+    pin = {"from": old_ref, "to": new_ref}
+    where = ", ".join(os.path.basename(p) for p, _ in files)
+    if cfg.get("dry_run"):
+        return "skipped", "dry run: would set Image=%s in %s and restart %s, and pin it in image_pins" % (
+            new_ref, where, ", ".join(units) or "nothing (no container running)"), None
+    rc, _, err = run(as_user(user, ["podman", "pull", "-q", new_ref]), timeout=1800)
+    if rc != 0:
+        return "failed", "pull %s: %s (nothing changed)" % (new_ref, tail(err, 300)), None
+    for path, text in files:
+        write_keep(path, re.sub(r"^Image=" + re.escape(old_ref) + r"(\s*)$", "Image=" + new_ref + r"\1", text, flags=re.M))
+    run(systemctl(user, "daemon-reload"), timeout=120)
+    why = restart(user, units)
+    wait = int(cfg.get("health_timeout", 180))
+    if why:
+        ok, why2 = False, why
+    elif units:
+        ok, why2 = healthy(user, units, names, wait)
+    else:
+        ok, why2 = True, ""
+    if ok:
+        return "applied", "%s -> %s in %s; restarted %s" % (old_ref, new_ref, where, ", ".join(units) or "nothing"), pin
+    for path, text in files:
+        write_keep(path, text)
+    run(systemctl(user, "daemon-reload"), timeout=120)
+    restart(user, units)
+    back, why3 = healthy(user, units, names, wait) if units else (True, "")
+    return ("rolled_back" if back else "failed",
+            "%s failed (%s); %s" % (new_ref, why2, "files restored, back on %s" % old_ref if back
+                                    else "files restored, but ROLLBACK ALSO FAILED: " + why3), None)
+
+
 def main():
     cfg = json.load(sys.stdin)
     acts = cfg.get("actions") or []
@@ -226,11 +325,18 @@ def main():
             out["results"].append({"id": i, "status": st, "detail": d})
     first = cfg.get("restart_first") or []
     for a in restart_order([a for a in acts if a["source"] == "container"], first):
+        pin = None
         try:
-            st, d = container_apply(a, cfg)
+            if a.get("advisory_type") in ("patch", "minor", "major"):
+                st, d, pin = container_bump(a, cfg)
+            else:
+                st, d = container_apply(a, cfg)
         except Exception as e:  # one image never stops the others
             st, d = "failed", "%s: %s" % (type(e).__name__, e)
-        out["results"].append({"id": a["id"], "status": st, "detail": d})
+        res = {"id": a["id"], "status": st, "detail": d}
+        if pin and st == "applied":
+            res["pin"] = pin
+        out["results"].append(res)
     json.dump(out, sys.stdout)
 
 

@@ -1,6 +1,6 @@
 ---
 # One user's rootless Alloy quadlet (alloy_uq: {user, home, uid, path}): move its Image= to
-# alloy_image. Only the Image= line changes; the rest of the hand-written quadlet is left alone.
+# alloy_image_run (alloy_image, or its Tideline pin). Only the Image= line changes; the rest of the hand-written quadlet is left alone.
 # Order: pull, validate every *.alloy file with the new image ('alloy fmt'), edit, restart,
 # wait for /-/ready. A config the new image rejects stops here, before the edit.
 - name: Read the quadlet
@@ -20,7 +20,7 @@
     alloy_uq_text: "{{ alloy_uq_raw.content | b64decode }}"
 
 - name: Update the user's Alloy when its image differs
-  when: alloy_uq_image != alloy_image
+  when: alloy_uq_image != alloy_image_run
   become: true
   become_user: "{{ alloy_uq.user }}"
   environment:
@@ -28,14 +28,14 @@
   block:
     - name: Pull the new image
       containers.podman.podman_image:
-        name: "{{ alloy_image }}"
+        name: "{{ alloy_image_run }}"
 
     - name: Validate the config with the new image (alloy fmt on each *.alloy)
       ansible.builtin.shell:
         cmd: >-
           set -e; n=0; for f in {{ alloy_uq_confdir | quote }}/*.alloy; do [ -e "$f" ] || continue; n=$((n+1));
           podman run --rm --security-opt label=disable -v {{ alloy_uq_confdir | quote }}:/etc/alloy:ro
-          {{ alloy_image | quote }} fmt "/etc/alloy/$(basename "$f")" > /dev/null; done; echo "$n"
+          {{ alloy_image_run | quote }} fmt "/etc/alloy/$(basename "$f")" > /dev/null; done; echo "$n"
         executable: /bin/bash
         chdir: "{{ alloy_uq.home }}"
       register: alloy_uq_fmt
@@ -53,7 +53,7 @@
       ansible.builtin.lineinfile:
         path: "{{ alloy_uq.path }}"
         regexp: '^Image='
-        line: "Image={{ alloy_image }}"
+        line: "Image={{ alloy_image_run }}"
 
     - name: Restart the user's alloy.service
       ansible.builtin.systemd_service:
@@ -73,4 +73,4 @@
 
 - name: Result
   ansible.builtin.debug:
-    msg: "{{ alloy_uq.path }}: {{ 'already on ' ~ alloy_image if alloy_uq_image == alloy_image else alloy_uq_image ~ ' -> ' ~ alloy_image }}"
+    msg: "{{ alloy_uq.path }}: {{ 'already on ' ~ alloy_image_run if alloy_uq_image == alloy_image_run else alloy_uq_image ~ ' -> ' ~ alloy_image_run }}"

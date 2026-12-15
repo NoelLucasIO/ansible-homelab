@@ -111,7 +111,7 @@
 
         - name: Pull the Alloy image
           containers.podman.podman_image:
-            name: "{{ alloy_image }}"
+            name: "{{ alloy_image_run }}"
 
         - name: Deploy Alloy config (validated with 'alloy fmt' before install)
           ansible.builtin.template:
@@ -120,7 +120,7 @@
             owner: root
             group: root
             mode: "0640"
-            validate: podman run --rm --security-opt label=disable -v %s:/tmp/check.alloy:ro {{ alloy_image }} fmt /tmp/check.alloy
+            validate: podman run --rm --security-opt label=disable -v %s:/tmp/check.alloy:ro {{ alloy_image_run }} fmt /tmp/check.alloy
           notify: Restart alloy
 
         - name: Deploy Alloy quadlet

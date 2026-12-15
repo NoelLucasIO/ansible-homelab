@@ -91,12 +91,21 @@ tideline_policy:
 tideline_hold:
   - {source: container, container: postgres, why: Tideline's own database (and others'); upgrade by hand}
   - {host: "aap*", source: container, why: AAP restarting its own containers would kill the job}
-# What apply.yml knows how to do: source -> advisory types ([] = all). An auto-tier update
-# outside this is planned as manual. Tag bumps (patch/minor) come with the approval tier.
+# What apply.yml knows how to do: source -> advisory types ([] = all). An auto- or approve-tier
+# update outside this is planned as manual. patch/minor/major container updates are tag bumps:
+# every Quadlet with Image=<old ref> gets the new tag (major stays manual by the policy above).
 tideline_apply_methods:
   dnf: []
-  container: [rebuild]
+  container: [rebuild, patch, minor, major]
 tideline_apply_hosts: all                   # inventory pattern apply.yml may touch
+tideline_apply_tier: auto                   # auto (nightly) | approve (only from "Tideline approve")
+# --- Approval (phase 2) ---
+# plan.yml launches this workflow (approval node, then apply of the approve tier) when the plan
+# has approve-tier updates and no approval is open. Needs the Tideline AAP credential.
+tideline_approval: true
+tideline_approval_workflow: Tideline approve
+tideline_approval_timeout: 604800           # seconds an approval stays open (7 days), then asked again
+tideline_pin_inventory: homelab             # where image_pins lives (repo Quadlet templates read it)
 tideline_apply_snapshot: true               # PBS file backup (database dumps included) first
 tideline_apply_require_snapshot: true       # no snapshot (no unit, or it failed): change nothing
 tideline_apply_snapshot_unit: pbs-backup-host.service
@@ -110,6 +119,12 @@ tideline_apply_timeout: 21600               # whole run per host (async)
 tideline_apply_dry_run: false               # true: snapshot skipped, nothing changed, plan marked skipped
 tideline_plan_max_age_hours: 12             # apply.yml skips a plan older than this
 tideline_apply_path: /usr/local/libexec/tideline/apply.py
+
+# Image pins: Quadlet templates in this repo render Image={{ (image_pins | default({})).get(x, x) }},
+# so an approved tag bump of an Ansible-managed Quadlet survives a redeploy. apply.yml maintains
+# it in AAP (tideline_pin_inventory). Committing the new tag as the project's default makes the
+# pin unnecessary: a pin whose key no longer matches is simply never used.
+image_pins: {}
 
 # --- Vendor appliances: a catalog you keep -------------------------------------------
 # Edit in AAP (Inventories > homelab > Variables) or site-vars.yml. installed/latest are

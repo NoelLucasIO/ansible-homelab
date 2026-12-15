@@ -175,7 +175,9 @@ $fn$;
 -- Approve & automate. Every planned and applied change, one row per update. plan.yml replaces
 -- the rows still 'planned' on each run; apply.yml claims the auto-tier ones ('running') and
 -- records how each went. tier: auto | approve | manual | hold.
--- status: planned | running | applied | rolled_back | failed | skipped
+-- status: planned | awaiting (approve tier, an AAP approval is open: approval_job) | running |
+--         applied | rolled_back | failed | skipped | denied (approval denied: this version stays
+--         manual) | expired (approval timed out or was cancelled: planned again next run)
 CREATE TABLE IF NOT EXISTS tideline.actions (
   id            bigserial PRIMARY KEY,
   update_id     bigint REFERENCES tideline.updates (id) ON DELETE SET NULL,
@@ -198,6 +200,7 @@ CREATE TABLE IF NOT EXISTS tideline.actions (
   started_at    timestamptz,
   finished_at   timestamptz
 );
+ALTER TABLE tideline.actions ADD COLUMN IF NOT EXISTS approval_job text;
 CREATE INDEX IF NOT EXISTS actions_status ON tideline.actions (status);
 CREATE INDEX IF NOT EXISTS actions_finished ON tideline.actions (finished_at) WHERE finished_at IS NOT NULL;
 
@@ -224,12 +227,25 @@ BEGIN
          detail = coalesce(detail || ' ', '') || '(interrupted: the apply job never reported back)'
    WHERE status = 'running' AND started_at < now() - interval '1 day';
   DELETE FROM tideline.actions WHERE status = 'planned';
+  -- An update already waiting for approval isn't planned again; a version whose approval was
+  -- denied stays manual (a newer version gets asked again).
   INSERT INTO tideline.actions (update_id, host, source, name, arch, from_version, to_version,
                                 advisory_type, security, severity, tier, reason, plan_job)
   SELECT u.id, u.host, u.source, u.name, u.arch, u.installed_version, u.new_version,
-         u.advisory_type, u.security, u.severity, x.tier, x.reason, p->>'job'
+         u.advisory_type, u.security, u.severity,
+         CASE WHEN d.finished_at IS NOT NULL AND x.tier = 'approve' THEN 'manual' ELSE x.tier END,
+         CASE WHEN d.finished_at IS NOT NULL AND x.tier = 'approve'
+              THEN 'approval denied ' || to_char(d.finished_at, 'YYYY-MM-DD') || ' (this version)'
+              ELSE x.reason END,
+         p->>'job'
     FROM jsonb_to_recordset(coalesce(p->'items', '[]')) AS x(update_id bigint, tier text, reason text)
-    JOIN tideline.updates u ON u.id = x.update_id AND u.resolved_at IS NULL;
+    JOIN tideline.updates u ON u.id = x.update_id AND u.resolved_at IS NULL
+    LEFT JOIN LATERAL (SELECT max(a.finished_at) AS finished_at FROM tideline.actions a
+                        WHERE a.update_id = u.id AND a.status = 'denied'
+                          AND a.to_version IS NOT DISTINCT FROM u.new_version) d ON true
+   WHERE NOT EXISTS (SELECT 1 FROM tideline.actions w
+                      WHERE w.update_id = u.id AND w.status = 'awaiting'
+                        AND w.to_version IS NOT DISTINCT FROM u.new_version);
   GET DIAGNOSTICS n = ROW_COUNT;
   DELETE FROM tideline.actions
    WHERE finished_at < now() - make_interval(days => coalesce((p->>'keep_days')::int, 365));
@@ -239,24 +255,39 @@ BEGIN
 END
 $fn$;
 
--- Claim the auto-tier plan for apply.yml: rows planned within max_age_hours whose update is
--- still open become 'running' and are returned; the rest of the auto tier is skipped.
-CREATE OR REPLACE FUNCTION tideline.claim(job text, max_age_hours int, hosts text[]) RETURNS jsonb
+-- Claim work for apply.yml and return it.
+--   tier auto:    rows planned within max_age_hours whose update is still open become 'running';
+--                 the rest of the auto tier is skipped.
+--   tier approve: the rows awaiting approval_job (the approved "Tideline approve" workflow).
+DROP FUNCTION IF EXISTS tideline.claim(text, int, text[]);
+CREATE OR REPLACE FUNCTION tideline.claim(job text, max_age_hours int, hosts text[],
+                                          want_tier text DEFAULT 'auto', approval text DEFAULT NULL)
+RETURNS jsonb
 LANGUAGE plpgsql AS $fn$
 DECLARE
   r jsonb;
+  from_status text := CASE WHEN want_tier = 'approve' THEN 'awaiting' ELSE 'planned' END;
 BEGIN
+  IF want_tier NOT IN ('auto', 'approve') THEN
+    RAISE EXCEPTION 'tier must be auto or approve, not %', want_tier;
+  END IF;
+  IF want_tier = 'approve' AND approval IS NULL THEN
+    RAISE EXCEPTION 'the approve tier is applied only from an approved "Tideline approve" workflow';
+  END IF;
   UPDATE tideline.actions a SET status = 'skipped', finished_at = now(), apply_job = job,
-         detail = CASE WHEN a.planned_at < now() - make_interval(hours => max_age_hours)
+         detail = CASE WHEN want_tier = 'auto' AND a.planned_at < now() - make_interval(hours => max_age_hours)
                        THEN 'plan too old; the next plan run replans it'
                        ELSE 'already resolved before apply' END
-   WHERE a.status = 'planned' AND a.tier = 'auto'
+   WHERE a.status = from_status AND a.tier = want_tier
+     AND (want_tier = 'auto' OR a.approval_job = approval)
      AND (hosts IS NULL OR a.host = ANY (hosts))
-     AND (a.planned_at < now() - make_interval(hours => max_age_hours)
+     AND ((want_tier = 'auto' AND a.planned_at < now() - make_interval(hours => max_age_hours))
           OR NOT EXISTS (SELECT 1 FROM tideline.updates u WHERE u.id = a.update_id AND u.resolved_at IS NULL));
   WITH c AS (
     UPDATE tideline.actions a SET status = 'running', started_at = now(), apply_job = job
-     WHERE a.status = 'planned' AND a.tier = 'auto' AND (hosts IS NULL OR a.host = ANY (hosts))
+     WHERE a.status = from_status AND a.tier = want_tier
+       AND (want_tier = 'auto' OR a.approval_job = approval)
+       AND (hosts IS NULL OR a.host = ANY (hosts))
     RETURNING a.*)
   SELECT coalesce(jsonb_agg(jsonb_build_object(
            'id', c.id, 'host', c.host, 'source', c.source, 'name', c.name, 'arch', c.arch,
@@ -265,6 +296,44 @@ BEGIN
     INTO r
     FROM c LEFT JOIN tideline.updates u ON u.id = c.update_id;
   RETURN r;
+END
+$fn$;
+
+-- Approvals. plan.yml launches the "Tideline approve" workflow when approve-tier rows are planned
+-- and none is waiting, then marks them awaiting that workflow job. Later runs resolve rows whose
+-- workflow ended without applying them (denied, expired, or approved but never applied).
+CREATE OR REPLACE FUNCTION tideline.approve_pending() RETURNS jsonb
+LANGUAGE sql STABLE AS $fn$
+SELECT jsonb_build_object(
+  'planned', (SELECT count(*) FROM tideline.actions WHERE status = 'planned' AND tier = 'approve'),
+  'awaiting_jobs', coalesce((SELECT jsonb_agg(DISTINCT approval_job) FROM tideline.actions
+                              WHERE status = 'awaiting'), '[]'::jsonb));
+$fn$;
+
+CREATE OR REPLACE FUNCTION tideline.mark_awaiting(job text) RETURNS int
+LANGUAGE plpgsql AS $fn$
+DECLARE
+  n int;
+BEGIN
+  UPDATE tideline.actions SET status = 'awaiting', approval_job = job
+   WHERE status = 'planned' AND tier = 'approve';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END
+$fn$;
+
+-- p: tideline_aap.py reconcile output, [{"job", "state": waiting|denied|expired|failed, "detail"}]
+CREATE OR REPLACE FUNCTION tideline.resolve_awaiting(p jsonb) RETURNS int
+LANGUAGE plpgsql AS $fn$
+DECLARE
+  n int;
+BEGIN
+  UPDATE tideline.actions a SET status = x.state, detail = x.detail, finished_at = now()
+    FROM jsonb_to_recordset(coalesce(p, '[]')) AS x(job text, state text, detail text)
+   WHERE a.status = 'awaiting' AND a.approval_job = x.job
+     AND x.state IN ('denied', 'expired', 'failed');
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
 END
 $fn$;
 
@@ -340,11 +409,17 @@ lines AS (
     CROSS JOIN (VALUES ('auto'), ('approve'), ('manual'), ('hold')) t(tier)
     LEFT JOIN tideline.actions a ON a.host = h.host AND a.tier = t.tier AND a.status = 'planned'
    GROUP BY h.host, t.tier
+  UNION ALL SELECT 28, '# HELP tideline_awaiting_approval Updates waiting for an approval in AAP ("Tideline approve"), by host.'
+  UNION ALL SELECT 29, '# TYPE tideline_awaiting_approval gauge'
+  UNION ALL SELECT 30, format('tideline_awaiting_approval{host="%s"} %s', h.host, count(a.id))
+    FROM tideline.hosts h
+    LEFT JOIN tideline.actions a ON a.host = h.host AND a.status = 'awaiting'
+   GROUP BY h.host
   UNION ALL SELECT 25, '# HELP tideline_actions_finished_24h Applied changes that finished in the last 24 hours, by host and outcome.'
   UNION ALL SELECT 26, '# TYPE tideline_actions_finished_24h gauge'
   UNION ALL SELECT 27, format('tideline_actions_finished_24h{host="%s",status="%s"} %s', h.host, s.status, count(a.id))
     FROM tideline.hosts h
-    CROSS JOIN (VALUES ('applied'), ('rolled_back'), ('failed'), ('skipped')) s(status)
+    CROSS JOIN (VALUES ('applied'), ('rolled_back'), ('failed'), ('skipped'), ('denied'), ('expired')) s(status)
     LEFT JOIN tideline.actions a ON a.host = h.host AND a.status = s.status AND a.finished_at > now() - interval '24 hours'
    GROUP BY h.host, s.status
 )

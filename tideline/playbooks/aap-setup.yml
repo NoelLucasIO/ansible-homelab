@@ -10,6 +10,12 @@
 #   * workflow "Tideline" (collect, OPNsense, plan) on a 6-hourly schedule
 #   * workflow "Tideline apply" (collect, plan, apply, collect again) on a nightly schedule that
 #     is created DISABLED: run it by hand first, then enable it in AAP
+#   * workflow "Tideline approve" (approval node, apply of the approve tier, collect again); no
+#     schedule: plan.yml launches it when approve-tier updates are planned
+#   * service account "tideline-bot" (no admin rights): may run "Tideline approve" and edit the
+#     variables of the pin inventory (image_pins); its token goes into the credential
+#     "homelab-tideline-aap" (type "Red Hat Ansible Automation Platform"), attached to plan and
+#     apply. -e tl_rotate_bot_token=true mints a new token.
 #
 #   ansible-playbook playbooks/aap-setup.yml -e @../hcp-vm/aap.local.yml -e @../site-vars.yml
 - name: AAP setup for Tideline
@@ -47,12 +53,16 @@
     tl_fw_credential: "{{ tl_firewall.split('.')[0] }}-tideline-api"
     tl_schedule: "DTSTART;TZID=America/New_York:20261126T051300 RRULE:FREQ=HOURLY;INTERVAL=6"   # 05:13, 11:13, 17:13, 23:13
     tl_apply_schedule: "DTSTART;TZID=America/New_York:20261215T033700 RRULE:FREQ=DAILY;INTERVAL=1"  # 03:37
+    tl_bot_user: tideline-bot
+    tl_aap_credential: homelab-tideline-aap
+    tl_rotate_bot_token: false
+    aap_gw: "{{ aap_url }}/api/gateway/v1"
     # Site values copied into the inventories (from -e @../site-vars.yml); everything else
     # keeps its role default, so later default changes in the repo still apply.
     tl_site_keys: [tideline_store_host, tideline_owner, tideline_textfile_dir, tideline_prom_rules_dir,
                    tideline_prom_url, tideline_grafana_provisioning, tideline_grafana_folder,
                    tideline_container_users, tideline_appliances, tideline_keep_days,
-                   tideline_policy, tideline_hold]
+                   tideline_policy, tideline_hold, image_pins]
     tl_site: >-
       {{ dict(tl_site_keys | zip(query('ansible.builtin.vars', *tl_site_keys))) }}
   module_defaults:
@@ -107,7 +117,7 @@
       vars:
         tl_inv_name: homelab
         tl_inv_vars: "{{ tl_site }}"
-        tl_inv_seed_only: [tideline_appliances, tideline_policy, tideline_hold]
+        tl_inv_seed_only: [tideline_appliances, tideline_policy, tideline_hold, image_pins]
 
     - name: Site values into inventory "network"
       ansible.builtin.include_tasks: ../tasks/aap_inventory_vars.yml
@@ -194,6 +204,78 @@
       changed_when: true
       no_log: true
 
+    # --- Service account for approvals and image pins ------------------------------------
+    - name: Service account exists? {{ tl_bot_user }}
+      ansible.builtin.uri:
+        url: "{{ aap_gw }}/users/?username={{ tl_bot_user | urlencode }}"
+      register: tl_bot_q
+
+    - name: Credential exists? {{ tl_aap_credential }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credentials/?name={{ tl_aap_credential | urlencode }}"
+      register: tl_aapc_q
+
+    - name: A token is needed (new account, no credential yet, or rotation asked for)
+      ansible.builtin.set_fact:
+        tl_bot_pw: "{{ lookup('ansible.builtin.password', '/dev/null', length=40, chars=['ascii_letters', 'digits']) }}"
+        tl_bot_token_needed: "{{ tl_aapc_q.json.count == 0 or tl_rotate_bot_token | bool }}"
+      no_log: true
+
+    - name: Create or reset the service account (fresh random password, used once for a token) - {{ tl_bot_user }}
+      ansible.builtin.uri:
+        url: "{{ aap_gw }}/users/{{ (tl_bot_q.json.results[0].id ~ '/') if tl_bot_q.json.count else '' }}"
+        method: "{{ 'PATCH' if tl_bot_q.json.count else 'POST' }}"
+        body:
+          username: "{{ tl_bot_user }}"
+          first_name: Tideline
+          last_name: automation
+          password: "{{ tl_bot_pw }}"
+          is_superuser: false
+      register: tl_bot
+      when: tl_bot_q.json.count == 0 or tl_bot_token_needed | bool
+      changed_when: true
+      no_log: true
+
+    - name: Service account, now
+      ansible.builtin.uri:
+        url: "{{ aap_gw }}/users/?username={{ tl_bot_user | urlencode }}"
+      register: tl_bot_q
+
+    - name: Token, minted as the service account - {{ tl_bot_user }}
+      ansible.builtin.uri:
+        url: "{{ aap_gw }}/tokens/"
+        method: POST
+        headers: {}
+        url_username: "{{ tl_bot_user }}"
+        url_password: "{{ tl_bot_pw }}"
+        force_basic_auth: true
+        body: {description: "Tideline approvals and image pins (aap-setup.yml)", scope: write}
+      register: tl_bot_token
+      when: tl_bot_token_needed | bool
+      no_log: true
+
+    - name: Credential type "Red Hat Ansible Automation Platform"
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credential_types/?namespace=controller"
+      register: tl_aapct
+
+    - name: Credential {{ tl_aap_credential }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credentials/{{ (tl_aapc_q.json.results[0].id ~ '/') if tl_aapc_q.json.count else '' }}"
+        method: "{{ 'PATCH' if tl_aapc_q.json.count else 'POST' }}"
+        body:
+          name: "{{ tl_aap_credential }}"
+          description: "Tideline: {{ tl_bot_user }} launches approvals and records image pins"
+          credential_type: "{{ tl_aapct.json.results[0].id | int }}"
+          organization: "{{ tl_org | int }}"
+          inputs:
+            host: "{{ aap_url }}"
+            oauth_token: "{{ tl_bot_token.json.token }}"
+            verify_ssl: "{{ aap_validate_certs | default(false) | bool }}"
+      when: tl_bot_token_needed | bool
+      changed_when: true
+      no_log: true
+
     # --- Job templates --------------------------------------------------------------
     - name: A "vTM API" credential, when tl_vtm_credential names none
       ansible.builtin.uri:
@@ -247,14 +329,14 @@
           inventory: "{{ tl_inv_ids.homelab }}"
           playbook: tideline/playbooks/plan.yml
           timeout: 600
-          credentials: ["{{ tl_machine_credential }}"]
+          credentials: ["{{ tl_machine_credential }}", "{{ tl_aap_credential }}"]
         - key: apply
           name: Tideline apply
-          description: "Tideline: apply the auto tier (PBS snapshot, dnf, container rebuilds with rollback)"
+          description: "Tideline: apply a tier (PBS snapshot, dnf, container rebuilds and tag bumps with rollback)"
           inventory: "{{ tl_inv_ids.homelab }}"
           playbook: tideline/playbooks/apply.yml
           timeout: 25200
-          credentials: ["{{ tl_machine_credential }}"]
+          credentials: ["{{ tl_machine_credential }}", "{{ tl_aap_credential }}"]
           survey:
             name: ""
             description: ""
@@ -272,6 +354,13 @@
                 choices: ["false", "true"]
                 required: true
                 default: "false"
+              - question_name: Tier
+                question_description: auto (nightly); approve only works inside the "Tideline approve" workflow
+                variable: tideline_apply_tier
+                type: multiplechoice
+                choices: [auto, approve]
+                required: true
+                default: auto
       loop_control:
         loop_var: tl_jt
         label: "{{ tl_jt.name }}"
@@ -423,6 +512,116 @@
              | combine({} if tl_asched_q.json.count else {'enabled': false}) }}
       changed_when: true
 
+    # --- Workflow "Tideline approve" -------------------------------------------------
+    - name: Workflow exists? Tideline approve
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/workflow_job_templates/?name={{ 'Tideline approve' | urlencode }}"
+      register: tl_pwf_q
+
+    - name: Create or update workflow Tideline approve
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/workflow_job_templates/{{ (tl_pwf_q.json.results[0].id ~ '/') if tl_pwf_q.json.count else '' }}"
+        method: "{{ 'PATCH' if tl_pwf_q.json.count else 'POST' }}"
+        body:
+          name: Tideline approve
+          description: >-
+            Launched by Tideline plan when approve-tier updates are planned. Approve to apply exactly
+            those (Grafana: Tideline, Planned panel, status awaiting); deny to keep those versions manual.
+          organization: "{{ tl_org | int }}"
+      register: tl_pwf
+      changed_when: true
+
+    - name: Approve workflow nodes
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/workflow_job_templates/{{ tl_pwf.json.id }}/workflow_nodes/"
+      register: tl_pnodes
+
+    - name: Approval node
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/workflow_job_templates/{{ tl_pwf.json.id }}/workflow_nodes/"
+        method: POST
+        body: {identifier: approval}
+      register: tl_pappr_node
+      when: "'approval' not in (tl_pnodes.json.results | map(attribute='identifier') | list)"
+      changed_when: true
+
+    - name: Its approval template
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/workflow_job_template_nodes/{{ tl_pappr_node.json.id }}/create_approval_template/"
+        method: POST
+        body:
+          name: Approve Tideline updates
+          description: The Planned panel on the Tideline dashboard lists them (status awaiting).
+          timeout: "{{ tideline_approval_timeout | int }}"
+      when: tl_pappr_node is changed  # noqa: no-handler
+      changed_when: true
+
+    - name: Apply and verify nodes
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/workflow_job_templates/{{ tl_pwf.json.id }}/workflow_nodes/"
+        method: POST
+        body: "{{ {'identifier': item.id, 'unified_job_template': tl_jt_ids[item.jt]} | combine(item.extra) }}"
+      loop:
+        - {id: apply, jt: apply, extra: {extra_data: {tideline_apply_tier: approve, tideline_apply_dry_run: "false", tideline_apply_hosts: all}}}
+        - {id: verify, jt: collect, extra: {}}
+      loop_control:
+        label: "{{ item.id }}"
+      when: item.id not in (tl_pnodes.json.results | map(attribute='identifier') | list)
+      changed_when: true
+
+    - name: Approve workflow nodes, now
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/workflow_job_templates/{{ tl_pwf.json.id }}/workflow_nodes/"
+      register: tl_pnodes
+
+    - name: "Links: approval -success-> apply -always-> verify"
+      vars:
+        tl_by_id: "{{ tl_pnodes.json.results | items2dict(key_name='identifier', value_name='id') }}"
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/workflow_job_template_nodes/{{ tl_by_id[item.from] }}/{{ item.how }}_nodes/"
+        method: POST
+        body: {id: "{{ tl_by_id[item.to] }}"}
+        status_code: [204, 400]       # 400: already linked
+      loop:
+        - {from: approval, to: apply, how: success}
+        - {from: apply, to: verify, how: always}
+      loop_control:
+        label: "{{ item.from }} -> {{ item.to }}"
+      changed_when: false
+
+    # --- What the service account may do ----------------------------------------------
+    - name: Role definitions
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/role_definitions/?name__in={{ 'WorkflowJobTemplate Execute,Inventory Admin' | urlencode }}"
+      register: tl_rd
+
+    - name: Pin inventory
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/inventories/?name={{ tideline_pin_inventory | urlencode }}"
+      register: tl_pin_inv
+
+    - name: Roles for {{ tl_bot_user }}
+      vars:
+        tl_rd_ids: "{{ tl_rd.json.results | items2dict(key_name='name', value_name='id') }}"
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/role_user_assignments/"
+        method: POST
+        body:
+          role_definition: "{{ tl_rd_ids[item.role] }}"
+          object_id: "{{ item.object | string }}"
+          user_ansible_id: "{{ tl_bot_q.json.results[0].summary_fields.resource.ansible_id }}"
+        status_code: [200, 201, 400]  # 400: already assigned
+      loop:
+        - {role: WorkflowJobTemplate Execute, object: "{{ tl_pwf.json.id }}"}
+        - {role: Inventory Admin, object: "{{ tl_pin_inv.json.results[0].id }}"}
+      loop_control:
+        label: "{{ item.role }}"
+      register: tl_roles
+      changed_when: tl_roles.status in [200, 201]
+      failed_when: >-
+        tl_roles.status not in [200, 201, 400]
+        or (tl_roles.status == 400 and 'already' not in (tl_roles.content | default('') | lower))
+
     - name: Next
       ansible.builtin.debug:
         msg: >-
@@ -430,4 +629,5 @@
           schedule). Edit the appliance catalog in Inventories > homelab > Variables
           (tideline_appliances), and the update policy there too (tideline_policy, tideline_hold).
           Try "Tideline apply" with Dry run = true, then run the "Tideline apply" workflow, then
-          enable its schedule "Tideline apply nightly".
+          enable its schedule "Tideline apply nightly". Approvals: "Tideline plan" launches
+          "Tideline approve" when approve-tier updates are planned; approve or deny it in AAP.

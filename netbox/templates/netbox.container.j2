@@ -6,7 +6,7 @@ After={{ netbox_pg_unit }} {{ netbox_name }}-valkey.service
 
 [Container]
 ContainerName={{ netbox_name }}
-Image={{ netbox_image }}
+Image={{ (image_pins | default({})).get(netbox_image, netbox_image) }}
 Network=host
 LogDriver=journald
 User=999

@@ -6,7 +6,7 @@ After={{ cairn_pg_unit }}
 
 [Container]
 ContainerName={{ cairn_name }}
-Image={{ cairn_image }}
+Image={{ (image_pins | default({})).get(cairn_image, cairn_image) }}
 Network=host
 LogDriver=journald
 ReadOnly=true

@@ -7,7 +7,7 @@ After=network-online.target
 
 [Container]
 ContainerName=alertmanager
-Image={{ alertmanager_image }}
+Image={{ (image_pins | default({})).get(alertmanager_image, alertmanager_image) }}
 # Host network: Prometheus (host network) reaches it on {{ alertmanager_listen }}.
 Network=host
 # Single instance: no gossip cluster.

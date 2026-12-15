@@ -8,7 +8,7 @@ After=network-online.target
 
 [Container]
 ContainerName=crowdsec-agent
-Image={{ crowdsec_agent_image }}
+Image={{ (image_pins | default({})).get(crowdsec_agent_image, crowdsec_agent_image) }}
 # Host network: reaches the LAPI directly; its metrics stay on 127.0.0.1:6060.
 Network=host
 LogDriver=journald

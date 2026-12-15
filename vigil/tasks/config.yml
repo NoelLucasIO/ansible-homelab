@@ -143,5 +143,5 @@
     content: |
       # unit image  (managed by Ansible)
       {% for c in vigil_containers | selectattr('feed', 'defined') | selectattr('feed') %}
-      {{ c.name }} {{ c.image }}
+      {{ c.name }} {{ (image_pins | default({})).get(c.image, c.image) }}
       {% endfor %}

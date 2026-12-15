@@ -4,7 +4,7 @@ Description=Valkey for NetBox (task queue and cache) on {{ netbox_bind }}:{{ net
 
 [Container]
 ContainerName={{ netbox_name }}-valkey
-Image={{ netbox_valkey_image }}
+Image={{ (image_pins | default({})).get(netbox_valkey_image, netbox_valkey_image) }}
 Network=host
 LogDriver=journald
 User=999

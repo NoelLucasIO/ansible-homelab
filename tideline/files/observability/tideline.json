@@ -611,7 +611,7 @@
     {
       "type": "table",
       "title": "Planned",
-      "description": "What the next \"Tideline apply\" run would do with each open update. auto: applied by the nightly workflow (PBS snapshot first). approve: waits for your approval. manual: report only. hold: on tideline_hold. Rules: tideline_policy / tideline_hold in AAP > Inventories > homelab > Variables.",
+      "description": "What Tideline will do with each open update. auto: applied by the nightly \"Tideline apply\" workflow (PBS snapshot first). approve: Tideline plan launches a \"Tideline approve\" workflow; Status awaiting means it waits for you in AAP (approve to apply exactly these, deny to keep these versions manual). manual: report only. hold: on tideline_hold. Rules: tideline_policy / tideline_hold in AAP > Inventories > homelab > Variables.",
       "targets": [
         {
           "refId": "A",
@@ -622,7 +622,7 @@
           "format": "table",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT a.tier AS \"Tier\", a.host AS \"System\", a.source AS \"Source\", a.name AS \"Package\",\n  a.from_version AS \"Installed\", a.to_version AS \"Available\", a.advisory_type AS \"Type\",\n  CASE WHEN a.security THEN coalesce(a.severity, 'unrated') END AS \"Severity\",\n  a.reason AS \"Why\", a.planned_at AS \"Planned\"\nFROM tideline.actions a\nWHERE a.status = 'planned'\n  AND a.host IN (${host:sqlstring}) AND a.source IN (${source:sqlstring})\nORDER BY array_position(ARRAY['auto','approve','manual','hold'], a.tier), a.host, a.source, a.name\nLIMIT 2000"
+          "rawSql": "SELECT a.tier AS \"Tier\", a.status AS \"Status\", a.host AS \"System\", a.source AS \"Source\", a.name AS \"Package\",\n  a.from_version AS \"Installed\", a.to_version AS \"Available\", a.advisory_type AS \"Type\",\n  CASE WHEN a.security THEN coalesce(a.severity, 'unrated') END AS \"Severity\",\n  a.reason AS \"Why\", a.approval_job AS \"Approval job\", a.planned_at AS \"Planned\"\nFROM tideline.actions a\nWHERE a.status IN ('planned', 'awaiting')\n  AND a.host IN (${host:sqlstring}) AND a.source IN (${source:sqlstring})\nORDER BY array_position(ARRAY['auto','approve','manual','hold'], a.tier), a.status DESC, a.host, a.source, a.name\nLIMIT 2000"
         }
       ],
       "options": {
@@ -700,6 +700,43 @@
                 "value": "dateTimeAsIso"
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Status"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "planned": {
+                        "color": "text",
+                        "index": 0
+                      },
+                      "awaiting": {
+                        "color": "orange",
+                        "index": 1,
+                        "text": "awaiting approval"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 150
+              }
+            ]
           }
         ]
       },
@@ -718,7 +755,7 @@
     {
       "type": "table",
       "title": "Apply log (in the time range)",
-      "description": "Every change \"Tideline apply\" made or tried. rolled_back: a rebuilt container didn't come up healthy and runs the previous image again. Undo a dnf transaction with the command in Detail.",
+      "description": "Every change Tideline made or tried. rolled_back: the new image didn't come up healthy and the old one runs again. denied / expired: an approval was denied (that version stays manual) or timed out (asked again). Undo a dnf transaction with the command in Detail.",
       "targets": [
         {
           "refId": "A",
@@ -729,7 +766,7 @@
           "format": "table",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT coalesce(a.finished_at, a.started_at) AS \"When\", a.status AS \"Outcome\", a.host AS \"System\",\n  a.source AS \"Source\", a.name AS \"Package\", a.from_version AS \"From\", a.to_version AS \"To\",\n  a.detail AS \"Detail\", a.apply_job AS \"AAP job\"\nFROM tideline.actions a\nWHERE a.status <> 'planned'\n  AND coalesce(a.finished_at, a.started_at) BETWEEN $__timeFrom() AND $__timeTo()\n  AND a.host IN (${host:sqlstring}) AND a.source IN (${source:sqlstring})\nORDER BY 1 DESC\nLIMIT 2000"
+          "rawSql": "SELECT coalesce(a.finished_at, a.started_at) AS \"When\", a.status AS \"Outcome\", a.host AS \"System\",\n  a.source AS \"Source\", a.name AS \"Package\", a.from_version AS \"From\", a.to_version AS \"To\",\n  a.detail AS \"Detail\", a.apply_job AS \"AAP job\"\nFROM tideline.actions a\nWHERE a.status NOT IN ('planned', 'awaiting')\n  AND coalesce(a.finished_at, a.started_at) BETWEEN $__timeFrom() AND $__timeTo()\n  AND a.host IN (${host:sqlstring}) AND a.source IN (${source:sqlstring})\nORDER BY 1 DESC\nLIMIT 2000"
         }
       ],
       "options": {
@@ -782,6 +819,18 @@
                       "running": {
                         "color": "blue",
                         "index": 4
+                      },
+                      "denied": {
+                        "color": "purple",
+                        "index": 5
+                      },
+                      "expired": {
+                        "color": "text",
+                        "index": 6
+                      },
+                      "awaiting": {
+                        "color": "orange",
+                        "index": 7
                       }
                     }
                   }

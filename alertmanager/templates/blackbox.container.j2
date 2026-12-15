@@ -7,7 +7,7 @@ After=network-online.target
 
 [Container]
 ContainerName=blackbox
-Image={{ alertmanager_blackbox_image }}
+Image={{ (image_pins | default({})).get(alertmanager_blackbox_image, alertmanager_blackbox_image) }}
 Network=host
 Exec=--config.file=/etc/blackbox_exporter/blackbox.yml --web.listen-address={{ alertmanager_blackbox_listen }}
 # The directory, not the file: a replaced file would otherwise stay invisible to the container.

@@ -6,7 +6,7 @@ After=postgres.service
 
 [Container]
 ContainerName={{ kc_name }}
-Image={{ kc_image }}
+Image={{ (image_pins | default({})).get(kc_image, kc_image) }}
 Network=host
 LogDriver=journald
 Environment=TZ={{ iam_tz }}

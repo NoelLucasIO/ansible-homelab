@@ -6,7 +6,7 @@ After={{ pki_name }}-ca.service
 
 [Container]
 ContainerName={{ pki_name }}-web
-Image={{ pki_web_image }}
+Image={{ (image_pins | default({})).get(pki_web_image, pki_web_image) }}
 Pod={{ pki_name }}.pod
 # The pod runs as {{ pki_owner }} (keep-id, uid 1000); nginx's master needs root inside the
 # user namespace to set up its cache dirs and drop to its own user. Still unprivileged on the host.

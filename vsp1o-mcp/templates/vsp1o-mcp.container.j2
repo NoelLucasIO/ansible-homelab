@@ -4,7 +4,7 @@ Description=vsp1o-mcp {{ p.name }} profile: MCP server for VSP One Object at htt
 
 [Container]
 ContainerName={{ vsp1o_mcp_name }}-{{ p.name }}
-Image={{ vsp1o_mcp_image }}
+Image={{ (image_pins | default({})).get(vsp1o_mcp_image, vsp1o_mcp_image) }}
 Network=host
 LogDriver=journald
 ReadOnly=true

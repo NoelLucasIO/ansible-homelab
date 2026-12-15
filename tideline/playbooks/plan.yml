@@ -1,7 +1,12 @@
 ---
 # Tideline plan: sort every open update into a tier (auto / approve / manual / hold) by
 # tideline_hold and tideline_policy, and replace the plan in the database. Changes nothing on
-# any system; the dashboard's Planned panel shows the result and apply.yml acts on the auto tier.
+# any system; the dashboard's Planned panel shows the result and apply.yml acts on it.
+# Approvals (tideline_approval, with the Tideline AAP credential attached):
+#   before planning, rows still awaiting an approval workflow that has ended are resolved
+#   (denied: that version stays manual; expired: asked again; approved but never applied: failed);
+#   after planning, approve-tier rows get one "Tideline approve" workflow launched for them, unless
+#   an approval is already open (new ones then wait for the next round).
 #   ansible-playbook playbooks/plan.yml -i inventory.yml -e @../site-vars.yml -K
 - name: Plan updates
   hosts: localhost              # implicit localhost: local connection, delegation keeps its own
@@ -17,6 +22,25 @@
           - tideline_policy | rejectattr('tier', 'defined') | list | length == 0
         fail_msg: tideline_policy and tideline_hold are lists of rules; every policy rule needs a tier.
         quiet: true
+
+    - name: AAP connection (Tideline AAP credential)
+      ansible.builtin.set_fact:
+        tl_aap_env:
+          AAP_HOSTNAME: "{{ aap_hostname | default('') }}"
+          AAP_TOKEN: "{{ aap_token | default('') }}"
+          AAP_VALIDATE_CERTS: "{{ aap_validate_certs | default(false) | string }}"
+        tl_aap_on: "{{ tideline_approval | bool and aap_hostname | default('') | length > 0 and aap_token | default('') | length > 0 }}"
+
+    - name: Approvals are off (no Tideline AAP credential on this job)
+      ansible.builtin.debug:
+        msg: Approve-tier updates are planned but no approval is requested; attach the Tideline AAP credential (aap-setup.yml).
+      when: tideline_approval | bool and not tl_aap_on | bool
+
+    - name: Resolve ended approvals
+      ansible.builtin.include_tasks: ../tasks/approvals.yml
+      vars:
+        tl_approval_step: reconcile
+      when: tl_aap_on | bool
 
     - name: Open updates
       ansible.builtin.include_tasks: ../tasks/psql.yml
@@ -40,6 +64,12 @@
           keep_days: "{{ tideline_keep_days | int }}"
         tl_sql_label: Store the plan
         tl_sql_changes: true
+
+    - name: Ask for approval
+      ansible.builtin.include_tasks: ../tasks/approvals.yml
+      vars:
+        tl_approval_step: launch
+      when: tl_aap_on | bool
 
     - name: Metrics
       ansible.builtin.include_tasks: ../tasks/psql.yml

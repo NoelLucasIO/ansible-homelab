@@ -4,7 +4,7 @@ Description=hcp-mcp {{ p.name }} profile: MCP server for HCP at https://{{ p.fqd
 
 [Container]
 ContainerName={{ hcp_mcp_name }}-{{ p.name }}
-Image={{ hcp_mcp_image }}
+Image={{ (image_pins | default({})).get(hcp_mcp_image, hcp_mcp_image) }}
 Network=host
 LogDriver=journald
 ReadOnly=true
