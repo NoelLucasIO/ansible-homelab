@@ -7,7 +7,7 @@ A private CA for the lab, built on [step-ca](https://github.com/smallstep/certif
 |---|---|
 | Root CA | ECDSA P-384, 20 years. Made once by `ceremony.yml` on the workstation, stored in PIV slot 9c of two YubiKeys, plus a passphrase-encrypted copy in an AAP credential. Never on the CA host. |
 | Intermediate CA | ECDSA P-256, 5 years, `pathlen:0`. Key made on the CA host (encrypted at rest) and never leaves it; the CSR is signed on the controller with the root from AAP. Renewed by `deploy.yml` once less than a year is left. |
-| `pki-ca` | step-ca: ACME (`http-01`, `dns-01`, `tls-alpn-01`), an `admin` JWK provisioner for the step CLI, CRL (regenerated on every revocation), Prometheus metrics, JSON logs. State in the existing PostgreSQL. |
+| `pki-ca` | step-ca: ACME (`http-01`, `dns-01`, `tls-alpn-01`), an `admin` JWK provisioner for the step CLI, a `cmt4` JWK provisioner that signs CSRs keeping their full subject (CMT 4 maps client-certificate DNs to database roles), CRL (regenerated on every revocation), Prometheus metrics, JSON logs. State in the existing PostgreSQL. |
 | `pki-web` | nginx: landing page (root/intermediate downloads, Apple profile, how-to), the CRL and AIA URLs over plain HTTP, expiry gauges for Prometheus. |
 | `pki_trust` role | Puts the root in the OS trust store (Fedora/RHEL/CentOS, Debian/Ubuntu, Arch, SUSE). Runs from `playbooks/bootstrap-host.yml`, the ipam-vm baseline, and `trust.yml`. |
 
@@ -54,7 +54,7 @@ Every leaf certificate carries `http://ca.<domain>/crl` (CRL distribution point)
    `pki_trust` can use it everywhere, plus the `pki_*` site values (`inventory.example.yml`).
 3. **AAP credentials:** put the three passwords and the root key + passphrase in the vault
    (`vault.yml.example`) and run `playbooks/aap-setup.yml`, or create them in the UI:
-   * *PKI secrets* (`homelab-pki`): `pki_intermediate_password`, `pki_admin_password`, `pki_db_password`
+   * *PKI secrets* (`homelab-pki`): `pki_intermediate_password`, `pki_admin_password`, `pki_cmt4_password`, `pki_db_password`
    * *PKI root CA* (`homelab-pki-root`): `pki_root_key_pem` (multi-line), `pki_root_key_passphrase`
 
    Then move `root_ca.key.enc.pem` to offline media, or shred it.

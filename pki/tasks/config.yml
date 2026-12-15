@@ -36,6 +36,7 @@
   loop:
     - { name: "{{ pki_name }}-intermediate-password", value: "{{ pki_intermediate_password }}" }
     - { name: "{{ pki_name }}-admin-password", value: "{{ pki_admin_password }}" }
+    - { name: "{{ pki_name }}-cmt4-password", value: "{{ pki_cmt4_password }}" }
     - { name: "{{ pki_name }}-db-password", value: "{{ pki_db_password }}" }
   loop_control: { label: "{{ item.name }}" }
   become: true
@@ -73,4 +74,36 @@
   become_user: "{{ pki_owner }}"
   environment: "{{ pki_user_env }}"
   when: not pki_admin_jwe.stat.exists
+  changed_when: true
+
+# The "cmt4" JWK provisioner: signs CSRs keeping their full subject (O/OU/CN) for CMT 4,
+# whose PostgreSQL maps a client certificate's whole DN to a role. Key encrypted with
+# pki_cmt4_password inside ca.json, like the admin key.
+- name: CMT 4 provisioner key exists?
+  ansible.builtin.stat:
+    path: "{{ pki_data }}/config/cmt4.jwe"
+  register: pki_cmt4_jwe_file
+
+- name: Create the CMT 4 provisioner key (first deploy only)
+  ansible.builtin.command:
+    argv:
+      - podman
+      - run
+      - --rm
+      - --userns=keep-id:uid=1000,gid=1000
+      - --entrypoint=/bin/sh
+      - --secret={{ pki_name }}-cmt4-password,uid=1000,mode=0400
+      - --volume={{ pki_data }}/config:/w:z
+      - "{{ pki_stepca_image }}"
+      - -c
+      - >-
+        step crypto jwk create /w/cmt4.pub.json /w/cmt4.key.json --kty EC --crv P-256
+        --password-file /run/secrets/{{ pki_name }}-cmt4-password --force
+        && step crypto jose format < /w/cmt4.key.json > /w/cmt4.jwe
+        && rm -f /w/cmt4.key.json
+    chdir: /
+  become: true
+  become_user: "{{ pki_owner }}"
+  environment: "{{ pki_user_env }}"
+  when: not pki_cmt4_jwe_file.stat.exists
   changed_when: true

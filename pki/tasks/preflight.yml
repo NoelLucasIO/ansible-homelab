@@ -8,6 +8,7 @@
   loop:
     - pki_intermediate_password
     - pki_admin_password
+    - pki_cmt4_password
     - pki_db_password
     - pki_owner
     - nios_api_password
@@ -28,7 +29,7 @@
     that: lookup('vars', item) | length >= 20
     fail_msg: "{{ item }} is shorter than 20 characters; use python3 -c 'import secrets; print(secrets.token_urlsafe(32))'"
     quiet: true
-  loop: [pki_intermediate_password, pki_admin_password, pki_db_password]
+  loop: [pki_intermediate_password, pki_admin_password, pki_cmt4_password, pki_db_password]
   no_log: true
 
 # ca.<domain> serves ACME straight from step-ca on this host and the CRL through NPM,

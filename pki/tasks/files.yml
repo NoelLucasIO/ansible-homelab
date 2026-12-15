@@ -10,6 +10,17 @@
     pki_admin_pub: "{{ pki_admin_files.results[0].content | b64decode | from_json }}"
     pki_admin_jwe: "{{ pki_admin_files.results[1].content | b64decode | trim }}"
 
+- name: CMT 4 provisioner key (public JWK + encrypted private key)
+  ansible.builtin.slurp:
+    src: "{{ pki_data }}/config/{{ item }}"
+  loop: [cmt4.pub.json, cmt4.jwe]
+  register: pki_cmt4_files
+
+- name: Parse it (CMT 4)
+  ansible.builtin.set_fact:
+    pki_cmt4_pub: "{{ pki_cmt4_files.results[0].content | b64decode | from_json }}"
+    pki_cmt4_jwe: "{{ pki_cmt4_files.results[1].content | b64decode | trim }}"
+
 - name: Step-ca config and leaf template
   ansible.builtin.template:
     src: "{{ playbook_dir | dirname }}/templates/config/{{ item.src }}"
@@ -20,6 +31,7 @@
   loop:
     - { src: ca.json.j2, dest: config/ca.json }
     - { src: leaf.tpl.j2, dest: templates/leaf.tpl }
+    - { src: leaf-csr-subject.tpl.j2, dest: templates/leaf-csr-subject.tpl }
   register: pki_ca_files
 
 - name: Landing page, nginx config, Apple profile

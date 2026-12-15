@@ -44,7 +44,15 @@
        'claims': {'minTLSCertDuration': pki_leaf_min,
                   'defaultTLSCertDuration': pki_leaf_default,
                   'maxTLSCertDuration': pki_leaf_max},
-       'options': leaf_options}]},
+       'options': leaf_options},
+      {'type': 'JWK',
+       'name': 'cmt4',
+       'key': pki_cmt4_pub,
+       'encryptedKey': pki_cmt4_jwe,
+       'claims': {'minTLSCertDuration': pki_leaf_min,
+                  'defaultTLSCertDuration': pki_leaf_default,
+                  'maxTLSCertDuration': pki_leaf_max},
+       'options': {'x509': {'templateFile': '/home/step/templates/leaf-csr-subject.tpl'}}}]},
   'tls': {'minVersion': 1.2, 'maxVersion': 1.3, 'renegotiation': false}
 } -%}
 {{ config | to_nice_json(indent=2) }}

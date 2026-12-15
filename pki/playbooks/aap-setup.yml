@@ -34,14 +34,16 @@
     aap_pki_types:
       - name: PKI secrets
         credential: homelab-pki
-        description: step-ca passwords (intermediate key, admin provisioner, database)
+        description: step-ca passwords (intermediate key, admin and cmt4 provisioners, database)
         fields:
           - {id: pki_intermediate_password, label: Intermediate key password, type: string, secret: true}
           - {id: pki_admin_password, label: Admin provisioner password, type: string, secret: true}
+          - {id: pki_cmt4_password, label: CMT 4 provisioner password, type: string, secret: true}
           - {id: pki_db_password, label: Database password, type: string, secret: true}
         injectors:
           pki_intermediate_password: !unsafe "{{ pki_intermediate_password }}"
           pki_admin_password: !unsafe "{{ pki_admin_password }}"
+          pki_cmt4_password: !unsafe "{{ pki_cmt4_password }}"
           pki_db_password: !unsafe "{{ pki_db_password }}"
       - name: PKI root CA
         credential: homelab-pki-root
