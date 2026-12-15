@@ -71,3 +71,8 @@
          if tl_appr.awaiting_jobs | length > 0 and tl_appr.planned | int > 0
          else 'Nothing needs approval.' }}
   when: tl_approval_step == 'launch'
+
+- name: AAP connection note (the configured host was refused; the fallback worked)
+  ansible.builtin.debug:
+    msg: "{{ (tl_rec.stderr | default('')) ~ (tl_launch.stderr | default('')) }}"
+  when: ((tl_rec.stderr | default('')) ~ (tl_launch.stderr | default(''))) | length > 0

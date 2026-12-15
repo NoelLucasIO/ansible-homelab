@@ -17,6 +17,7 @@ AAP_HOSTNAME, AAP_TOKEN, AAP_VALIDATE_CERTS). JSON on stdin, JSON on stdout.
 """
 import json
 import os
+import socket
 import ssl
 import sys
 import urllib.error
@@ -42,10 +43,39 @@ if HOST and not HOST.startswith("http"):
     HOST = "https://" + HOST
 
 
+# Inside AAP's job containers (podman with pasta) the VM's own address belongs to the
+# container, so a name resolving to the AAP VM itself is refused there. podman's
+# host.containers.internal reaches the VM; it's tried when the configured host is refused.
+FALLBACK = "https://host.containers.internal"
+_base = [HOST]
+_tried = []
+
+
+def resolved(url):
+    name = urllib.parse.urlsplit(url).hostname or ""
+    try:
+        return "%s=%s" % (name, ",".join(sorted({a[4][0] for a in socket.getaddrinfo(name, 443)})))
+    except OSError as e:
+        return "%s unresolved (%s)" % (name, e)
+
+
 def call(method, path, body=None, ok=(200, 201, 202, 204)):
+    try:
+        return _call(_base[0], method, path, body, ok)
+    except urllib.error.URLError as e:
+        if isinstance(e, urllib.error.HTTPError) or _base[0] == FALLBACK:
+            raise
+        _tried.append("%s (%s): %s" % (_base[0], resolved(_base[0]), e.reason))
+        _base[0] = FALLBACK
+        return call(method, path, body, ok)
+
+
+def _call(base, method, path, body, ok):
     ctx = ssl.create_default_context() if VERIFY else ssl._create_unverified_context()
+    if base == FALLBACK:
+        ctx = ssl._create_unverified_context()   # the certificate names the real host, not this alias
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(HOST + path, data=data, method=method, headers={
+    req = urllib.request.Request(base + path, data=data, method=method, headers={
         "Authorization": "Bearer " + TOKEN, "Content-Type": "application/json", "Accept": "application/json"})
     try:
         with urllib.request.urlopen(req, context=ctx, timeout=60) as r:
@@ -58,8 +88,11 @@ def call(method, path, body=None, ok=(200, 201, 202, 204)):
             return 404, {}
         raise SystemExit("AAP %s %s: HTTP %s %s" % (method, path, e.code, e.read()[:300].decode("utf-8", "replace")))
     except urllib.error.URLError as e:
-        raise SystemExit("AAP %s %s: can't reach %s (%s); the Tideline AAP credential's host must be "
-                         "reachable from the execution environment (tideline_aap_internal_url)" % (method, path, HOST, e.reason))
+        if base != FALLBACK:
+            raise
+        raise SystemExit("AAP %s %s: can't reach the API. Tried: %s; then %s (%s): %s. Set "
+                         "tideline_aap_internal_url to an address the execution environment reaches."
+                         % (method, path, "; ".join(_tried), base, resolved(base), e.reason))
 
 
 def reconcile(req):
@@ -132,7 +165,11 @@ def main():
     if not HOST or not TOKEN:
         raise SystemExit("no AAP connection: attach the Tideline AAP credential (aap-setup.yml creates it)")
     req = json.load(sys.stdin)
-    json.dump({"reconcile": reconcile, "launch": launch, "pins": pins}[sys.argv[1]](req), sys.stdout)
+    out = {"reconcile": reconcile, "launch": launch, "pins": pins}[sys.argv[1]](req)
+    if _tried:
+        sys.stderr.write("note: %s refused; used %s. Set tideline_aap_internal_url=%s to skip the retry.\n"
+                         % ("; ".join(_tried), _base[0], _base[0]))
+    json.dump(out, sys.stdout)
 
 
 if __name__ == "__main__":
