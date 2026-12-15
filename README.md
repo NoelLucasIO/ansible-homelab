@@ -125,7 +125,7 @@ Every directory has its own README with the details: surveys, variables and the 
 | Path | What it does |
 |---|---|
 | [`nut/`](nut/README.md) | NUT on hosts with a UPS on USB: guests then host shut down cleanly at 50 % battery, killpower for auto power-on, metrics and alerts |
-| [`tideline/`](tideline/README.md) | Every pending update in one Grafana dashboard: packages, containers, firmware, appliances, with advisories |
+| [`tideline/`](tideline/README.md) | Every pending update in one Grafana dashboard (packages, containers, firmware, appliances, with advisories), and patching by policy: routine updates nightly, newer tags and kernels after an AAP approval, PBS snapshot first, health-checked rollback |
 | [`grafana/`](grafana/README.md) | Lab Grafana as code: the shared Loki datasource, read-only lab dashboards (Lab health home, Keycloak, Frigate...), Q-Feeds alert, nightly drift check against git |
 | [`alertmanager/`](alertmanager/README.md) | The lab's Alertmanager as a Quadlet: PagerDuty page/ticket, a healthchecks.io dead man's switch and ServiceNow incidents; config and every route checked with amtool before it goes live |
 

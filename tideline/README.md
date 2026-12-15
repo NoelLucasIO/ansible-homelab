@@ -2,8 +2,11 @@
 
 What can be updated, everywhere, in one Grafana dashboard: for every system, each pending
 update with the **installed version and when it was installed**, the **version on offer**,
-and **the advisory or release notes behind it** (text and link). Collecting is read-only;
-installing is a separate, policy-driven step (see *Approve & automate*).
+and **the advisory or release notes behind it** (text and link). And what to do about it: a
+policy sorts every update into a tier, routine ones are installed nightly, bigger ones (newer
+container tags, kernels) wait for an approval in AAP, each run takes a PBS snapshot first and a
+container that doesn't come back healthy is rolled back. Collecting itself is read-only (see
+*Approve & automate*).
 
 | Source | Where | What it reads | Notes / links |
 |---|---|---|---|
@@ -191,19 +194,26 @@ ansible-playbook playbooks/aap-setup.yml -e @../hcp-vm/aap.local.yml -e @../site
 ```
 
 It prompts for the Grafana database password, an optional GitHub token, and an OPNsense API
-key (Enter skips any of them), then creates or updates:
+key (Enter skips any of them; or pass them empty with `-e tl_grafana_pw_in=` and so on), then
+creates or updates:
 
 | Object | Notes |
 |---|---|
 | credential type **Tideline secrets**, credential **homelab-tideline** | `tideline_grafana_db_password`, `tideline_github_token` |
 | credential **`<firewall>-tideline-api`** (type *OPNsense API*) | a separate OPNsense user with only **System: Firmware**; that privilege can also start an update, so the key lives only in AAP |
-| inventory variables | `tideline_*` site values merged into **homelab** and **network** (other keys untouched) |
+| inventory variables | `tideline_*` site values merged into **homelab** and **network** (other keys untouched); `tideline_appliances`, `tideline_policy`, `tideline_hold` and `image_pins` only seeded when absent, so your AAP edits win |
+| service account **tideline-bot**, credential **homelab-tideline-aap** (type *Red Hat Ansible Automation Platform*) | no admin rights: *WorkflowJobTemplate Execute* on *Tideline approve*, *Inventory Admin* on **homelab** (image pins). Host `tideline_aap_internal_url`; `-e tl_rotate_bot_token=true` mints a new token |
 | job template **Tideline deploy** | `deploy.yml` on the store host: run once, and after changing the dashboard |
 | job template **Tideline collect** | `collect.yml`; survey: which Linux hosts (default `all`). Credentials: `homelab-ssh`, `homelab-tideline`, `homelab-secrets` (NIOS probe) and a vTM API credential if you set `tl_vtm_credential` |
 | job template **Tideline OPNsense** | `opnsense.yml` on the **network** inventory |
-| workflow **Tideline** | collect, then OPNsense (always); schedule **every 6 hours** (05:13, 11:13, 17:13, 23:13) |
+| job template **Tideline plan** | `plan.yml`: tiers, and asks for approvals (credential `homelab-tideline-aap`) |
+| job template **Tideline apply** | `apply.yml`; survey: Systems, Dry run, Tier (auto, or approve inside *Tideline approve*) |
+| workflow **Tideline** | collect, then OPNsense, then plan (always); schedule **every 6 hours** (05:13, 11:13, 17:13, 23:13) |
+| workflow **Tideline apply** | collect → plan → apply (auto tier) → collect; schedule **Tideline apply nightly** (03:37), created **disabled** |
+| workflow **Tideline approve** | approval node → apply (approve tier) → collect; no schedule, *Tideline plan* launches it |
 
-Then run **Tideline deploy** once and launch the **Tideline** workflow.
+Then run **Tideline deploy** once, launch the **Tideline** workflow, try **Tideline apply** with
+Dry run = true, run the **Tideline apply** workflow, and enable its schedule.
 
 **Workflows.** *Tideline* (every 6 h) is collect, OPNsense, then plan, so the Planned panel stays
 current (and approvals get requested). *Tideline approve* has no schedule: plan launches it. *Tideline apply* is collect, plan, apply, then collect again (always), so applied
