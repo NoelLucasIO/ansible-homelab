@@ -34,17 +34,23 @@
     aap_pki_types:
       - name: PKI secrets
         credential: homelab-pki
-        description: step-ca passwords (intermediate key, admin and cmt4 provisioners, database)
+        description: step-ca passwords (intermediate key, admin provisioner, database)
         fields:
           - {id: pki_intermediate_password, label: Intermediate key password, type: string, secret: true}
           - {id: pki_admin_password, label: Admin provisioner password, type: string, secret: true}
-          - {id: pki_cmt4_password, label: CMT 4 provisioner password, type: string, secret: true}
           - {id: pki_db_password, label: Database password, type: string, secret: true}
         injectors:
           pki_intermediate_password: !unsafe "{{ pki_intermediate_password }}"
           pki_admin_password: !unsafe "{{ pki_admin_password }}"
-          pki_cmt4_password: !unsafe "{{ pki_cmt4_password }}"
           pki_db_password: !unsafe "{{ pki_db_password }}"
+      # Its own type: AAP refuses input changes to a credential type in use.
+      - name: PKI cmt4 provisioner
+        credential: homelab-pki-cmt4
+        description: Password of the cmt4 JWK provisioner (signs CSRs keeping their O/OU/CN subject)
+        fields:
+          - {id: pki_cmt4_password, label: CMT 4 provisioner password, type: string, secret: true}
+        injectors:
+          pki_cmt4_password: !unsafe "{{ pki_cmt4_password }}"
       - name: PKI root CA
         credential: homelab-pki-root
         description: Encrypted root CA key from ceremony.yml; signs the intermediate
@@ -148,7 +154,7 @@
           playbook: pki/playbooks/deploy.yml
           description: Lab CA (step-ca) rootless pod on fedora; renews the intermediate when due
           timeout: 1800
-          extra_credentials: [homelab-pki, homelab-pki-root]
+          extra_credentials: [homelab-pki, homelab-pki-cmt4, homelab-pki-root]
           survey: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-deploy.yml.j2') | from_yaml }}"
         - name: PKI issue PFX
           playbook: pki/playbooks/issue-pfx.yml

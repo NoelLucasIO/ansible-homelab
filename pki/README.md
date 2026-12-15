@@ -54,7 +54,8 @@ Every leaf certificate carries `http://ca.<domain>/crl` (CRL distribution point)
    `pki_trust` can use it everywhere, plus the `pki_*` site values (`inventory.example.yml`).
 3. **AAP credentials:** put the three passwords and the root key + passphrase in the vault
    (`vault.yml.example`) and run `playbooks/aap-setup.yml`, or create them in the UI:
-   * *PKI secrets* (`homelab-pki`): `pki_intermediate_password`, `pki_admin_password`, `pki_cmt4_password`, `pki_db_password`
+   * *PKI secrets* (`homelab-pki`): `pki_intermediate_password`, `pki_admin_password`, `pki_db_password`
+   * *PKI cmt4 provisioner* (`homelab-pki-cmt4`): `pki_cmt4_password` (its own type: AAP does not allow adding inputs to a type in use)
    * *PKI root CA* (`homelab-pki-root`): `pki_root_key_pem` (multi-line), `pki_root_key_passphrase`
 
    Then move `root_ca.key.enc.pem` to offline media, or shred it.
