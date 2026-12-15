@@ -158,7 +158,10 @@ roles: *WorkflowJobTemplate Execute* on *Tideline approve* and *Inventory Admin*
 inventory. `aap-setup.yml` creates it and puts its token into the credential
 `homelab-tideline-aap` (`-e tl_rotate_bot_token=true` mints a new one). Its host is
 `tideline_aap_internal_url` (default `aap_url`): the address jobs reach the API at from inside the
-execution environment, which isn't always the public/proxy name.
+execution environment, which isn't always the public/proxy name. On a containerized AAP whose
+job containers share the VM's address (podman pasta), names resolving to the AAP VM itself are
+refused inside the job: use `https://host.containers.internal` (the helper falls back to it, and
+says so).
 
 ### Image pins
 

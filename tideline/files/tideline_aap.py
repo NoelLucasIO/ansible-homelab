@@ -167,7 +167,7 @@ def main():
     req = json.load(sys.stdin)
     out = {"reconcile": reconcile, "launch": launch, "pins": pins}[sys.argv[1]](req)
     if _tried:
-        sys.stderr.write("note: %s refused; used %s. Set tideline_aap_internal_url=%s to skip the retry.\n"
+        sys.stderr.write("note: %s; used %s. Set tideline_aap_internal_url=%s to skip the retry.\n"
                          % ("; ".join(_tried), _base[0], _base[0]))
     json.dump(out, sys.stdout)
 

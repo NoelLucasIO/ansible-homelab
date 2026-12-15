@@ -191,6 +191,8 @@
         that: tl_bad | length == 0
         fail_msg: "{{ tl_bad | length }} change(s) failed or were rolled back; see the Apply log panel."
         quiet: true
+      vars:
+        tl_bad: "{{ tl_results | default([]) | selectattr('status', 'in', ['failed', 'rolled_back']) | list }}"
 
     - name: Fail the job when a pin wasn't recorded (a redeploy would undo that bump)
       ansible.builtin.assert:
@@ -201,5 +203,3 @@
           Quadlets run the new tags, but redeploying their project would go back: add the pins by hand
           (image_pins, Inventories > {{ tideline_pin_inventory }} > Variables): {{ tl_pins | to_json }}
         quiet: true
-      vars:
-        tl_bad: "{{ tl_results | default([]) | selectattr('status', 'in', ['failed', 'rolled_back']) | list }}"
