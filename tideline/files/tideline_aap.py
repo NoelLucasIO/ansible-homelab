@@ -57,6 +57,9 @@ def call(method, path, body=None, ok=(200, 201, 202, 204)):
         if e.code == 404 and 404 in ok:
             return 404, {}
         raise SystemExit("AAP %s %s: HTTP %s %s" % (method, path, e.code, e.read()[:300].decode("utf-8", "replace")))
+    except urllib.error.URLError as e:
+        raise SystemExit("AAP %s %s: can't reach %s (%s); the Tideline AAP credential's host must be "
+                         "reachable from the execution environment (tideline_aap_internal_url)" % (method, path, HOST, e.reason))
 
 
 def reconcile(req):

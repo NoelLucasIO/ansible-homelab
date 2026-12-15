@@ -56,6 +56,9 @@
     tl_bot_user: tideline-bot
     tl_aap_credential: homelab-tideline-aap
     tl_rotate_bot_token: false
+    # The URL jobs use to reach AAP's API from inside their execution environment. aap_url can be
+    # a proxy name the AAP VM can't reach (connection refused); set tideline_aap_internal_url.
+    tl_aap_internal_url: "{{ tideline_aap_internal_url | default(aap_url, true) }}"
     aap_gw: "{{ aap_url }}/api/gateway/v1"
     # Site values copied into the inventories (from -e @../site-vars.yml); everything else
     # keeps its role default, so later default changes in the repo still apply.
@@ -269,12 +272,24 @@
           credential_type: "{{ tl_aapct.json.results[0].id | int }}"
           organization: "{{ tl_org | int }}"
           inputs:
-            host: "{{ aap_url }}"
+            host: "{{ tl_aap_internal_url }}"
             oauth_token: "{{ tl_bot_token.json.token }}"
             verify_ssl: "{{ aap_validate_certs | default(false) | bool }}"
       when: tl_bot_token_needed | bool
       changed_when: true
       no_log: true
+
+    - name: Credential host, kept current (the token stays as it is)
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credentials/{{ tl_aapc_q.json.results[0].id }}/"
+        method: PATCH
+        body:
+          inputs:
+            host: "{{ tl_aap_internal_url }}"
+            oauth_token: "$encrypted$"
+            verify_ssl: "{{ aap_validate_certs | default(false) | bool }}"
+      when: not tl_bot_token_needed | bool
+      changed_when: false
 
     # --- Job templates --------------------------------------------------------------
     - name: A "vTM API" credential, when tl_vtm_credential names none

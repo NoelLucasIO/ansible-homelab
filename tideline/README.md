@@ -156,7 +156,9 @@ Each *Tideline plan* run (every 6 h and nightly) checks the approve tier:
 The plan and apply jobs reach AAP as **`tideline-bot`**, a service account with exactly two
 roles: *WorkflowJobTemplate Execute* on *Tideline approve* and *Inventory Admin* on the pin
 inventory. `aap-setup.yml` creates it and puts its token into the credential
-`homelab-tideline-aap` (`-e tl_rotate_bot_token=true` mints a new one).
+`homelab-tideline-aap` (`-e tl_rotate_bot_token=true` mints a new one). Its host is
+`tideline_aap_internal_url` (default `aap_url`): the address jobs reach the API at from inside the
+execution environment, which isn't always the public/proxy name.
 
 ### Image pins
 
