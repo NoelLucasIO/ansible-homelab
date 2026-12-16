@@ -154,8 +154,22 @@ def healthy(user, units, names, timeout):
         time.sleep(5)
 
 
-def restart(user, units):
+def restart_targets(user, units):
+    """The units to restart: a container in a Quadlet pod (BindsTo=<name>-pod.service) is
+    restarted through its pod. Restarting the member alone can stop the pod's last running
+    container, the pod unit goes inactive, and the member's start fails with 'dependency'."""
+    targets = []
     for u in units:
+        _, out, _ = run(systemctl(user, "show", "-p", "BindsTo", "--value", u), timeout=30)
+        pods = [b for b in out.split() if b.endswith("-pod.service")]
+        for t in pods or [u]:
+            if t not in targets:
+                targets.append(t)
+    return targets
+
+
+def restart(user, units):
+    for u in restart_targets(user, units):
         rc, _, err = run(systemctl(user, "restart", u), timeout=600)
         if rc != 0:
             return "restart %s: %s" % (u, tail(err, 200))
@@ -182,7 +196,7 @@ def container_apply(a, cfg):
     units = sorted({c["unit"] for c in users_of})
     names = [c["name"] for c in users_of]
     if cfg.get("dry_run"):
-        return "skipped", "dry run: would pull %s and restart %s" % (ref, ", ".join(units))
+        return "skipped", "dry run: would pull %s and restart %s" % (ref, ", ".join(restart_targets(user, units)))
     rc, _, err = run(as_user(user, ["podman", "pull", "-q", ref]), timeout=1800)
     if rc != 0:
         return "failed", "pull: " + tail(err, 300)
@@ -192,7 +206,7 @@ def container_apply(a, cfg):
     why = restart(user, units)
     ok, why2 = (False, why) if why else healthy(user, units, names, int(cfg.get("health_timeout", 180)))
     if ok:
-        return "applied", "%s -> %s; restarted %s" % (old[:12], new[:12], ", ".join(units))
+        return "applied", "%s -> %s; restarted %s" % (old[:12], new[:12], ", ".join(restart_targets(user, units)))
     # roll back: the tag points at the old image again, the same units restart on it
     run(as_user(user, ["podman", "tag", old, ref]), timeout=60)
     restart(user, units)
@@ -277,7 +291,7 @@ def container_bump(a, cfg):
     where = ", ".join(os.path.basename(p) for p, _ in files)
     if cfg.get("dry_run"):
         return "skipped", "dry run: would set Image=%s in %s and restart %s, and pin it in image_pins" % (
-            new_ref, where, ", ".join(units) or "nothing (no container running)"), None
+            new_ref, where, ", ".join(restart_targets(user, units)) or "nothing (no container running)"), None
     rc, _, err = run(as_user(user, ["podman", "pull", "-q", new_ref]), timeout=1800)
     if rc != 0:
         return "failed", "pull %s: %s (nothing changed)" % (new_ref, tail(err, 300)), None
@@ -293,7 +307,8 @@ def container_bump(a, cfg):
     else:
         ok, why2 = True, ""
     if ok:
-        return "applied", "%s -> %s in %s; restarted %s" % (old_ref, new_ref, where, ", ".join(units) or "nothing"), pin
+        return "applied", "%s -> %s in %s; restarted %s" % (
+            old_ref, new_ref, where, ", ".join(restart_targets(user, units)) or "nothing"), pin
     for path, text in files:
         write_keep(path, text)
     run(systemctl(user, "daemon-reload"), timeout=120)
