@@ -24,6 +24,7 @@ Optional: `-e vm_memory_mb=8192 -e vm_vcpus=4 -e vm_disk_gb=80`
 | `centos-stream9` | `CentOS-Stream-9-*-x86_64-dvd1.iso` | kickstart |
 | `centos-stream10` | `CentOS-Stream-10-*-x86_64-dvd1.iso` | kickstart |
 | `fedora44` | `Fedora-Server-dvd-x86_64-44-*.iso` (packages from the Fedora mirrors) | kickstart |
+| `fedora45` | `Fedora-Server-dvd-x86_64-45-*.iso` (packages from the Fedora mirrors) | kickstart |
 | `debian13` | `debian-13.*-amd64-DVD-1.iso` (packages from deb.debian.org) | preseed |
 | `ubuntu2604` | `ubuntu-26.04*-live-server-amd64.iso` (LTS) | autoinstall |
 | `ws2025` | `WS2025_*.iso` + `virtio-win-*.iso` (Standard, Desktop Experience) | autounattend + Sysprep |

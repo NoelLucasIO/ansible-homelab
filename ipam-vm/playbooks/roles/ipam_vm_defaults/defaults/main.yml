@@ -56,6 +56,15 @@ vm_os_catalog:
       url --mirrorlist=https://mirrors.fedoraproject.org/mirrorlist?repo=fedora-44&arch=x86_64
       repo --name=updates --mirrorlist=https://mirrors.fedoraproject.org/mirrorlist?repo=updates-released-f44&arch=x86_64
     variants: [fedora44, fedora-unknown, fedora43]
+  fedora45:
+    iso: Fedora-Server-dvd-x86_64-45-*.iso
+    family: redhat
+    installer: kickstart
+    # The Server DVD lacks cloud-init/cockpit extras: install from the mirrors instead.
+    ks_source: |
+      url --mirrorlist=https://mirrors.fedoraproject.org/mirrorlist?repo=fedora-45&arch=x86_64
+      repo --name=updates --mirrorlist=https://mirrors.fedoraproject.org/mirrorlist?repo=updates-released-f45&arch=x86_64
+    variants: [fedora45, fedora-unknown, fedora44]
   debian13:
     iso: debian-13.*-amd64-DVD-1.iso
     family: debian
