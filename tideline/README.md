@@ -2,11 +2,13 @@
 
 What can be updated, everywhere, in one Grafana dashboard: for every system, each pending
 update with the **installed version and when it was installed**, the **version on offer**,
-and **the advisory or release notes behind it** (text and link). And what to do about it: a
-policy sorts every update into a tier, routine ones are installed nightly, bigger ones (newer
-container tags, kernels) wait for an approval in AAP, each run takes a PBS snapshot first and a
-container that doesn't come back healthy is rolled back. Collecting itself is read-only (see
-*Approve & automate*).
+and **the advisory or release notes behind it** (text and link). Linux hosts, containers,
+firmware, the firewall, vendor appliances, and the **Windows VMs** on the KVM hosts (Windows
+Update and winget), which are found on every run with nothing to register. And what to do about
+it: a policy sorts every update into a tier, routine ones are installed nightly, bigger ones
+(newer container tags, kernels, everything on Windows) wait for an approval in AAP, each run
+takes a PBS snapshot first (of the whole VM for Windows) and a container that doesn't come back
+healthy is rolled back. Collecting itself is read-only (see *Approve & automate*).
 
 | Source | Where | What it reads | Notes / links |
 |---|---|---|---|
