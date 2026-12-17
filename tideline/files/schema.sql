@@ -5,7 +5,7 @@ CREATE SCHEMA IF NOT EXISTS tideline;
 -- One row per system: Linux host, firewall or appliance.
 CREATE TABLE IF NOT EXISTS tideline.hosts (
   host            text PRIMARY KEY,
-  kind            text NOT NULL DEFAULT 'linux',          -- linux | firewall | appliance
+  kind            text NOT NULL DEFAULT 'linux',          -- linux | windows | firewall | appliance
   os              text,
   os_version      text,
   kernel          text,

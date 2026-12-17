@@ -46,6 +46,20 @@ tideline_container_sources:
   quay.io/prometheus/snmp-exporter: https://github.com/prometheus/snmp_exporter
   quay.io/prometheus/blackbox-exporter: https://github.com/prometheus/blackbox_exporter
 # GitHub API token (optional, read-only public access is enough): tideline_github_token.
+
+# --- Windows guests (found on the KVM hosts each run; nothing to register) -------------
+# Every libvirt domain whose libosinfo OS is Windows (virt-install --os-variant=win2k25...) on a
+# host the run reaches. Reached over SSH with a PowerShell shell (ipam-vm sets that up), the
+# collector and installs run as SYSTEM (become runas). Host name: <domain>.<the hypervisor's DNS
+# domain> unless tideline_windows_suffix is set (".example.com").
+tideline_windows: true
+tideline_windows_user: ansible              # ipam-vm's vm_admin_user: has the automation key
+tideline_windows_suffix: ""
+tideline_windows_skip: []                   # libvirt domain names to leave out
+tideline_windows_addresses: {}              # {domain or host name: address} when ARP/agent can't tell
+tideline_windows_winget: true               # machine-wide apps with a newer winget version
+tideline_windows_drivers: false             # driver updates from Windows Update
+tideline_windows_definitions: false         # Defender definitions (Defender installs those itself)
 # Unauthenticated, GitHub allows 60 release lookups an hour per address.
 
 # --- Store: PostgreSQL, Prometheus and Grafana host -------------------------------------
@@ -83,6 +97,7 @@ tideline_alert_reboot_days: 14
 #   security (true/false); plus tier and why (shown in the Planned panel).
 # Both are seeded into AAP (Inventories > homelab > Variables) once; edit them there.
 tideline_policy:
+  - {source: [windows, winget], tier: approve, why: "Windows: approve, reboot by hand"}
   - {source: dnf, name: ["kernel*", "kmod-*"], tier: approve, why: needs a reboot}
   - {source: dnf, type: [security, bugfix], tier: auto, why: "dnf security/bugfix"}
   - {source: container, type: rebuild, tier: auto, why: same tag, new build}
@@ -97,6 +112,8 @@ tideline_hold:
 tideline_apply_methods:
   dnf: []
   container: [rebuild, patch, minor, major]
+  windows: []                               # win_updates, exactly the approved KBs, no reboot
+  winget: []
 tideline_apply_hosts: all                   # inventory pattern apply.yml may touch
 tideline_apply_tier: auto                   # auto (nightly) | approve (only from "Tideline approve")
 # --- Approval (phase 2) ---
@@ -109,6 +126,11 @@ tideline_pin_inventory: homelab             # where image_pins lives (repo Quadl
 tideline_apply_snapshot: true               # PBS file backup (database dumps included) first
 tideline_apply_require_snapshot: true       # no snapshot (no unit, or it failed): change nothing
 tideline_apply_snapshot_unit: pbs-backup-host.service
+# Windows guests: the whole VM is backed up on its hypervisor instead (backup/ pbs-backup-vm, on
+# demand for that one domain), and a domain controller is patched only when its VM has a
+# generation ID (<genid/>), so a restore from that backup can't cause USN rollback.
+tideline_apply_vm_backup_cmd: /usr/local/libexec/pbs-backup/pbs-backup-vm
+tideline_apply_dc_requires_genid: true
 tideline_apply_snapshot_timeout: 14400
 tideline_apply_health_timeout: 180          # seconds for a restarted container to be active/healthy
 # Container rebuilds whose image name (last path part, no tag) matches one of these go first,

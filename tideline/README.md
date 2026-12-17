@@ -16,6 +16,8 @@ container that doesn't come back healthy is rolled back. Collecting itself is re
 | `apt` | Debian, Ubuntu, Proxmox (PBS) | `apt-get -s dist-upgrade`; security pockets flagged | top `apt-get changelog` entry as the notes; tracker / security-tracker / Launchpad / git.proxmox.com |
 | `flatpak` | system installation | `flatpak remote-ls --updates` | Flathub page |
 | `fwupd` | any host with fwupd | `fwupdmgr get-updates --json` (LVFS) | release description, urgency, CVEs |
+| `windows` | Windows guests of the KVM hosts (found each run) | Windows Update Agent search, as SYSTEM (`files/tideline_collect_windows.ps1`); Defender definitions left out | KB, classification, MSRC severity, CVEs; support.microsoft.com KB article |
+| `winget` | the same Windows guests | `winget upgrade`, machine-wide apps | winstall.app package page |
 | `container` | Podman hosts, root and rootless | running containers vs their registry: same tag rebuilt (digest), or a newer tag of the same shape (`0.17.2-tensorrt` → `0.18.0-tensorrt`, `18` → `19`) | GitHub / Codeberg release notes for that version; registry tag page |
 | `opnsense` | OPNsense (API only) | `core/firmware/check` + `status`; major upgrades too | release changelog text, docs.opnsense.org release page |
 | `appliance` | vendor appliances | **your catalog** (`tideline_appliances`), with live version probes for vTM, NIOS, any HTTP endpoint or SSH command | your release-notes and download links, your notes |
@@ -30,6 +32,7 @@ next likely versions with `HEAD`.
 AAP workflow "Tideline" (every 6 h)
   ├─ Tideline collect   (inventory homelab)
   │    each Linux host: files/tideline_collect.py → JSON      (Python 3 stdlib only)
+  │    each KVM host: its Windows guests (libvirt) → SSH → files/tideline_collect_windows.ps1
   │    localhost: appliance catalog + probes
   │    store host: tideline.ingest(json) in PostgreSQL → tideline.metrics() → node_exporter textfile
   └─ Tideline OPNsense  (inventory network)
@@ -104,7 +107,7 @@ night, and the **approve** tier once you approve it in AAP. Manual and hold are 
 | Tier | Default rules (`tideline_policy`, first match wins) | What happens |
 |---|---|---|
 | `auto` | dnf `security` / `bugfix` (not kernels); container same-tag `rebuild` | installed by the nightly *Tideline apply* workflow |
-| `approve` | dnf `kernel*` / `kmod-*` (reboot); container `patch` / `minor` (newer tag) | installed after you approve the *Tideline approve* workflow (see *Approvals*) |
+| `approve` | everything from Windows (`windows`, `winget`); dnf `kernel*` / `kmod-*` (reboot); container `patch` / `minor` (newer tag) | installed after you approve the *Tideline approve* workflow (see *Approvals*) |
 | `manual` | `major` versions; anything no rule matches (AUR, pacman, appliances, ...) | report only |
 | `hold` | `tideline_hold`, checked before the policy: the `postgres` container, AAP's own containers | never touched |
 
@@ -140,6 +143,48 @@ changes nothing, and logs what it would have done as `skipped`.
 
 Tideline **never reboots**. A dnf transaction that leaves the host needing one says
 `REBOOT NEEDED` in the Apply log, and `TidelineRebootPending` keeps reminding you.
+
+### Windows
+
+Windows VMs need no registration: on every run each KVM host lists its libvirt domains, and those
+whose libosinfo OS is Windows (`--os-variant=win2k25` and so on, as ipam-vm builds them) join the
+run as `<domain>.<the hypervisor's DNS domain>`, at the address the guest agent or the host's ARP
+table gives (`tideline_windows_addresses` when neither can). Ansible reaches them over SSH with a
+PowerShell shell as `tideline_windows_user` (ipam-vm's `ansible`, which has the automation key);
+the collector and every install run as SYSTEM (`become_method: runas`), because the Windows
+Update Agent refuses its COM API to network logons such as SSH.
+
+Everything from Windows is in the **approve** tier: cumulative updates nearly always need a
+reboot, and Tideline never reboots, so you approve when you're ready to reboot. On approval, per
+guest:
+
+1. **Backup:** the whole VM, on its hypervisor: `pbs-backup-vm <domain>` (the backup project's
+   KVM image backup, run on demand as a transient `tideline-vm-backup-<domain>` unit). Failed:
+   nothing changes.
+2. **Windows Update:** `ansible.windows.win_updates` with an accept list of exactly the approved
+   KBs (`state: installed`, `reboot: false`). An update no longer offered (installed meanwhile,
+   or superseded) is logged as skipped. Windows rolls back a failed update by itself.
+3. **winget:** `winget upgrade --id <id> --exact --silent`, one at a time, confirmed by the
+   version installed afterwards (`files/tideline_apply_windows.ps1`).
+
+**Domain controllers** are patched only when their VM has a **generation ID** (`<genid/>` in the
+domain XML). Restoring a DC from a VM backup is otherwise unsafe as soon as the domain has a
+second DC: the restored DC keeps its old invocation ID, its partners skip changes they think they
+already have, and replication diverges without an error (USN rollback). With the ID, Windows
+notices the restore and resets itself (new invocation ID, RID pool discarded, SYSVOL
+re-synced from a partner). ipam-vm gives every new Windows VM one, and `backup/restore-vm.yml` gives every
+restored copy a new one. For an existing VM (one-time; the guest must be **shut down**, a reboot
+from inside Windows isn't enough):
+
+```
+virt-xml --connect qemu:///system dc01 --edit --metadata genid_enable=yes   # adds <genid/>
+virsh -c qemu:///system shutdown dc01     # wait for "shut off", then:
+virsh -c qemu:///system start dc01
+```
+
+Until then the dashboard's Errors column says so for that DC, and an approval of its updates
+fails with that reason (nothing changed). Set `tideline_apply_dc_requires_genid: false` only for
+a domain that will never have a second DC.
 
 ### Approvals
 
@@ -246,7 +291,11 @@ TIDELINE_DEBUG=1 sudo -E /usr/local/libexec/tideline/collect.py --no-refresh >/d
   `tideline_owner`, host network, plus node_exporter as a system unit (`deploy.yml` adds the
   textfile collector to it with a drop-in if it isn't there).
 - **Linux hosts**: `/usr/bin/python3` (standard library only) and the automation user with
-  sudo. On Arch/CachyOS, `pacman-contrib` for `checkupdates` (installed when
+  sudo.
+- **Windows guests**: OpenSSH with PowerShell as the default shell, the automation key on
+  `tideline_windows_user` (ipam-vm does both), the `ansible.windows` collection (in the EE), and
+  App Installer for winget (Server 2025 has it). On the KVM hosts: `virsh`, and the backup
+  project's `pbs-backup-vm` for the backup before an install. On Arch/CachyOS, `pacman-contrib` for `checkupdates` (installed when
   `tideline_install_prereqs` is true, the only thing Tideline ever installs).
 - **Rootless containers**: list the owners in `tideline_container_users` (host or group var);
   owners without a running user session are skipped.
@@ -269,6 +318,9 @@ All defaults are in `playbooks/roles/tideline_defaults/defaults/main.yml`. The o
 | `tideline_container_sources` | common images | release-note repo for images without an `org.opencontainers.image.source` label |
 | `tideline_appliances` | `[]` | the catalog |
 | `tideline_keep_days` | `365` | history of resolved updates |
+| `tideline_windows` | `true` | find and collect the KVM hosts' Windows guests |
+| `tideline_windows_addresses` | `{}` | `{domain: address}` for a guest the host can't see an address for |
+| `tideline_windows_winget` | `true` | winget application upgrades too |
 
 ## Alerts
 
@@ -296,3 +348,8 @@ Metrics: `tideline_updates_pending{host,kind,source}`, `tideline_security_pendin
 - Containers: "installed on" is when the running container was created; a newer *major* tag
   (`postgres:18` → `19`) is reported as `major` so you can filter it out.
 - OPNsense packages have no install date in the API.
+- Windows: Microsoft leaves the MSRC severity empty on many cumulative updates; those show as
+  security updates of *unknown* severity (no severity alert). winget sees machine-wide installs
+  only (it runs as SYSTEM), not apps installed for one user. A winget upgrade of something a
+  playbook installs at a fixed version (ipam-vm's `baseline_windows_exporter_version`) means
+  that version should be bumped there too, or a later baseline run may try the old installer.

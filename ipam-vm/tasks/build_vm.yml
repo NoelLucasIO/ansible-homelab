@@ -67,5 +67,6 @@
                    '--memballoon=model=virtio,freePageReporting=on',
                    '--import', '--noautoconsole',
                    ('--graphics=vnc,listen=127.0.0.1' if vm_windows else '--graphics=none')]
-                  + (['--boot=' ~ vm_firmware] if vm_firmware else []) }}"
+                  + (['--boot=' ~ vm_firmware] if vm_firmware else [])
+                  + (['--metadata=genid_enable=yes'] if vm_windows else []) }}"
       changed_when: true   # only runs when the domain doesn't exist

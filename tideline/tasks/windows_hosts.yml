@@ -1,0 +1,35 @@
+---
+# Add the Windows guests windows_guests.yml found (on the hosts in tl_win_from) to this run, as
+# group tideline_windows. Name: <domain>.<the hypervisor's DNS domain> (dc01 on fedora.example.com
+# is dc01.example.com, the name ipam-vm gives it), unless tideline_windows_suffix says otherwise.
+# Connection: SSH with a PowerShell shell as tideline_windows_user (ipam-vm puts the automation key
+# there, so the machine credential works); become is runas SYSTEM, only where a task asks for it.
+- name: Windows guests
+  ansible.builtin.set_fact:
+    tl_win_all: >-
+      {{ tl_win_all | default([])
+         + (hostvars[item].tl_win_guests | default([]) | map('combine', {'hypervisor': item}) | list) }}
+  loop: "{{ tl_win_from }}"
+
+- name: Add them to the run
+  ansible.builtin.add_host:
+    name: "{{ tl_win_name }}"
+    groups: [tideline_windows]
+    ansible_host: "{{ tideline_windows_addresses[item.domain] | default(tideline_windows_addresses[tl_win_name] | default(item.ip or tl_win_name)) }}"
+    ansible_user: "{{ tideline_windows_user }}"
+    ansible_shell_type: powershell
+    ansible_become_method: runas
+    ansible_become_user: SYSTEM
+    ansible_ssh_extra_args: -o ServerAliveInterval=30   # Windows Update can reset the network adapter
+    tideline_vm_hypervisor: "{{ item.hypervisor }}"
+    tideline_vm_domain: "{{ item.domain }}"
+    tideline_vm_state: "{{ item.state }}"
+    tideline_vm_genid: "{{ item.genid }}"
+  vars:
+    tl_win_name: >-
+      {{ (item.domain | lower) ~ (tideline_windows_suffix if tideline_windows_suffix | length > 0
+         else (('.' ~ item.hypervisor.split('.', 1)[1]) if '.' in item.hypervisor else '')) }}
+  loop: "{{ tl_win_all | default([]) }}"
+  loop_control:
+    label: "{{ tl_win_name }} ({{ item.domain }} on {{ item.hypervisor }}, {{ item.state }}, {{ item.ip or 'address from DNS' }})"
+  changed_when: false

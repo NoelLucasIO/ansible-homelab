@@ -1,7 +1,7 @@
 ---
 # Restore a KVM domain from PBS (AAP "Restore VM"), from the local store or the offsite (B2) store,
 # as a NEW domain beside the original: own disks under <vm_backup_dir>/restore/<name>/, new name,
-# no UUID or MAC addresses carried over (libvirt makes new ones), network links DOWN, defined but
+# no UUID, MAC addresses or VM generation ID carried over (libvirt makes new ones), network links DOWN, defined but
 # not started and not autostarted. The original domain is never touched.
 #   ansible-playbook playbooks/restore-vm.yml -i inventory.yml -e pbs_target=fedora \
 #     -e pbs_restore_domain=vtm01 [-e pbs_restore_source=b2-offsite] [-e pbs_restore_snapshot=2026-11-22] \
@@ -138,7 +138,10 @@
         fail_msg: "virtnbdrestore wrote no domain XML in {{ pbs_rv_dir }}; see {{ pbs_rv_dir }}/virtnbdrestore.log"
         quiet: true
 
-    - name: New identity (name; no UUID, no MAC addresses)
+    # VM generation ID: a new one (empty <genid/>: libvirt makes it at define), so a restored Windows
+    # domain controller knows it was restored and protects itself against USN rollback. Windows
+    # domains without one get one.
+    - name: New identity (name; no UUID, no MAC addresses, a new VM generation ID)
       ansible.builtin.shell: |
         set -euo pipefail
         python3 - {{ pbs_rv_xmls.files[0].path | quote }} {{ (pbs_rv_dir ~ '/' ~ pbs_new ~ '.xml') | quote }} {{ pbs_new | quote }} <<'PY'
@@ -148,6 +151,13 @@
         r.find("name").text = name
         for e in r.findall("uuid"):
             r.remove(e)
+        g = r.find("genid")
+        osi = [e.get("id", "") for e in r.iter() if e.tag.endswith("}os") and e.get("id")]
+        if g is not None:
+            g.text = None
+        elif any("microsoft.com/win" in i for i in osi):
+            g = ET.Element("genid")
+            r.insert(list(r).index(r.find("name")) + 1, g)
         for i in r.iter("interface"):
             for m in i.findall("mac"):
                 i.remove(m)

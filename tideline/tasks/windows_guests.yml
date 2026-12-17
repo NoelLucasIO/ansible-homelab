@@ -1,0 +1,61 @@
+---
+# Windows guests of this KVM host, for windows_hosts.yml: every libvirt domain whose libosinfo OS id
+# is a Microsoft Windows one (virt-install --os-variant=win2k25 and so on). Nothing to register:
+# a Windows VM built tomorrow is found on the next run. Runs as root on a Linux host; prints
+# nothing and changes nothing where there's no virsh.
+# Address: the guest agent if there is one, else the host's ARP/lease tables, else (in
+# windows_hosts.yml) tideline_windows_addresses or DNS. genid: the VM generation ID that lets a
+# domain controller notice it was restored (apply.yml patches a DC only when it has one).
+- name: Windows guests (libvirt)
+  ansible.builtin.shell: |
+    command -v virsh >/dev/null 2>&1 || { echo '[]'; exit 0; }
+    python3 - <<'PY'
+    import json, re, subprocess, xml.etree.ElementTree as ET
+    V = ["virsh", "-c", "qemu:///system"]
+    NS = "{http://libosinfo.org/xmlns/libvirt/domain/1.0}"
+    def run(*a):
+        p = subprocess.run(V + list(a), capture_output=True, text=True, timeout=60)
+        return p.stdout if p.returncode == 0 else ""
+    out = []
+    for dom in run("list", "--all", "--name").split():
+        try:
+            root = ET.fromstring(run("dumpxml", dom))
+        except ET.ParseError:
+            continue
+        os_el = root.find(".//%sos" % NS)
+        if os_el is None or "microsoft.com/win" not in (os_el.get("id") or ""):
+            continue
+        if not re.match(r"^[A-Za-z0-9._-]+$", dom):
+            continue
+        state = (run("domstate", dom).strip() or "unknown").replace(" ", "_")
+        macs = [m.get("address", "").lower() for m in root.findall("./devices/interface/mac")]
+        ip = None
+        if state == "running":
+            for src in ("agent", "arp", "lease"):
+                for line in run("domifaddr", dom, "--source", src).splitlines():
+                    f = line.split()
+                    if len(f) >= 4 and f[2] == "ipv4" and (src == "agent" or f[1].lower() in macs):
+                        addr = f[3].split("/")[0]
+                        if not addr.startswith(("127.", "169.254.")):
+                            ip = addr
+                            break
+                if ip:
+                    break
+        out.append({"domain": dom, "state": state, "ip": ip, "macs": macs,
+                    "genid": root.find("./genid") is not None, "os_id": os_el.get("id")})
+    print(json.dumps(out))
+    PY
+  args:
+    executable: /bin/bash
+  register: tl_win_scan
+  changed_when: false
+  failed_when: false
+  become: true
+  when: tideline_windows | bool
+
+- name: Windows guests found here
+  ansible.builtin.set_fact:
+    tl_win_guests: >-
+      {{ (tl_win_scan.stdout | from_json
+          if tl_win_scan.rc | default(1) == 0 and tl_win_scan.stdout | default('') is match('\s*\[') else [])
+         | rejectattr('domain', 'in', tideline_windows_skip) | list }}

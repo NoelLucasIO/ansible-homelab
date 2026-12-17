@@ -7,11 +7,38 @@
 #   1. Claim those rows.
 #   2. On each host with work: PBS file backup first (tideline_apply_snapshot), then dnf, then
 #      same-tag container rebuilds with a health check and rollback (files/tideline_apply.py).
+#      Windows guests (found on the KVM hosts, as in collect.yml): a PBS backup of the whole VM on
+#      its hypervisor first, then exactly the approved Windows updates (win_updates, no reboot),
+#      then winget upgrades (files/tideline_apply_windows.ps1). A domain controller whose VM has
+#      no generation ID is never patched (USN rollback risk on restore).
 #   3. Record every outcome. Tag bumps of Ansible-managed Quadlets go into image_pins in AAP
 #      (Tideline AAP credential) so a redeploy keeps them. The job fails when anything failed or
 #      was rolled back, or a pin couldn't be recorded.
 # Run collect.yml afterwards (the "Tideline apply" workflow does) so applied rows resolve.
 #   ansible-playbook playbooks/apply.yml -i inventory.yml -e @../site-vars.yml -K [-e tideline_apply_dry_run=true]
+- name: Windows guests of the KVM hosts (so their rows can be claimed)
+  hosts: "{{ tideline_apply_hosts | default('all') }}:!windows"
+  gather_facts: false
+  become: true
+  ignore_unreachable: true
+  roles:
+    - tideline_defaults
+  tasks:
+    - name: Windows guests on this host
+      ansible.builtin.include_tasks: ../tasks/windows_guests.yml
+
+- name: Add them to the run
+  hosts: localhost              # implicit localhost: local connection, delegation keeps its own
+  gather_facts: false
+  roles:
+    - tideline_defaults
+  tasks:
+    - name: Windows guests
+      ansible.builtin.include_tasks: ../tasks/windows_hosts.yml
+      vars:
+        tl_win_from: "{{ groups['all'] }}"
+      when: tideline_windows | bool
+
 - name: Claim the plan
   hosts: localhost              # implicit localhost: local connection, delegation keeps its own
   gather_facts: false
@@ -57,8 +84,8 @@
           {{ tl_claimed | length }} change(s) on
           {{ tl_claimed | map(attribute='host') | unique | join(', ') or 'no host' }}{{ ' (dry run)' if tideline_apply_dry_run | bool else '' }}
 
-- name: Apply on each host
-  hosts: "{{ tideline_apply_hosts | default('all') }}"
+- name: Apply on each Linux host
+  hosts: "{{ tideline_apply_hosts | default('all') }}:!windows:!tideline_windows"
   gather_facts: false
   become: true
   roles:
@@ -115,6 +142,194 @@
              else {'snapshot': '', 'results': tl_mine | map('combine', {'status': 'failed',
                    'detail': 'apply script failed (rc=' ~ (tl_apply.rc | default('?')) ~ '): '
                              ~ ((tl_apply.stderr | default(tl_apply.msg | default('')))[-400:])}) | list} }}
+
+    - name: Results
+      ansible.builtin.debug:
+        msg: >-
+          {{ ['snapshot: ' ~ (tl_outcome.snapshot or 'not taken')]
+             + (tl_outcome.results | map(attribute='status') | zip(tl_outcome.results | map(attribute='detail'))
+                | map('join', ': ') | list) }}
+
+- name: Apply on each Windows guest
+  hosts: "{{ tideline_apply_hosts | default('all') }}:&tideline_windows"
+  gather_facts: false
+  become: false                 # SSH as an administrator; installs run as SYSTEM (become per task)
+  roles:
+    - tideline_defaults
+  tasks:
+    - name: This host's share
+      ansible.builtin.set_fact:
+        tl_mine: "{{ hostvars['localhost'].tl_claimed | default([]) | selectattr('host', 'eq', inventory_hostname) | list }}"
+        tl_win_results: []
+
+    - name: Nothing for this host
+      ansible.builtin.meta: end_host
+      when: tl_mine | length == 0
+
+    - name: Reachable?
+      ansible.windows.win_ping:
+      ignore_unreachable: true
+      register: tl_ping
+
+    - name: Unreachable (nothing changed)
+      ansible.builtin.set_fact:
+        tl_outcome:
+          snapshot: ''
+          results: "{{ tl_mine | map('combine', {'status': 'failed', 'detail': 'unreachable: ' ~ (tl_ping.msg | default(''))[-300:]}) | list }}"
+      when: tl_ping.unreachable | default(false)
+
+    - name: Stop here when unreachable
+      ansible.builtin.meta: end_host
+      when: tl_ping.unreachable | default(false)
+
+    - name: Domain controller?
+      ansible.windows.win_powershell:
+        script: (Get-CimInstance Win32_ComputerSystem).DomainRole -ge 4
+      register: tl_dc
+      changed_when: false
+
+    # A DC restored from a VM backup without a generation ID keeps its old invocation ID, and with
+    # another DC in the domain that is USN rollback: replication breaks without an error. With the ID,
+    # Windows notices the restore and resets itself safely. No ID, no patching.
+    - name: A domain controller needs a VM generation ID first (nothing changed)
+      ansible.builtin.set_fact:
+        tl_outcome:
+          snapshot: ''
+          results: >-
+            {{ tl_mine | map('combine', {'status': 'failed', 'detail': 'domain controller whose VM ('
+               ~ tideline_vm_domain ~ ' on ' ~ tideline_vm_hypervisor ~ ') has no generation ID: a restore from'
+               ~ ' its VM backup could cause USN rollback. Add <genid/> to the domain and power-cycle it (README, Windows).'}) | list }}
+      when:
+        - tideline_apply_dc_requires_genid | bool
+        - tl_dc.output[0] | default(false) | bool
+        - not tideline_vm_genid | bool
+
+    - name: Stop here (domain controller without a generation ID)
+      ansible.builtin.meta: end_host
+      when: tl_outcome is defined
+
+    # --- Backup first: the whole VM, on its hypervisor (pbs-backup-vm from backup/) -----------
+    - name: VM backup first (PBS, on its hypervisor) - {{ tideline_vm_domain }}
+      ansible.builtin.command:
+        argv:
+          - systemd-run
+          - --wait
+          - --collect
+          - --quiet
+          - --unit=tideline-vm-backup-{{ tideline_vm_domain }}
+          - --property=TimeoutStartSec={{ tideline_apply_snapshot_timeout | int }}
+          - --property=Nice=10
+          - --property=IOSchedulingClass=idle
+          - "{{ tideline_apply_vm_backup_cmd }}"
+          - "{{ tideline_vm_domain }}"
+      delegate_to: "{{ tideline_vm_hypervisor }}"
+      become: true
+      vars:                     # the hypervisor's ways, not this Windows guest's
+        ansible_shell_type: sh
+        ansible_become_method: sudo
+        ansible_become_user: root
+      async: "{{ tideline_apply_snapshot_timeout | int + 300 }}"
+      poll: 15
+      register: tl_vmbak
+      changed_when: tl_vmbak.rc | default(1) == 0
+      failed_when: false
+      when:
+        - tideline_apply_snapshot | bool
+        - not tideline_apply_dry_run | bool
+
+    - name: Backup result
+      ansible.builtin.set_fact:
+        tl_snap_ok: "{{ tl_vmbak is skipped or tl_vmbak.rc | default(1) == 0 }}"
+        tl_snap_msg: >-
+          {{ 'not taken (' ~ ('dry run' if tideline_apply_dry_run | bool else 'tideline_apply_snapshot is off') ~ ')'
+             if tl_vmbak is skipped
+             else ('PBS VM backup of ' ~ tideline_vm_domain ~ ' (namespace kvm) on ' ~ tideline_vm_hypervisor)
+             if tl_vmbak.rc | default(1) == 0
+             else ('VM backup failed (rc=' ~ (tl_vmbak.rc | default('?')) ~ '; journalctl -u tideline-vm-backup-'
+                   ~ tideline_vm_domain ~ ' on ' ~ tideline_vm_hypervisor ~ '): '
+                   ~ ((tl_vmbak.stderr | default(tl_vmbak.msg | default('')))[-300:])) }}
+
+    - name: No backup, nothing changed
+      ansible.builtin.set_fact:
+        tl_outcome:
+          snapshot: "{{ tl_snap_msg }}"
+          results: "{{ tl_mine | map('combine', {'status': 'skipped', 'detail': 'no snapshot, nothing changed: ' ~ tl_snap_msg}) | list }}"
+      when: not tl_snap_ok | bool and tideline_apply_require_snapshot | bool
+
+    - name: Stop here (no backup)
+      ansible.builtin.meta: end_host
+      when: tl_outcome is defined
+
+    # --- Windows Update: exactly the approved updates, never a reboot --------------------------
+    - name: Approved Windows updates
+      ansible.builtin.set_fact:
+        tl_wu: "{{ tl_mine | selectattr('source', 'eq', 'windows') | list }}"
+        tl_wg: "{{ tl_mine | selectattr('source', 'eq', 'winget') | list }}"
+        tl_other: "{{ tl_mine | rejectattr('source', 'in', ['windows', 'winget']) | list }}"
+
+    - name: Install with Windows Update - {{ tl_wu | map(attribute='name') | join(', ') }}
+      ansible.windows.win_updates:
+        category_names: '*'
+        accept_list: "{{ tl_wu | map(attribute='name') | tideline_wu_accept }}"
+        state: installed
+        reboot: false
+      become: true
+      register: tl_wu_run
+      failed_when: false
+      when: tl_wu | length > 0 and not tideline_apply_dry_run | bool
+
+    - name: Windows Update outcome per row
+      ansible.builtin.set_fact:
+        tl_win_results: "{{ tl_win_results + [tl_row] }}"
+      loop: "{{ tl_wu }}"
+      loop_control:
+        label: "{{ item.name }}"
+      vars:
+        tl_hits: "{{ tl_wu_run.updates | default({}) | tideline_wu_match(item.name) }}"
+        tl_reboot: "{{ '; REBOOT NEEDED (Tideline never reboots)' if tl_wu_run.reboot_required | default(false) else '' }}"
+        tl_row: >-
+          {{ item | combine(
+             {'status': 'skipped', 'detail': 'dry run: would install ' ~ item.name ~ ' (' ~ item.to_version ~ ')'}
+             if tideline_apply_dry_run | bool else
+             {'status': 'failed', 'detail': 'win_updates failed: ' ~ (tl_wu_run.msg | default('?'))[-300:]}
+             if tl_wu_run.failed | default(false) and tl_hits | length == 0 else
+             {'status': 'skipped', 'detail': item.name ~ ' is no longer offered (installed meanwhile, or superseded)'}
+             if tl_hits | length == 0 else
+             {'status': 'applied', 'detail': 'installed ' ~ tl_hits[0].title ~ tl_reboot}
+             if tl_hits[0].installed | default(false) else
+             {'status': 'failed', 'detail': 'not installed: ' ~ (tl_hits[0].failure_msg
+                                            | default('HRESULT ' ~ (tl_hits[0].failure_hresult_code | default('?'))))}) }}
+
+    # --- winget: one package at a time, confirmed by the version installed afterwards ----------
+    - name: Upgrade with winget - {{ tl_wg | map(attribute='name') | join(', ') }}
+      ansible.windows.win_powershell:
+        script: "{{ lookup('ansible.builtin.file', playbook_dir | dirname ~ '/files/tideline_apply_windows.ps1') }}"
+        parameters:
+          Actions: "{{ tl_wg | to_json }}"
+          DryRun: "{{ tideline_apply_dry_run | bool }}"
+      become: true
+      register: tl_wg_run
+      changed_when: (tl_wg_run.output | default([]) | join(' ')) is search('"status":\\s*"applied"')
+      failed_when: false
+      when: tl_wg | length > 0
+
+    - name: Outcome per row, winget
+      ansible.builtin.set_fact:
+        tl_win_results: >-
+          {{ tl_win_results + ((tl_wg_run.output[-1] | from_json).results
+             if tl_wg_run.output | default([]) | length > 0 and tl_wg_run.output[-1] is string
+                and tl_wg_run.output[-1] is match('\s*\{')
+             else tl_wg | map('combine', {'status': 'failed', 'detail': 'winget apply script failed: '
+                  ~ ((tl_wg_run.msg | default('')) ~ ' '
+                     ~ (tl_wg_run.error | default([]) | map(attribute='message', default='') | join(' | ')))[-300:]}) | list) }}
+      when: tl_wg | length > 0
+
+    - name: Outcome
+      ansible.builtin.set_fact:
+        tl_outcome:
+          snapshot: "{{ tl_snap_msg }}"
+          results: >-
+            {{ tl_win_results + (tl_other | map('combine', {'status': 'skipped', 'detail': 'no Windows apply method for this source'}) | list) }}
 
     - name: Results
       ansible.builtin.debug:

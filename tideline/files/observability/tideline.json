@@ -71,7 +71,7 @@
         "name": "source",
         "label": "Source",
         "type": "custom",
-        "query": "dnf,pacman,aur,apt,flatpak,fwupd,container,opnsense,appliance",
+        "query": "dnf,pacman,aur,apt,flatpak,fwupd,container,windows,winget,opnsense,appliance",
         "multi": true,
         "includeAll": true,
         "current": {

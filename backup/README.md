@@ -142,7 +142,8 @@ use the token and key already on each host). From the CLI, pass the same variabl
   (rsync, nothing deleted, directory times left alone); every file it replaces is kept in
   `<staging>.replaced/`.
 * **VMs** come back as a **new** domain beside the original (`<VM>-restored-<UTC time>` by default)
-  in `<pbs_vm_backup_dir>/restore/<name>/`: new name, no UUID or MAC carried over, **network links
+  in `<pbs_vm_backup_dir>/restore/<name>/`: new name, no UUID, MAC or VM generation ID carried
+  over (a restored Windows domain controller then knows it was restored), **network links
   down**, defined but not started and not autostarted. Safe to start next to the original; put it on
   the LAN with `virsh domif-setlink <name> <mac> up` only while the original is off (same guest IP).
   qemu gets traverse-only ACLs (`u:qemu:x`) on the path to the disks; the decrypted chain is in a

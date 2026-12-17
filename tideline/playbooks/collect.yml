@@ -2,13 +2,15 @@
 # Tideline: what can be updated, everywhere. Read-only: nothing is upgraded.
 #   1. Linux hosts: the collector (files/tideline_collect.py) reports dnf/pacman/AUR/apt/
 #      flatpak/fwupd updates and newer container images, with advisories and release notes.
-#   2. Vendor appliances: the tideline_appliances catalog, probed live where it can be.
-#   3. Everything goes into PostgreSQL on the store host; Prometheus metrics are rewritten.
+#   2. Windows guests of the KVM hosts, found on each run (tasks/windows_guests.yml): Windows
+#      Update and winget (files/tideline_collect_windows.ps1, run as SYSTEM over SSH).
+#   3. Vendor appliances: the tideline_appliances catalog, probed live where it can be.
+#   4. Everything goes into PostgreSQL on the store host; Prometheus metrics are rewritten.
 # The firewall has its own playbook (opnsense.yml) because it lives in another inventory.
 #
 #   ansible-playbook playbooks/collect.yml -i inventory.yml -e @../site-vars.yml --ask-vault-pass -K
 - name: Collect available updates from Linux hosts
-  hosts: "{{ tideline_hosts | default('all') }}"
+  hosts: "{{ tideline_hosts | default('all') }}:!windows:!tideline_windows"
   gather_facts: false
   become: true
   roles:
@@ -120,6 +122,107 @@
           '; reboot needed' if tideline_entry.reboot_required | default(false) else '' }}{{
           '; errors: ' ~ (tideline_entry.errors | join(' | ')) if tideline_entry.errors | default([]) | length > 0 else '' }}
 
+    - name: Windows guests on this host (KVM hosts only)
+      ansible.builtin.include_tasks: ../tasks/windows_guests.yml
+
+- name: Windows guests of the KVM hosts
+  hosts: localhost              # implicit localhost: local connection, delegation keeps its own
+  gather_facts: false
+  roles:
+    - tideline_defaults
+  tasks:
+    - name: Add them to the run
+      ansible.builtin.include_tasks: ../tasks/windows_hosts.yml
+      vars:
+        tl_win_from: "{{ groups['all'] }}"
+      when: tideline_windows | bool
+
+- name: Collect available updates from Windows guests
+  hosts: tideline_windows
+  gather_facts: false
+  become: false                 # SSH as an administrator; the collector itself runs as SYSTEM
+  roles:
+    - tideline_defaults
+  tasks:
+    - name: Part of this run
+      ansible.builtin.set_fact:
+        tideline_in_run: true
+        tideline_skipped: false
+
+    - name: VM not running
+      ansible.builtin.set_fact:
+        tideline_entry:
+          host: "{{ inventory_hostname }}"
+          kind: windows
+          ok: false
+          errors: ["VM {{ tideline_vm_domain }} on {{ tideline_vm_hypervisor }} is {{ tideline_vm_state }}"]
+      when: tideline_vm_state != 'running'
+
+    - name: Stop here when it isn't running
+      ansible.builtin.meta: end_host
+      when: tideline_vm_state != 'running'
+
+    - name: Reachable?
+      ansible.windows.win_ping:
+      ignore_unreachable: true
+      register: tl_ping
+
+    - name: Unreachable
+      ansible.builtin.set_fact:
+        tideline_entry:
+          host: "{{ inventory_hostname }}"
+          kind: windows
+          ok: false
+          errors: ["unreachable ({{ ansible_host }}): {{ tl_ping.msg | default('') }}"]
+      when: tl_ping.unreachable | default(false)
+
+    - name: Stop here when unreachable
+      ansible.builtin.meta: end_host
+      when: tl_ping.unreachable | default(false)
+
+    - name: Collect (read-only; a Windows Update search can take minutes)
+      ansible.windows.win_powershell:
+        script: "{{ lookup('ansible.builtin.file', playbook_dir | dirname ~ '/files/tideline_collect_windows.ps1') }}"
+        parameters:
+          MaxText: "{{ tideline_max_text | int }}"
+          Winget: "{{ tideline_windows_winget | bool }}"
+          Drivers: "{{ tideline_windows_drivers | bool }}"
+          Definitions: "{{ tideline_windows_definitions | bool }}"
+      become: true
+      register: tl_run
+      changed_when: false
+      failed_when: false
+
+    - name: Result
+      ansible.builtin.set_fact:
+        tideline_entry: >-
+          {{ (tl_run.output[-1] | from_json) | combine({'host': inventory_hostname, 'kind': 'windows', 'ok': true})
+             if not tl_run.failed | default(false) and tl_run.output | default([]) | length > 0
+                and tl_run.output[-1] is string and tl_run.output[-1] is match('\s*\{')
+             else {'host': inventory_hostname, 'kind': 'windows', 'ok': false,
+                   'errors': ['collector failed: ' ~ ((tl_run.msg | default('')) ~ ' '
+                              ~ (tl_run.error | default([]) | map(attribute='message', default='') | join(' | ')))[-600:]]} }}
+
+    - name: A domain controller without a VM generation ID is reported (apply.yml won't patch it)
+      ansible.builtin.set_fact:
+        tideline_entry: >-
+          {{ tideline_entry | combine({'errors': tideline_entry.errors | default([]) + [
+             'domain controller, but VM ' ~ tideline_vm_domain ~ ' has no generation ID: Tideline will not patch it'
+             ~ ' (restoring it from a VM backup could cause USN rollback); add <genid/> and power-cycle it (README, Windows)']}) }}
+      when:
+        - tideline_entry.ok
+        - tideline_entry.domain_controller | default(false) | bool
+        - not tideline_vm_genid | bool
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }}: {{ tideline_entry.updates | default([]) | length }} updates
+          ({{ tideline_entry.updates | default([]) | selectattr('security') | list | length }} security)
+          from {{ tideline_entry.sources_ok | default([]) | join(', ') or 'nothing' }}{{
+          '; reboot needed' if tideline_entry.reboot_required | default(false) else '' }}{{
+          '; errors: ' ~ (tideline_entry.errors | join(' | ')) if tideline_entry.errors | default([]) | length > 0 else '' }}
+
 - name: Vendor appliances
   hosts: localhost              # implicit localhost: local connection, delegation keeps its own
   gather_facts: false
@@ -146,10 +249,11 @@
   roles:
     - tideline_defaults
   tasks:
-    - name: Linux results (hosts this run reached, or tried to)
+    - name: Linux and Windows results (hosts this run reached, or tried to)
       ansible.builtin.set_fact:
         tl_hosts: >-
-          {{ tl_hosts | default([]) + [hostvars[item].tideline_entry | default({'host': item, 'kind': 'linux', 'ok': false,
+          {{ tl_hosts | default([]) + [hostvars[item].tideline_entry | default({'host': item,
+             'kind': 'windows' if item in groups.get('tideline_windows', []) else 'linux', 'ok': false,
              'errors': ['no result: the play failed on this host before the collector ran (see the job output)']})] }}
       loop: "{{ groups['all'] }}"
       loop_control:

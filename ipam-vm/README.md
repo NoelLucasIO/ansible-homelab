@@ -46,6 +46,10 @@ Optional: `-e vm_memory_mb=8192 -e vm_vcpus=4 -e vm_disk_gb=80`
   and a Splunk Universal Forwarder when `splunk_uf_msi_url`, `splunk_uf_admin_password` and
   `splunk_deployment_server` are set. Names are limited to 15 characters; no Cockpit (use RDP).
   Uses Microsoft's public KMS client key, so it installs but stays unactivated without a KMS host.
+  Windows VMs get a VM generation ID (`virt-install --metadata genid_enable=yes`, `<genid>` in the
+  domain XML): a domain controller restored from a VM backup notices the restore and protects
+  itself against USN rollback. Tideline finds every Windows VM on its own (no registration) and
+  won't patch a domain controller without one.
 - **Firmware:** ISO-built OSes boot UEFI; decommission uses `virsh undefine --nvram`.
 - **os-variant** is the most specific one the host's osinfo-db knows (falls back to `linux2024`).
   Override with `-e vm_os_variant=<short-id>`.
