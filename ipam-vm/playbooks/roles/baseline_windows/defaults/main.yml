@@ -25,7 +25,7 @@ baseline_windows_firewall_rules:
   - {name: ipam-vm-windows-exporter, display: "ipam-vm: windows_exporter", port: 9182}
 
 # --- Monitoring ----------------------------------------------------------------------
-baseline_windows_exporter_version: "0.31.8"
+baseline_windows_exporter_version: "0.32.2"
 baseline_windows_exporter_port: 9182
 baseline_windows_prometheus_host: "{{ nios_kvm_host | default('fedora') }}"
 baseline_windows_prometheus_targets_dir: "{{ baseline_prometheus_targets_dir | default('/etc/prometheus/targets/nodes') }}"
