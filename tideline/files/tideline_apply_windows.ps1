@@ -23,7 +23,9 @@ $libs = Get-ChildItem "$env:ProgramFiles\WindowsApps" -Directory -ErrorAction Si
 if ($libs) { $env:PATH = (@($libs) + $env:PATH) -join ';' }
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
-$acts = @(ConvertFrom-Json $Actions)
+# Windows PowerShell 5.1 returns a JSON array as ONE object (its properties then enumerate every
+# element: two rows become one with name "A B" and id [1, 2]); the pipeline unrolls it.
+$acts = @(ConvertFrom-Json $Actions | ForEach-Object { $_ })
 $results = New-Object System.Collections.ArrayList
 $wg = Find-Winget
 
