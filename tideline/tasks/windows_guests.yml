@@ -1,7 +1,9 @@
 ---
-# Windows guests of this KVM host, for windows_hosts.yml: every libvirt domain whose libosinfo OS id
-# is a Microsoft Windows one (virt-install --os-variant=win2k25 and so on). Nothing to register:
-# a Windows VM built tomorrow is found on the next run. Runs as root on a Linux host; prints
+# Windows guests of this KVM host, for windows_hosts.yml: every running libvirt domain whose
+# libosinfo OS id is a Microsoft Windows one (virt-install --os-variant=win2k25 and so on). Nothing
+# to register: a Windows VM built tomorrow is found on the next run. Shut-off guests are left out
+# (tideline_windows_include_off): AAP counts every host a job touches against the subscription,
+# and nothing can be collected from a VM that's off. Runs as root on a Linux host; prints
 # nothing and changes nothing where there's no virsh.
 # Address: the guest agent if there is one, else the host's ARP/lease tables, else (in
 # windows_hosts.yml) tideline_windows_addresses or DNS. genid: the VM generation ID that lets a
@@ -58,4 +60,7 @@
     tl_win_guests: >-
       {{ (tl_win_scan.stdout | from_json
           if tl_win_scan.rc | default(1) == 0 and tl_win_scan.stdout | default('') is match('\s*\[') else [])
-         | rejectattr('domain', 'in', tideline_windows_skip) | list }}
+         | rejectattr('domain', 'in', tideline_windows_skip)
+         | selectattr('state', 'in', ['running'] if not tideline_windows_include_off | bool
+                                     else ['running', 'paused', 'shut_off', 'crashed', 'pmsuspended', 'in_shutdown', 'unknown'])
+         | list }}

@@ -146,10 +146,13 @@ Tideline **never reboots**. A dnf transaction that leaves the host needing one s
 
 ### Windows
 
-Windows VMs need no registration: on every run each KVM host lists its libvirt domains, and those
-whose libosinfo OS is Windows (`--os-variant=win2k25` and so on, as ipam-vm builds them) join the
+Windows VMs need no registration: on every run each KVM host lists its libvirt domains, and the
+running ones whose libosinfo OS is Windows (`--os-variant=win2k25` and so on, as ipam-vm builds them) join the
 run as `<domain>.<the hypervisor's DNS domain>`, at the address the guest agent or the host's ARP
-table gives (`tideline_windows_addresses` when neither can). Ansible reaches them over SSH with a
+table gives (`tideline_windows_addresses` when neither can). Shut-off VMs are left out
+(`tideline_windows_include_off`), and so are the domains in `tideline_windows_skip`: AAP counts
+every host a job touches against the subscription's managed-host limit, even one it only reports
+as off. Ansible reaches them over SSH with a
 PowerShell shell as `tideline_windows_user` (ipam-vm's `ansible`, which has the automation key);
 the collector and every install run as SYSTEM (`become_method: runas`), because the Windows
 Update Agent refuses its COM API to network logons such as SSH.

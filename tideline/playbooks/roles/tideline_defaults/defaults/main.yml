@@ -55,7 +55,8 @@ tideline_container_sources:
 tideline_windows: true
 tideline_windows_user: ansible              # ipam-vm's vm_admin_user: has the automation key
 tideline_windows_suffix: ""
-tideline_windows_skip: []                   # libvirt domain names to leave out
+tideline_windows_skip: []                   # libvirt domain names to leave out (exact, case-sensitive)
+tideline_windows_include_off: false         # true: shut-off guests too (each is an AAP-counted host)
 tideline_windows_addresses: {}              # {domain or host name: address} when ARP/agent can't tell
 tideline_windows_winget: true               # machine-wide apps with a newer winget version
 tideline_windows_drivers: false             # driver updates from Windows Update
