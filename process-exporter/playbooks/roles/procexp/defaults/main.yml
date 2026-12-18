@@ -1,0 +1,17 @@
+---
+# Defaults only: inventory values (AAP's included) override them.
+
+# --- Where ------------------------------------------------------------------------------
+procexp_host: "{{ tideline_store_host | default('') }}"   # inventory name of the host to watch (runs Prometheus)
+procexp_image: docker.io/ncabatoff/process-exporter:0.8.7@sha256:bc2363ff7e05ada1b2a694f06c43dc824dc26cd6e487b5d36b66b1a40df4e842
+procexp_listen: 127.0.0.1:9256                # Prometheus on the same host scrapes it; not exposed on the LAN
+procexp_config_dir: /etc/process-exporter
+procexp_quadlet_dir: /etc/containers/systemd  # rootful: needs other users' /proc/<pid>/io (see README)
+procexp_instance: "{{ procexp_host }}:9256"   # instance label, so dashboards line up with node_exporter's host
+
+# --- Prometheus (owner's rootless Quadlet) -------------------------------------------------
+procexp_prom_owner: "{{ tideline_owner | default('') }}"
+procexp_prom_config_dir: /990/prometheus/config   # host side of /etc/prometheus
+procexp_prom_container: prometheus
+procexp_prom_url: http://127.0.0.1:9091           # --web.enable-lifecycle for /-/reload
+procexp_scrape_interval: 15s

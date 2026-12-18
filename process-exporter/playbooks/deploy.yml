@@ -1,0 +1,136 @@
+---
+# process-exporter on the Prometheus host as a rootful Quadlet: per-process (per-VM for libvirt
+# guests) CPU, memory and I/O, scraped by the local Prometheus as job "process".
+# Quadlet or config change -> daemon-reload + restart. Then checks the exporter answers, adds
+# scrape.d/process.yml, validates with promtool, reloads Prometheus, and waits for the target to
+# be up. Safe to rerun.
+# AAP: "Process exporter deploy" (inventory homelab, credential homelab-ssh).
+#   CLI: ansible-playbook process-exporter/playbooks/deploy.yml -i inventory.yml -e @site-vars.yml -K
+- name: Process exporter
+  hosts: all
+  gather_facts: false
+  roles:
+    - procexp
+  tasks:
+    - name: Only on the Prometheus host
+      ansible.builtin.meta: end_host
+      when: inventory_hostname != procexp_host
+
+    - name: Inputs
+      ansible.builtin.assert:
+        that: [procexp_prom_owner | length > 0, procexp_prom_owner != 'CHANGE_ME']
+        fail_msg: Set procexp_prom_owner (or Tideline's tideline_owner) and procexp_host.
+        quiet: true
+
+    # ------------------------------------------------------------------ exporter (root)
+    - name: Exporter
+      become: true
+      block:
+        - name: Config directory
+          ansible.builtin.file:
+            path: "{{ procexp_config_dir }}"
+            state: directory
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Grouping config
+          ansible.builtin.copy:
+            src: "{{ playbook_dir | dirname }}/files/process-exporter.yml"
+            dest: "{{ procexp_config_dir }}/process-exporter.yml"
+            owner: root
+            group: root
+            mode: "0644"
+          register: pe_config
+
+        - name: Pull the image
+          containers.podman.podman_image:
+            name: "{{ (image_pins | default({})).get(procexp_image, procexp_image) }}"
+
+        - name: Quadlet
+          ansible.builtin.template:
+            src: "{{ playbook_dir | dirname }}/templates/process-exporter.container.j2"
+            dest: "{{ procexp_quadlet_dir }}/process-exporter.container"
+            owner: root
+            group: root
+            mode: "0644"
+          register: pe_quadlet
+
+        # The exporter reads its config only at start, so a config change restarts too.
+        - name: Restart (Quadlet or config changed)
+          ansible.builtin.systemd_service:
+            name: process-exporter.service
+            state: restarted
+            daemon_reload: true
+          when: pe_quadlet is changed or pe_config is changed  # noqa: no-handler
+
+        - name: Running
+          ansible.builtin.systemd_service:
+            name: process-exporter.service
+            state: started
+            daemon_reload: true
+
+    - name: Exporter answers with process groups
+      ansible.builtin.uri:
+        url: "http://{{ procexp_listen }}/metrics"
+        return_content: true
+      register: pe_metrics
+      until: pe_metrics.status == 200 and 'namedprocess_namegroup_num_procs{' in pe_metrics.content
+      retries: 12
+      delay: 5
+      check_mode: false
+
+    # ------------------------------------------------------------------ Prometheus (owner)
+    - name: Owner
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ procexp_prom_owner }}"
+
+    - name: Prometheus scrape job
+      become: true
+      become_user: "{{ procexp_prom_owner }}"
+      vars:
+        pe_uid: "{{ ansible_facts.getent_passwd[procexp_prom_owner][1] }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ pe_uid }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ pe_uid }}/bus"
+      block:
+        - name: Scrape config
+          ansible.builtin.template:
+            src: "{{ playbook_dir | dirname }}/templates/prometheus-scrape.yml.j2"
+            dest: "{{ procexp_prom_config_dir }}/scrape.d/process.yml"
+            mode: "0644"
+          register: pe_scrape
+
+        - name: Prometheus config is valid
+          ansible.builtin.command:
+            cmd: podman exec {{ procexp_prom_container }} promtool check config /etc/prometheus/prometheus.yml
+            chdir: /
+          changed_when: false
+          when: pe_scrape is changed  # noqa: no-handler
+
+        - name: Reload Prometheus
+          ansible.builtin.uri:
+            url: "{{ procexp_prom_url }}/-/reload"
+            method: POST
+          when: pe_scrape is changed  # noqa: no-handler
+
+    - name: Prometheus scrapes it
+      ansible.builtin.uri:
+        url: "{{ procexp_prom_url }}/api/v1/targets?scrapePool=process&state=active"
+        return_content: true
+      register: pe_target
+      until: >-
+        pe_target.status == 200 and
+        (pe_target.json.data.activeTargets | selectattr('health', 'equalto', 'up') | list | length) == 1
+      retries: 12
+      delay: 5
+      check_mode: false
+
+    - name: Done
+      ansible.builtin.debug:
+        msg: >-
+          process-exporter {{ procexp_image | regex_replace('^[^:]*:', '') | regex_replace('@.*$', '') }}
+          on {{ procexp_listen }}: {{ pe_metrics.content | regex_findall('(?m)^namedprocess_namegroup_num_procs\{') | length }}
+          process groups, Prometheus job "process" up;
+          {{ 'restarted' if (pe_quadlet is changed or pe_config is changed) else 'unchanged' }}.

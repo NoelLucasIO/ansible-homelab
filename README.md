@@ -128,6 +128,7 @@ Every directory has its own README with the details: surveys, variables and the 
 | [`tideline/`](tideline/README.md) | Every pending update in one Grafana dashboard (packages, containers, firmware, appliances, and Windows Update and winget on Windows VMs found automatically, with advisories), and patching by policy: routine updates nightly, newer tags, kernels and Windows after an AAP approval, PBS snapshot (whole VM for Windows) first, health-checked rollback, domain controllers only with a VM generation ID |
 | [`grafana/`](grafana/README.md) | Lab Grafana as code: the shared Loki datasource, read-only lab dashboards (Lab health home, Keycloak, Frigate...), Q-Feeds alert, nightly drift check against git |
 | [`alertmanager/`](alertmanager/README.md) | The lab's Alertmanager as a Quadlet: PagerDuty page/ticket, a healthchecks.io dead man's switch and ServiceNow incidents; config and every route checked with amtool before it goes live |
+| [`process-exporter/`](process-exporter/README.md) | Per-process (and per-VM) CPU, memory and disk I/O on the Prometheus host, so a spike on a host graph has a name |
 
 ### 🎫 ITSM
 | Path | What it does |

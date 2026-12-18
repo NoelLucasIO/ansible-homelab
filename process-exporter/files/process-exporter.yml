@@ -1,0 +1,14 @@
+# ansible-homelab process-exporter/: how processes are grouped (first match wins).
+# Static file, not a template: the {{ }} below are process-exporter's Go templates.
+process_names:
+  # libvirt/KVM guests: one group per VM ("vm:vtm01") instead of one qemu-system-x86 for all.
+  - name: "vm:{{.Matches.vm}}"
+    cmdline:
+      - '-name guest=(?P<vm>[^,\s]+)'
+
+  # Everything else with a command line, by process name (comm, 15 chars). Kernel threads have
+  # none and are left out (kworkers would add hundreds of groups); node_exporter's
+  # system/iowait modes still show them in aggregate.
+  - name: "{{.Comm}}"
+    cmdline:
+      - '.+'

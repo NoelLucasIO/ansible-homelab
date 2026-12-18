@@ -1,0 +1,11 @@
+---
+# Copy to inventory.yml (git-ignored) for CLI runs. In AAP: inventory "homelab" (aap-setup.yml).
+# The exporter goes on the Prometheus host only (procexp_host); other hosts are skipped.
+all:
+  hosts:
+    server1.example.com:
+  vars:
+    procexp_host: server1.example.com
+    procexp_prom_owner: CHANGE_ME          # owner of the rootless Prometheus Quadlet
+    procexp_prom_config_dir: /srv/prometheus/config
+    procexp_prom_url: http://127.0.0.1:9090

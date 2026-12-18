@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+# Loaded via scrape_config_files: /etc/prometheus/scrape.d/*.yml
+scrape_configs:
+  - job_name: process
+    scrape_interval: {{ procexp_scrape_interval }}
+    static_configs:
+      - targets: ['{{ procexp_listen }}']
+    relabel_configs:
+      # Same instance as node_exporter's host, so panels can join or filter on it.
+      - target_label: instance
+        replacement: '{{ procexp_instance }}'

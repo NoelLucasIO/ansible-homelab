@@ -1,0 +1,32 @@
+# {{ ansible_managed }}
+# /etc/containers/systemd/process-exporter.container (rootful). ansible-homelab process-exporter/.
+[Unit]
+Description=Prometheus process-exporter (per-process CPU, memory, I/O)
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=process-exporter
+Image={{ (image_pins | default({})).get(procexp_image, procexp_image) }}
+Network=host
+Exec=-procfs /host/proc -config.path /config/process-exporter.yml -web.listen-address {{ procexp_listen }} -threads=false -gather-smaps=false
+# The host's procfs (host PIDs, not the container's), read-only.
+Volume=/proc:/host/proc:ro
+# The directory, not the file: a replaced file would otherwise stay invisible to the container.
+Volume={{ procexp_config_dir }}:/config:ro
+# Root in the container, but only the two capabilities needed to read other users'
+# /proc/<pid>/io and /proc/<pid>/fd: no network bind privilege, no writes anywhere.
+User=0:0
+DropCapability=ALL
+AddCapability=SYS_PTRACE DAC_READ_SEARCH
+ReadOnly=true
+NoNewPrivileges=true
+# Reading other processes' /proc entries is denied under container_t when SELinux enforces.
+SecurityLabelDisable=true
+
+[Service]
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
