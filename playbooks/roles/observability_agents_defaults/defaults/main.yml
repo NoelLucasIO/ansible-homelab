@@ -8,6 +8,8 @@
 
 install_alloy: true
 install_splunk_uf: true
+install_node_exporter: true      # third play, hosts in metrics_agents
+install_smartctl_exporter: true
 
 alloy_image: docker.io/grafana/alloy:v1.23.0
 # What actually runs: alloy_image, unless Tideline pinned a newer tag (image_pins, AAP inventory).

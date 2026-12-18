@@ -39,3 +39,10 @@ scrape_configs:
       - action: labeldrop
         regex: pid|cmdline
 {% endif %}
+{% if grafana_smartctl_targets | length > 0 %}
+  # smartctl_exporter (playbooks/observability-agents.yml); SMART data refreshes every 60s.
+  - job_name: smartctl
+    scrape_interval: 60s
+    static_configs:
+      - targets: {{ grafana_smartctl_targets | to_json }}
+{% endif %}

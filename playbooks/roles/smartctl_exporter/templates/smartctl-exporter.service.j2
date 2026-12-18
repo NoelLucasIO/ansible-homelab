@@ -1,0 +1,21 @@
+# {{ ansible_managed }}
+# ansible-homelab playbooks/roles/smartctl_exporter
+[Unit]
+Description=Prometheus smartctl exporter (disk health)
+Documentation=https://github.com/prometheus-community/smartctl_exporter
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# root: smartctl needs raw access to the disks.
+User=root
+ExecStart={{ smartctl_exporter_bin }} --web.listen-address={{ smartctl_exporter_listen }} --smartctl.interval={{ smartctl_exporter_interval }} '--smartctl.device-exclude={{ smartctl_exporter_device_exclude }}'{{ (' ' ~ smartctl_exporter_extra_flags | join(' ')) if smartctl_exporter_extra_flags else '' }}
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

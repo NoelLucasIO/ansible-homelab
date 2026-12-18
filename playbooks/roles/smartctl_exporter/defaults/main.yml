@@ -1,0 +1,14 @@
+---
+# Defaults only: inventory values (AAP's included) and -e override them.
+# Upstream release binary (no container), checksum-verified against the release's sha256sums.txt.
+smartctl_exporter_version: 0.15.0
+smartctl_exporter_bin: /usr/local/bin/smartctl_exporter
+smartctl_exporter_unit: smartctl-exporter.service
+smartctl_exporter_listen: ":9633"
+smartctl_exporter_interval: 60s
+smartctl_exporter_device_exclude: "^(loop|zram|sr)[0-9]+"
+smartctl_exporter_extra_flags: []
+smartctl_exporter_cache_dir: /var/cache/host-exporters
+# The hand-made rootful Quadlet this replaces; removed (with its image) when found. '' skips.
+smartctl_exporter_legacy_quadlet: /etc/containers/systemd/smartctl-exporter.container
+smartctl_exporter_legacy_image: quay.io/prometheuscommunity/smartctl-exporter

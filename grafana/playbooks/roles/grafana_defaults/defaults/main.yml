@@ -26,6 +26,7 @@ grafana_prom_container: prometheus
 grafana_prom_url: http://127.0.0.1:9091    # --web.enable-lifecycle for /-/reload
 grafana_keycloak_metrics: 127.0.0.1:9480   # Keycloak management port; '' skips the job
 grafana_frigate_metrics: 127.0.0.1:5000    # Frigate internal API (/api/metrics); '' skips the job
+grafana_smartctl_targets: []               # host:9633 of each smartctl_exporter; [] skips the job
 
 # --- Drift check --------------------------------------------------------------------
 grafana_textfile_dir: /var/lib/node_exporter/textfile_collector

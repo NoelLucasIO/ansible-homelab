@@ -1,0 +1,135 @@
+---
+# smartctl_exporter from the upstream release on Fedora/RHEL and Arch/CachyOS alike, as a plain
+# systemd service: no container. Replaces the hand-made rootful Quadlet of the same unit name.
+- name: Install smartmontools (RHEL / Fedora)
+  ansible.builtin.dnf:
+    name: smartmontools
+    state: present
+  when: ansible_facts['os_family'] == 'RedHat'
+
+- name: Install smartmontools (Arch)
+  community.general.pacman:
+    name: smartmontools
+    state: present
+  when: ansible_facts['os_family'] == 'Archlinux'
+
+- name: Installed smartctl_exporter version
+  ansible.builtin.command: "{{ smartctl_exporter_bin }} --version"
+  register: smartctl_exporter_have
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Install smartctl_exporter {{ smartctl_exporter_version }}
+  when: ('version ' ~ smartctl_exporter_version ~ ' ') not in (smartctl_exporter_have.stdout | default('')) ~ (smartctl_exporter_have.stderr | default(''))
+  vars:
+    smartctl_exporter_name: smartctl_exporter-{{ smartctl_exporter_version }}.linux-amd64
+    smartctl_exporter_url: https://github.com/prometheus-community/smartctl_exporter/releases/download/v{{ smartctl_exporter_version }}
+  block:
+    - name: Download cache
+      ansible.builtin.file:
+        path: "{{ smartctl_exporter_cache_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Download the release (checksum from its sha256sums.txt)
+      ansible.builtin.get_url:
+        url: "{{ smartctl_exporter_url }}/{{ smartctl_exporter_name }}.tar.gz"
+        dest: "{{ smartctl_exporter_cache_dir }}/{{ smartctl_exporter_name }}.tar.gz"
+        checksum: "sha256:{{ smartctl_exporter_url }}/sha256sums.txt"
+        mode: "0644"
+
+    - name: Unpack
+      ansible.builtin.unarchive:
+        src: "{{ smartctl_exporter_cache_dir }}/{{ smartctl_exporter_name }}.tar.gz"
+        dest: "{{ smartctl_exporter_cache_dir }}"
+        remote_src: true
+        creates: "{{ smartctl_exporter_cache_dir }}/{{ smartctl_exporter_name }}/smartctl_exporter"
+
+    - name: Install the binary
+      ansible.builtin.copy:
+        src: "{{ smartctl_exporter_cache_dir }}/{{ smartctl_exporter_name }}/smartctl_exporter"
+        dest: "{{ smartctl_exporter_bin }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0755"
+      notify: Restart smartctl_exporter
+
+    - name: SELinux label for the binary
+      ansible.builtin.command: restorecon -v {{ smartctl_exporter_bin }}
+      register: smartctl_exporter_restorecon
+      changed_when: smartctl_exporter_restorecon.stdout | length > 0
+      when: ansible_facts['selinux']['status'] | default('disabled') == 'enabled'
+
+# --- Replace the Quadlet: it generates a unit of the same name and holds the port.
+- name: Old Quadlet
+  ansible.builtin.stat:
+    path: "{{ smartctl_exporter_legacy_quadlet }}"
+  register: smartctl_exporter_quadlet
+  when: smartctl_exporter_legacy_quadlet | length > 0
+
+- name: Retire the Quadlet
+  when: smartctl_exporter_quadlet.stat.exists | default(false)
+  block:
+    - name: Stop the container
+      ansible.builtin.systemd_service:
+        name: "{{ smartctl_exporter_unit }}"
+        state: stopped
+
+    - name: Remove the Quadlet
+      ansible.builtin.file:
+        path: "{{ smartctl_exporter_legacy_quadlet }}"
+        state: absent
+
+    - name: Forget the generated unit
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+
+    - name: Images it pulled
+      ansible.builtin.command:
+        argv: [podman, images, --format, "{{ '{{' }}.Repository{{ '}}' }}:{{ '{{' }}.Tag{{ '}}' }}", --filter, "reference={{ smartctl_exporter_legacy_image }}"]
+      register: smartctl_exporter_images
+      changed_when: false
+      failed_when: false
+
+    - name: Remove them
+      containers.podman.podman_image:
+        name: "{{ item }}"
+        state: absent
+      loop: "{{ smartctl_exporter_images.stdout_lines | default([]) }}"
+      failed_when: false
+
+- name: Unit file
+  ansible.builtin.template:
+    src: smartctl-exporter.service.j2
+    dest: /etc/systemd/system/{{ smartctl_exporter_unit }}
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart smartctl_exporter
+
+- name: Enable and start
+  ansible.builtin.systemd_service:
+    name: "{{ smartctl_exporter_unit }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Apply the new unit or binary now
+  ansible.builtin.meta: flush_handlers
+
+- name: Serving SMART data
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ smartctl_exporter_listen | regex_replace('^.*:', '') }}/metrics"
+    return_content: true
+  register: smartctl_exporter_metrics
+  until: smartctl_exporter_metrics.status == 200 and 'smartctl_device_smart_status{' in smartctl_exporter_metrics.content
+  retries: 12
+  delay: 10
+  check_mode: false
+
+- name: Disks seen
+  ansible.builtin.debug:
+    msg: >-
+      {{ smartctl_exporter_metrics.content | regex_findall('(?m)^smartctl_device_smart_status\{device="([^"]+)"') | join(', ') }}

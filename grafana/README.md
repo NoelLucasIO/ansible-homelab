@@ -9,7 +9,7 @@ directory; this project holds everything else and the shared pieces:
 | Lab dashboards, read-only (`allowUiUpdates: false`): Lab health (org home), Home Lab Overview/Logs, Podman, Node Exporter, Performance, Workstation Backup, Trilium, Frigate, NIOS DNS, DNS & DHCP, Juniper, Suricata DNS, OPNsense, netmon, Q-Feeds/CrowdSec, Keycloak, NPM Visitors | `dashboards/grafana-lab/<Folder>/*.json` (sub-folder = Grafana folder) |
 | **Prometheus** (uid `bg14884efuy9sd`, default) and **Loki** (uid `loki`) datasources; removes the old `Loki (netmon)` / `Loki (logs + traces)` | `datasources/grafana-lab.yaml` |
 | Q-Feeds "LAN device contacted a listed IP" alert rule | `alerting/qfeeds.yaml` |
-| Keycloak and Frigate scrape jobs, drift alert rules | Prometheus `scrape.d/grafana-lab.yml`, `rules.d/grafana.yml` |
+| Keycloak, Frigate and smartctl scrape jobs; drift and SMART alert rules | Prometheus `scrape.d/grafana-lab.yml`, `rules.d/grafana.yml` |
 
 The Prometheus datasource and the Node Exporter dashboard came from sre-lab's Terraform; since
 sre-lab was retired (2026-12-14) they live here, with the same uids.

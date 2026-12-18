@@ -1,0 +1,18 @@
+---
+# Defaults only: inventory values (AAP's included) and -e override them.
+# Upstream release binary, checksum-verified against the release's sha256sums.txt.
+node_exporter_version: 1.13.1
+node_exporter_bin: /usr/local/bin/node_exporter
+node_exporter_unit: node-exporter.service   # other projects (tideline, backup, opnsense-backup) look for this name
+node_exporter_listen: ":9100"
+# Several projects (nut, backup, opnsense-backup, tideline, grafana drift) write *.prom files here.
+node_exporter_textfile_dir: /var/lib/node_exporter/textfile_collector
+node_exporter_collectors:
+  - --collector.systemd
+  - --collector.processes
+  - --collector.tcpstat
+  - --web.disable-exporter-metrics
+node_exporter_extra_flags: []
+node_exporter_cache_dir: /var/cache/host-exporters
+# Left behind by a hand install; removed once the managed unit is running. '' keeps it.
+node_exporter_legacy_dir: /etc/node-exporter

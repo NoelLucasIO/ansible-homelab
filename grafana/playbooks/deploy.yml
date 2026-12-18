@@ -169,7 +169,7 @@
       tags: [alerting]
 
     # --- Prometheus -------------------------------------------------------------------
-    - name: Scrape jobs (Keycloak, Frigate)
+    - name: Scrape jobs (Keycloak, Frigate, smartctl)
       ansible.builtin.template:
         src: "{{ playbook_dir | dirname }}/templates/prometheus-scrape.yml.j2"
         dest: "{{ grafana_prom_config_dir }}/scrape.d/grafana-lab.yml"

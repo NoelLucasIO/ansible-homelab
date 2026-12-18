@@ -1,0 +1,20 @@
+# {{ ansible_managed }}
+# ansible-homelab playbooks/roles/node_exporter
+[Unit]
+Description=Prometheus node_exporter
+Documentation=https://github.com/prometheus/node_exporter
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# root: the systemd and processes collectors see every unit and process.
+User=root
+ExecStart={{ node_exporter_bin }} --web.listen-address={{ node_exporter_listen }} {{ (node_exporter_collectors + ['--collector.textfile.directory=' ~ node_exporter_textfile_dir] + node_exporter_extra_flags) | join(' ') }}
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+
+[Install]
+WantedBy=multi-user.target

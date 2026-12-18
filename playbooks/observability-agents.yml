@@ -15,6 +15,13 @@
 #   splunk_uf_url              download URL of the UF .tgz (Linux x86_64) - required for UF
 #   splunk_uf_admin_password   local UF admin password (survey: password)  - required for UF
 #   install_alloy / install_splunk_uf   toggles (default true)
+#   install_node_exporter / install_smartctl_exporter   toggles (default true)
+#
+# The third play puts the host metrics exporters (node_exporter, smartctl_exporter; upstream
+# release binaries as plain systemd services, no containers) on the hosts in 'metrics_agents_hosts'
+# (default: the inventory group 'metrics_agents'). It is a separate group because the hosts that
+# need it most (fedora, the workstation) are exactly the ones log_agents leaves out.
+# Metrics only: -e install_alloy=false -e install_splunk_uf=false
 
 - name: Install log shipping agents
   hosts: log_agents
@@ -316,3 +323,20 @@
               uid: "{{ alloy_uq_r.item.value[1] }}"
               home: "{{ alloy_uq_r.item.value[4] }}"
               path: "{{ alloy_uq_r.stat.path }}"
+
+- name: Install host metrics exporters
+  hosts: "{{ metrics_agents_hosts | default('metrics_agents') }}"
+  become: true
+  gather_facts: true
+  roles:
+    - observability_agents_defaults
+  tasks:
+    - name: Node exporter
+      ansible.builtin.include_role:
+        name: node_exporter
+      when: install_node_exporter | bool
+
+    - name: Smartctl exporter
+      ansible.builtin.include_role:
+        name: smartctl_exporter
+      when: install_smartctl_exporter | bool

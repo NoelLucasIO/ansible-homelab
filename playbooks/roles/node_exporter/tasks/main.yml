@@ -1,0 +1,113 @@
+---
+# node_exporter from the upstream release on Fedora/RHEL and Arch/CachyOS alike.
+# Adopts a hand install: same unit name, same flags and textfile directory, so the
+# projects that write *.prom files (and look the unit up by name) see no change.
+- name: Installed node_exporter version
+  ansible.builtin.command: "{{ node_exporter_bin }} --version"
+  register: node_exporter_have
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Install node_exporter {{ node_exporter_version }}
+  when: ('version ' ~ node_exporter_version ~ ' ') not in (node_exporter_have.stdout | default('')) ~ (node_exporter_have.stderr | default(''))
+  vars:
+    node_exporter_name: node_exporter-{{ node_exporter_version }}.linux-amd64
+    node_exporter_url: https://github.com/prometheus/node_exporter/releases/download/v{{ node_exporter_version }}
+  block:
+    - name: Download cache
+      ansible.builtin.file:
+        path: "{{ node_exporter_cache_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Download the release (checksum from its sha256sums.txt)
+      ansible.builtin.get_url:
+        url: "{{ node_exporter_url }}/{{ node_exporter_name }}.tar.gz"
+        dest: "{{ node_exporter_cache_dir }}/{{ node_exporter_name }}.tar.gz"
+        checksum: "sha256:{{ node_exporter_url }}/sha256sums.txt"
+        mode: "0644"
+
+    - name: Unpack
+      ansible.builtin.unarchive:
+        src: "{{ node_exporter_cache_dir }}/{{ node_exporter_name }}.tar.gz"
+        dest: "{{ node_exporter_cache_dir }}"
+        remote_src: true
+        creates: "{{ node_exporter_cache_dir }}/{{ node_exporter_name }}/node_exporter"
+
+    - name: Install the binary
+      ansible.builtin.copy:
+        src: "{{ node_exporter_cache_dir }}/{{ node_exporter_name }}/node_exporter"
+        dest: "{{ node_exporter_bin }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0755"
+      notify: Restart node_exporter
+
+    - name: SELinux label for the binary
+      ansible.builtin.command: restorecon -v {{ node_exporter_bin }}
+      register: node_exporter_restorecon
+      changed_when: node_exporter_restorecon.stdout | length > 0
+      when: ansible_facts['selinux']['status'] | default('disabled') == 'enabled'
+
+- name: Textfile collector directory
+  ansible.builtin.file:
+    path: "{{ node_exporter_textfile_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Unit file
+  ansible.builtin.template:
+    src: node-exporter.service.j2
+    dest: /etc/systemd/system/{{ node_exporter_unit }}
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart node_exporter
+
+# backup/ and opnsense-backup/ added the textfile flag with a drop-in that restates
+# ExecStart (old binary path included). The unit now carries the flag itself, so those
+# projects skip their drop-in; this one would only pin the old binary.
+- name: Remove the textfile drop-in the unit makes redundant
+  ansible.builtin.file:
+    path: /etc/systemd/system/{{ node_exporter_unit }}.d/textfile.conf
+    state: absent
+  notify: Restart node_exporter
+
+- name: Enable and start
+  ansible.builtin.systemd_service:
+    name: "{{ node_exporter_unit }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Apply the new unit or binary now
+  ansible.builtin.meta: flush_handlers
+
+- name: Serving metrics, textfile collector included
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ node_exporter_listen | regex_replace('^.*:', '') }}/metrics"
+    return_content: true
+  register: node_exporter_metrics
+  until: node_exporter_metrics.status == 200 and 'node_textfile_scrape_error 0' in node_exporter_metrics.content
+  retries: 12
+  delay: 5
+  check_mode: false
+
+- name: Running the managed binary
+  ansible.builtin.command: systemctl show -p ExecStart --value {{ node_exporter_unit }}  # noqa: command-instead-of-module
+  register: node_exporter_exec
+  changed_when: false
+  failed_when: ('path=' ~ node_exporter_bin ~ ' ') not in node_exporter_exec.stdout
+  check_mode: false
+
+- name: Remove the old hand install
+  ansible.builtin.file:
+    path: "{{ node_exporter_legacy_dir }}"
+    state: absent
+  when:
+    - node_exporter_legacy_dir | length > 0
+    - node_exporter_legacy_dir != node_exporter_bin | dirname
