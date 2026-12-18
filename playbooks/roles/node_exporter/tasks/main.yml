@@ -77,6 +77,19 @@
     state: absent
   notify: Restart node_exporter
 
+- name: Installed units
+  ansible.builtin.service_facts:
+  when: node_exporter_conflicting_units | length > 0
+
+# Disabled, not masked: a unit file in /etc/systemd/system can't be masked, and a masked
+# package unit would hide the conflict from whatever installed it.
+- name: Stop and disable other node_exporter units holding the port
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop: "{{ node_exporter_conflicting_units | select('in', ansible_facts.services | default({})) | list }}"
+
 - name: Enable and start
   ansible.builtin.systemd_service:
     name: "{{ node_exporter_unit }}"

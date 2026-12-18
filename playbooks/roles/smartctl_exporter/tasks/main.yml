@@ -109,6 +109,19 @@
     mode: "0644"
   notify: Restart smartctl_exporter
 
+- name: Installed units
+  ansible.builtin.service_facts:
+  when: smartctl_exporter_conflicting_units | length > 0
+
+# Disabled, not masked: a unit file in /etc/systemd/system can't be masked, and a masked
+# package unit would hide the conflict from whatever installed it.
+- name: Stop and disable other smartctl_exporter units holding the port
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop: "{{ smartctl_exporter_conflicting_units | select('in', ansible_facts.services | default({})) | list }}"
+
 - name: Enable and start
   ansible.builtin.systemd_service:
     name: "{{ smartctl_exporter_unit }}"

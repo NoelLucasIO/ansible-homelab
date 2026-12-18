@@ -58,6 +58,11 @@ the release's `sha256sums.txt`) run as plain systemd units, the same on `dnf` an
   now carries the flag, so they skip it) and the old `/etc/node-exporter`.
   **Proof:** `/metrics` answers with `node_textfile_scrape_error 0`, and the unit runs the
   managed binary.
+- Both roles first stop and disable any other unit known to hold their port
+  (`*_conflicting_units`: the CachyOS packages' `prometheus-*-exporter.service`, and
+  `node_exporter.service` / `smartctl_exporter.service`), so a host with its own install can join
+  `metrics_agents` without a check by hand. Keep VMs whose node_exporter ipam-vm's baseline
+  manages out of the group: baseline would start its unit again.
 - **smartctl_exporter** ([`roles/smartctl_exporter`](../smartctl_exporter)): installs
   `smartmontools`, `/usr/local/bin/smartctl_exporter`, unit `smartctl-exporter.service`, `:9633`,
   `--smartctl.interval=60s`, loop/zram/sr devices excluded. Replaces the hand-made rootful

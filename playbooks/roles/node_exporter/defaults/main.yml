@@ -13,6 +13,11 @@ node_exporter_collectors:
   - --collector.tcpstat
   - --web.disable-exporter-metrics
 node_exporter_extra_flags: []
+# Other units that may hold the port on a host being adopted (the Arch/CachyOS package, the
+# ipam-vm baseline / tarball convention). Stopped and disabled before ours starts; [] skips.
+node_exporter_conflicting_units:
+  - prometheus-node-exporter.service
+  - node_exporter.service
 node_exporter_cache_dir: /var/cache/host-exporters
 # Left behind by a hand install; removed once the managed unit is running. '' keeps it.
 node_exporter_legacy_dir: /etc/node-exporter

@@ -8,6 +8,12 @@ smartctl_exporter_listen: ":9633"
 smartctl_exporter_interval: 60s
 smartctl_exporter_device_exclude: "^(loop|zram|sr)[0-9]+"
 smartctl_exporter_extra_flags: []
+# Other units that may hold the port on a host being adopted (the Arch/CachyOS package, a
+# tarball install). Stopped and disabled before ours starts; [] skips. The Quadlet is handled
+# separately (smartctl_exporter_legacy_quadlet).
+smartctl_exporter_conflicting_units:
+  - prometheus-smartctl-exporter.service
+  - smartctl_exporter.service
 smartctl_exporter_cache_dir: /var/cache/host-exporters
 # The hand-made rootful Quadlet this replaces; removed (with its image) when found. '' skips.
 smartctl_exporter_legacy_quadlet: /etc/containers/systemd/smartctl-exporter.container
