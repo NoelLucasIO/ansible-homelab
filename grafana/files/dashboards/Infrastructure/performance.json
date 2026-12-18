@@ -2092,7 +2092,7 @@
       "id": 33,
       "type": "timeseries",
       "title": "CPU and NVMe temperatures",
-      "description": "Hottest sensor per chip: k10temp (AMD Tctl), coretemp (Intel, hottest core), nvme (composite). Most NVMe drives throttle above ~80 °C.",
+      "description": "Per host: AMD CPUs show Tctl (k10temp, what fans and throttling act on), Intel CPUs the hottest core (coretemp), each NVMe drive its hottest sensor, named by device and model. Most NVMe drives throttle above ~80 °C.",
       "datasource": {
         "type": "prometheus",
         "uid": "${prom}"
@@ -2110,8 +2110,30 @@
             "type": "prometheus",
             "uid": "${prom}"
           },
-          "expr": "max by (instance, chip, chip_name) (node_hwmon_temp_celsius{instance=~\"$host\"} * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~\"k10temp|coretemp|nvme\"})",
-          "legendFormat": "{{instance}} {{chip_name}} {{chip}}",
+          "expr": "label_replace(max by (instance) (node_hwmon_temp_celsius{instance=~\"$host\"} * on (instance, chip, sensor) group_left node_hwmon_sensor_label{label=\"Tctl\"} * on (instance, chip) group_left node_hwmon_chip_names{chip_name=\"k10temp\"}), \"host\", \"$1\", \"instance\", \"([^.:]+).*\")",
+          "legendFormat": "{{host}} CPU (AMD Tctl)",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "label_replace(max by (instance) (node_hwmon_temp_celsius{instance=~\"$host\"} * on (instance, chip) group_left node_hwmon_chip_names{chip_name=\"coretemp\"}), \"host\", \"$1\", \"instance\", \"([^.:]+).*\")",
+          "legendFormat": "{{host}} CPU (Intel, hottest core)",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "expr": "label_replace(max by (instance, device) (label_replace(node_hwmon_temp_celsius{instance=~\"$host\"} * on (instance, chip) group_left node_hwmon_chip_names{chip_name=\"nvme\"}, \"device\", \"$1\", \"chip\", \"nvme_(nvme[0-9]+)\")) * on (instance, device) group_left (model) node_nvme_info, \"host\", \"$1\", \"instance\", \"([^.:]+).*\")",
+          "legendFormat": "{{host}} {{device}} NVMe: {{model}}",
           "range": true,
           "instant": false
         }
