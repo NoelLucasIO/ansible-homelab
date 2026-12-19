@@ -37,7 +37,8 @@ Claude ──MCP (HTTPS, bearer)──▶ NPM ──▶ cairn (127.0.0.1:8585) �
 | `cairn_add_decision` | What was chosen, why, what was rejected; can supersede an earlier decision |
 | `cairn_close` | The handoff: summary of what was done and the single next step |
 | `cairn_search` | Words across tasks, decisions and handoffs |
-| `cairn_add_project` | Creates or updates a project |
+| `cairn_add_project` | Creates a project (refuses an existing slug) |
+| `cairn_update_project` | Changes a project's name, description, link or status; each change is logged in `project_events` with its note and session |
 
 The server's MCP instructions tell Claude the protocol (open once, record as it goes, close
 with a handoff), so no skill or project file is needed.

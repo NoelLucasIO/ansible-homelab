@@ -97,6 +97,42 @@ DROP TRIGGER IF EXISTS task_touch_upd ON tasks;
 CREATE TRIGGER task_touch_upd BEFORE UPDATE ON tasks
     FOR EACH ROW EXECUTE FUNCTION task_touch();
 
+-- Every change to a project's name, description, link or status, written by the database.
+CREATE TABLE IF NOT EXISTS project_events (
+    id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    project       text NOT NULL REFERENCES projects (slug) ON UPDATE CASCADE,
+    at            timestamptz NOT NULL DEFAULT now(),
+    field         text NOT NULL,
+    old_value     text NOT NULL DEFAULT '',
+    new_value     text NOT NULL DEFAULT '',
+    note          text NOT NULL DEFAULT '',
+    session_id    bigint REFERENCES sessions (id)
+);
+CREATE INDEX IF NOT EXISTS project_events_project_at ON project_events (project, at DESC);
+
+CREATE OR REPLACE FUNCTION project_touch() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    f text;
+    o text;
+    n text;
+BEGIN
+    NEW.updated_at := now();
+    FOREACH f IN ARRAY ARRAY['name', 'description', 'link', 'status'] LOOP
+        EXECUTE format('SELECT ($1).%I::text, ($2).%I::text', f, f) INTO o, n USING OLD, NEW;
+        IF o IS DISTINCT FROM n THEN
+            INSERT INTO cairn.project_events (project, field, old_value, new_value, note, session_id)
+            VALUES (NEW.slug, f, coalesce(o, ''), coalesce(n, ''),
+                    coalesce(current_setting('cairn.note', true), ''),
+                    nullif(current_setting('cairn.session', true), '')::bigint);
+        END IF;
+    END LOOP;
+    RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS project_touch_upd ON projects;
+CREATE TRIGGER project_touch_upd BEFORE UPDATE ON projects
+    FOR EACH ROW EXECUTE FUNCTION project_touch();
+
 -- Grafana: one row per project with its counts and last handoff.
 CREATE OR REPLACE VIEW v_project_status AS
 SELECT p.slug, p.name, p.status,

@@ -54,6 +54,7 @@ Protocol:
    summary, next_step). The summary is what was actually done; next_step is the single most
    important thing to pick up next.
 Unknown project: cairn_projects lists them; cairn_add_project creates one when Noel asks.
+Stale description, link or status (a project ended or changed shape): cairn_update_project.
 """
 
 
@@ -99,7 +100,7 @@ mcp = MCPServer(
     title="Cairn",
     description="Per-project tasks, decisions and session handoffs",
     instructions=INSTRUCTIONS,
-    version="1.0.0",
+    version="1.1.0",
     lifespan=lifespan,
 )
 
@@ -169,17 +170,44 @@ async def cairn_projects(include_inactive: bool = False) -> list[dict[str, Any]]
 @mcp.tool()
 async def cairn_add_project(slug: str, name: str, description: str = "", link: str = "",
                             status: ProjectStatus = "active") -> dict[str, Any]:
-    """Create a project, or update its name/description/link/status if the slug exists.
-    slug: lowercase letters, digits and hyphens (e.g. "hcp-vm")."""
+    """Create a new project (only when Noel asks). slug: lowercase letters, digits and hyphens
+    (e.g. "hcp-vm"). To change an existing project use cairn_update_project."""
     async with db() as cur:
         await cur.execute(
             """INSERT INTO projects (slug, name, description, link, status)
-               VALUES (%s, %s, %s, %s, %s)
-               ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name,
-                   description = EXCLUDED.description, link = EXCLUDED.link,
-                   status = EXCLUDED.status, updated_at = now()
-               RETURNING *, (xmax = 0) AS created""",
+               VALUES (%s, %s, %s, %s, %s) ON CONFLICT (slug) DO NOTHING RETURNING *""",
             (slug, name, description, link, status))
+        row = await cur.fetchone()
+        if row is None:
+            raise ToolError(f"Project '{slug}' already exists; use cairn_update_project to change it.")
+        return _jsonable(row)
+
+
+@mcp.tool()
+async def cairn_update_project(project: str, name: str | None = None,
+                               description: str | None = None, link: str | None = None,
+                               status: ProjectStatus | None = None, note: str = "",
+                               session: int | None = None) -> dict[str, Any]:
+    """Change a project's name, description, link or status (paused, done, archived when it ends).
+    Fields left out are unchanged. note explains why; every change is kept in the project's history."""
+    sets, args = [], []
+    for col, val in (("name", name), ("description", description), ("link", link),
+                     ("status", status)):
+        if val is not None:
+            sets.append(f"{col} = %s")
+            args.append(val)
+    if not sets:
+        raise ToolError("Nothing to change.")
+    async with db() as cur:
+        await _project_exists(cur, project)
+        await _session_ok(cur, session, project)
+        await cur.execute("SELECT set_config('cairn.note', %s, true), "
+                          "set_config('cairn.session', %s, true)",
+                          (note, "" if session is None else str(session)))
+        await cur.execute(
+            f"UPDATE projects SET {', '.join(sets)} WHERE slug = %s "
+            "RETURNING slug, name, description, link, status, updated_at",
+            (*args, project))
         return _jsonable(await cur.fetchone())
 
 
