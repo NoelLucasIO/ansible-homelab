@@ -53,6 +53,10 @@ Protocol:
 3. When Noel says /close, wraps up, or the work clearly ends, call cairn_close(session,
    summary, next_step). The summary is what was actually done; next_step is the single most
    important thing to pick up next.
+4. A next step or task that waits on Noel (commit, deploy, AAP run, hardware): check it against
+   git and the live systems right after cairn_open, before repeating it, and record what you
+   found. When writing such a handoff, name the exact check (files or commit subject, job
+   template, unit or host) so the next session can confirm it.
 Unknown project: cairn_projects lists them; cairn_add_project creates one when Noel asks.
 Stale description, link or status (a project ended or changed shape): cairn_update_project.
 """
