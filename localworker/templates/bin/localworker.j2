@@ -28,5 +28,7 @@ export ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_MODEL ANTHROPIC_DEFAULT
        CLAUDE_CODE_MAX_CONTEXT_TOKENS CLAUDE_CODE_MAX_OUTPUT_TOKENS CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
 
 # --safe-mode: no CLAUDE.md, skills, MCP servers or hooks; the worker doesn't need them.
+# stdin from /dev/null: the task is already in "$task", and an open stdin makes Claude Code
+# wait 3 s for piped input before it starts.
 exec {{ localworker_claude }} --safe-mode -p "$task" \
-    --allowedTools "${LOCALWORKER_TOOLS:-{{ localworker_tools }}}"
+    --allowedTools "${LOCALWORKER_TOOLS:-{{ localworker_tools }}}" </dev/null
