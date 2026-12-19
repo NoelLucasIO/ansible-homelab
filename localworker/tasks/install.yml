@@ -1,0 +1,57 @@
+---
+- name: Directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ localworker_owner }}"
+    group: "{{ localworker_group }}"
+    mode: "0755"
+  loop:
+    - "{{ localworker_user_unit_dir }}"
+    - "{{ localworker_bin_dir }}"
+    - "{{ localworker_skill_dir }}"
+
+- name: Coder unit
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/systemd/llama-coder.service.j2"
+    dest: "{{ localworker_user_unit_dir }}/{{ localworker_unit }}.service"
+    owner: "{{ localworker_owner }}"
+    group: "{{ localworker_group }}"
+    mode: "0644"
+  register: localworker_unit_file
+  notify: Reload user systemd
+
+- name: Worker command
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/bin/localworker.j2"
+    dest: "{{ localworker_bin_dir }}/{{ localworker_name }}"
+    owner: "{{ localworker_owner }}"
+    group: "{{ localworker_group }}"
+    mode: "0755"
+
+- name: Lead instructions (user-scope Claude Code skill)
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/skill/SKILL.md.j2"
+    dest: "{{ localworker_skill_dir }}/SKILL.md"
+    owner: "{{ localworker_owner }}"
+    group: "{{ localworker_group }}"
+    mode: "0644"
+
+- name: Apply the unit file now
+  ansible.builtin.meta: flush_handlers
+
+# A running coder keeps its old flags until restarted; say so rather than stop Noel's work.
+- name: Running coder has old flags
+  ansible.builtin.debug:
+    msg: "{{ localworker_unit }} is running with the previous unit; restart it to apply: systemctl --user restart {{ localworker_unit }}"
+  when: localworker_unit_file is changed and localworker_state.status.ActiveState | default('') == 'active'
+
+- name: Start the coder, which stops {{ localworker_conflicts | join(', ') }}
+  ansible.builtin.systemd_service:
+    name: "{{ localworker_unit }}.service"
+    scope: user
+    state: started
+  become: true
+  become_user: "{{ localworker_owner }}"
+  environment: "{{ localworker_user_env }}"
+  when: localworker_start | bool

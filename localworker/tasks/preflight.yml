@@ -1,0 +1,69 @@
+---
+- name: Owner is set
+  ansible.builtin.assert:
+    that: localworker_owner != 'CHANGE_ME'
+    fail_msg: "Set localworker_owner (or baseline_admin_user) to the user who runs the coder."
+    quiet: true
+
+- name: Owner of the user unit
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ localworker_owner }}"
+
+- name: Remember home and the environment systemd --user needs
+  ansible.builtin.set_fact:
+    localworker_home: "{{ ansible_facts.getent_passwd[localworker_owner][4] }}"
+    localworker_group: "{{ ansible_facts.getent_passwd[localworker_owner][2] }}"
+    localworker_user_unit_dir: "{{ ansible_facts.getent_passwd[localworker_owner][4] }}/.config/systemd/user"
+    localworker_user_env:
+      XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[localworker_owner][1] }}"
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts.getent_passwd[localworker_owner][1] }}/bus"
+
+- name: Lingering is on
+  ansible.builtin.command: loginctl enable-linger {{ localworker_owner }}
+  args:
+    creates: /var/lib/systemd/linger/{{ localworker_owner }}
+
+- name: Required files
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ localworker_llama_server }}"
+    - "{{ localworker_claude }}"
+    - "{{ localworker_api_key_file }}"
+  register: localworker_files
+
+- name: They exist
+  ansible.builtin.assert:
+    that: localworker_files.results | rejectattr('stat.exists') | list | length == 0
+    fail_msg: >-
+      Missing: {{ localworker_files.results | rejectattr('stat.exists') | map(attribute='item') | join(', ') }}.
+      Needs llama.cpp's llama-server, Claude Code for {{ localworker_owner }}, and the API key file.
+    quiet: true
+
+- name: Is the coder unit already running?
+  ansible.builtin.systemd_service:
+    name: "{{ localworker_unit }}.service"
+    scope: user
+  become: true
+  become_user: "{{ localworker_owner }}"
+  environment: "{{ localworker_user_env }}"
+  register: localworker_state
+  failed_when: false
+
+- name: Listening TCP ports
+  ansible.builtin.command: ss -Hltnp
+  register: localworker_ss
+  changed_when: false
+  when: localworker_state.status.ActiveState | default('inactive') != 'active'
+
+- name: Coder port free, or held by the unit itself, {{ localworker_port }}
+  ansible.builtin.assert:
+    that: localworker_holder | length == 0
+    fail_msg: >-
+      127.0.0.1:{{ localworker_port }} is already taken: {{ localworker_holder | join(' ') }}.
+      A hand-started llama-server? Stop it first, or change localworker_port.
+    quiet: true
+  vars:
+    localworker_holder: "{{ localworker_ss.stdout_lines | select('search', ':' ~ localworker_port ~ ' ') | list }}"
+  when: localworker_state.status.ActiveState | default('inactive') != 'active'

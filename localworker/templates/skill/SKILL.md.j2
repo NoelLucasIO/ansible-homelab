@@ -1,0 +1,44 @@
+---
+name: {{ localworker_name }}
+description: Delegate mechanical, self-contained reading work (summarizing files, sweeping a repo with grep, describing playbooks or configs, reading logs or test output) to the free local coder on this machine instead of spending your own tokens. Use when a step needs many file reads and little judgment.
+---
+<!-- {{ ansible_managed }} -->
+
+# {{ localworker_name }}
+
+`{{ localworker_name }} "<task>"` runs the task on a local model ({{ localworker_model }},
+llama.cpp on 127.0.0.1:{{ localworker_port }}) inside headless Claude Code. It costs no
+Anthropic quota. It is a capable reader and a weak reasoner: give it the legwork, keep the
+judgment.
+
+## Before delegating
+
+- Check it is up: `curl -fsS -m 2 http://127.0.0.1:{{ localworker_port }}/health`.
+- If it is down, **don't start it yourself**: `systemctl --user start {{ localworker_unit }}`
+  stops {{ localworker_conflicts | join(', ') }} (Noel's Codex and Readest X-Ray share that GPU).
+  Do the work yourself, or ask Noel whether to start it.
+
+## Good tasks
+
+- "Read every file under `<dir>` and list each playbook with one line on what it does."
+- "Find every place `<var>` is set or used under `<dir>`; give file:line and the value."
+- "Summarize the errors in `<log>`; group them and count each."
+- "Compare `<file A>` and `<file B>` and list the differences in their settings."
+
+Not for: design choices, security judgments, anything you will act on without checking,
+or edits. Its tools are read-only ({{ localworker_tools }}).
+
+## How to write the task
+
+- Self-contained: it sees none of this conversation. Give absolute paths, what to look at,
+  and exactly what to return (format, length).
+- Small: about 30k tokens of room per task after its own prompt. Split big sweeps by
+  directory rather than one task over a whole repo.
+- One at a time: the server has one slot; parallel calls queue.
+- Expect ~20 s of startup (its 13k-token prompt) plus the work. Run it with a Bash timeout
+  of at least 300000 ms.
+
+## After
+
+Treat the answer as a lead, not a fact. Spot-check anything you will rely on (open the file
+and line it names) before acting on it or reporting it to Noel.

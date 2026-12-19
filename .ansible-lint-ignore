@@ -24,3 +24,4 @@ hcp-mcp/playbooks/roles/hcp_mcp_defaults/defaults/main.yml var-naming[no-role-pr
 vsp1o-mcp/playbooks/roles/vsp1o_mcp_defaults/defaults/main.yml var-naming[no-role-prefix]
 certmate/playbooks/roles/certmate_defaults/defaults/main.yml var-naming[no-role-prefix]
 grafana/playbooks/roles/grafana_defaults/defaults/main.yml var-naming[no-role-prefix]
+localworker/playbooks/roles/localworker_defaults/defaults/main.yml var-naming[no-role-prefix]

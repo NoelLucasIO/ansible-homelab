@@ -1,0 +1,74 @@
+---
+# Stop and remove the coder unit, the worker command and the lead skill. The model stays in
+# the download cache. If a conflicting unit (llama-server.service) is enabled, it is started
+# again, since starting the coder had stopped it.
+#   ansible-playbook playbooks/remove.yml -e @../site-vars.yml -K -e localworker_host=gpu01
+- name: Remove localworker
+  hosts: "{{ localworker_host | default('gpu01') }}"
+  become: true
+  gather_facts: false
+  roles:
+    - localworker_defaults
+  tasks:
+    - name: Owner of the user unit
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ localworker_owner }}"
+
+    - name: Paths and environment
+      ansible.builtin.set_fact:
+        localworker_home: "{{ ansible_facts.getent_passwd[localworker_owner][4] }}"
+        localworker_user_env:
+          XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[localworker_owner][1] }}"
+          DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts.getent_passwd[localworker_owner][1] }}/bus"
+
+    - name: Stop the coder
+      ansible.builtin.systemd_service:
+        name: "{{ localworker_unit }}.service"
+        scope: user
+        state: stopped
+      become: true
+      become_user: "{{ localworker_owner }}"
+      environment: "{{ localworker_user_env }}"
+      failed_when: false
+
+    - name: Remove the unit, the command and the skill
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ localworker_home }}/.config/systemd/user/{{ localworker_unit }}.service"
+        - "{{ localworker_bin_dir }}/{{ localworker_name }}"
+        - "{{ localworker_skill_dir }}"
+
+    - name: Reload the user's systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+        scope: user
+      become: true
+      become_user: "{{ localworker_owner }}"
+      environment: "{{ localworker_user_env }}"
+
+    - name: Conflicting units that are enabled
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        scope: user
+      loop: "{{ localworker_conflicts }}"
+      become: true
+      become_user: "{{ localworker_owner }}"
+      environment: "{{ localworker_user_env }}"
+      register: localworker_conf_state
+      failed_when: false
+
+    - name: Start them again
+      ansible.builtin.systemd_service:
+        name: "{{ item.item }}"
+        scope: user
+        state: started
+      loop: "{{ localworker_conf_state.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.status.UnitFileState | default('') == 'enabled'
+      become: true
+      become_user: "{{ localworker_owner }}"
+      environment: "{{ localworker_user_env }}"

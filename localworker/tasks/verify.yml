@@ -1,0 +1,63 @@
+---
+# Only when the coder runs: deploy doesn't start it unless localworker_start is true,
+# because starting it stops {{ localworker_conflicts }}.
+- name: Coder state now
+  ansible.builtin.systemd_service:
+    name: "{{ localworker_unit }}.service"
+    scope: user
+  become: true
+  become_user: "{{ localworker_owner }}"
+  environment: "{{ localworker_user_env }}"
+  register: localworker_now
+  failed_when: false
+
+- name: Not running, nothing to test
+  ansible.builtin.debug:
+    msg: "{{ localworker_unit }} isn't running. Start it when needed: systemctl --user start {{ localworker_unit }}"
+  when: localworker_now.status.ActiveState | default('') != 'active'
+
+- name: Test the running coder
+  when: localworker_now.status.ActiveState | default('') == 'active'
+  block:
+    - name: Health (the first start downloads the model, ~18 GB)
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ localworker_port }}/health"
+      register: localworker_health
+      until: localworker_health.status == 200
+      retries: 120
+      delay: 15
+
+    - name: Read the API key (for the test only)
+      ansible.builtin.slurp:
+        src: "{{ localworker_api_key_file }}"
+      register: localworker_key_raw
+      no_log: true
+
+    - name: Anthropic Messages request, the way Claude Code sends it
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ localworker_port }}/v1/messages"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ localworker_key_raw.content | b64decode | trim }}"
+        body_format: json
+        body:
+          model: "{{ localworker_alias }}"
+          max_tokens: 20
+          messages: [{role: user, content: "Reply with the single word: ready"}]
+        timeout: 120
+        return_content: true
+      register: localworker_msg
+      no_log: true
+
+    - name: It answered in Messages format
+      ansible.builtin.assert:
+        that: localworker_msg.json.content[0].text is defined
+        fail_msg: "Unexpected reply from /v1/messages (status {{ localworker_msg.status }})."
+        quiet: true
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg:
+          - "{{ localworker_unit }} on 127.0.0.1:{{ localworker_port }} ({{ localworker_model }}) answered: {{ localworker_msg.json.content[0].text | trim }}"
+          - "{{ localworker_msg.json.timings.predicted_per_second | default('?') | string | truncate(5, true, '') }} tok/s generation"
+          - "Use: {{ localworker_name }} \"task\"   (lead instructions: {{ localworker_skill_dir }}/SKILL.md)"

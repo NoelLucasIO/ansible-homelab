@@ -1,0 +1,28 @@
+# {{ ansible_managed }}
+[Unit]
+Description=localworker: llama.cpp coder ({{ localworker_model }}) on 127.0.0.1:{{ localworker_port }}
+After=network-online.target
+{% if localworker_conflicts | length > 0 %}
+Conflicts={{ localworker_conflicts | join(' ') }}
+{% endif %}
+
+[Service]
+Type=simple
+{% if localworker_model_cache | length > 0 %}
+Environment=LLAMA_CACHE={{ localworker_model_cache }}
+{% endif %}
+CPUAffinity={{ localworker_cpus }}
+Nice={{ localworker_nice }}
+ExecStart={{ localworker_llama_server }} \
+  -hf {{ localworker_model }} --jinja --alias {{ localworker_alias }} \
+  -c {{ localworker_ctx }} --parallel 1 \
+  -ngl 99 --n-cpu-moe {{ localworker_n_cpu_moe }} -t {{ localworker_threads }} \
+  -fa on -ctk q8_0 -ctv q8_0 --load-mode none \
+  --host 127.0.0.1 --port {{ localworker_port }} \
+  --api-key-file {{ localworker_api_key_file }}
+Restart=on-failure
+RestartSec=5
+# Freeing ~18 GB of weights takes a while; don't SIGKILL it mid-shutdown.
+TimeoutStopSec=60
+
+# No [Install]: started on demand (systemctl --user start {{ localworker_unit }}), never at boot.

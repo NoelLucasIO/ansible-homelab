@@ -1,0 +1,43 @@
+---
+# Defaults only. Role defaults have the lowest precedence, so anything set in the
+# inventory (AAP inventory variables included) or with -e overrides them.
+
+# --- Names -------------------------------------------------------------------------
+localworker_name: localworker                    # the wrapper command and the skill
+localworker_unit: llama-coder                    # user unit: llama-coder.service
+localworker_owner: "{{ baseline_admin_user | default('CHANGE_ME') }}"
+
+# --- The coder model and server (llama.cpp's llama-server, user unit) -----------------
+localworker_llama_server: /usr/bin/llama-server
+localworker_model: unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF:Q4_K_M   # -hf repo:quant
+localworker_alias: local-coder                   # model name the clients send
+# Blank: llama.cpp's default download cache (~/.cache/huggingface/hub). Set a path to
+# keep models elsewhere (the Codex units use /srv/models).
+localworker_model_cache: ""
+localworker_port: 8091                           # 127.0.0.1 only
+localworker_ctx: 65536                           # one slot; Claude Code's own prompt is ~13k of it
+# Expert layers kept in system RAM. Lower = more on the GPU = faster, until VRAM runs out.
+# 41 fits a 10 GB RTX 3080 driving a desktop at 64k context (about 9.1 GB used).
+localworker_n_cpu_moe: 41
+localworker_threads: 16
+# Threads spread across every CCD for memory bandwidth (here: every 4th core of a 64-core
+# Threadripper PRO, 2 per CCD). systemd CPUAffinity wants a list, not a stride.
+localworker_cpus: "{{ range(0, 64, 4) | join(' ') }}"
+localworker_nice: 10                             # VMs win when they're busy
+# The GPU can't hold both models: starting the coder stops these, and starting one of
+# them stops the coder (systemd Conflicts= works both ways).
+localworker_conflicts: [llama-server.service]
+# The same key file the Codex units use; the wrapper sends it as the bearer token.
+localworker_api_key_file: "{{ localworker_home }}/.config/llama/apikey"
+
+# --- The worker (Claude Code pointed at the coder) -------------------------------------
+localworker_claude: "{{ localworker_home }}/.local/bin/claude"
+localworker_bin_dir: "{{ localworker_home }}/.local/bin"
+localworker_max_output_tokens: 8192              # also shrinks the reserve Claude Code keeps
+localworker_tools: "Read,Grep,Glob,Bash(git diff:*)"   # read-only by default
+# The lead's instructions: a user-scope Claude Code skill, so it applies in every repo.
+localworker_skill_dir: "{{ localworker_home }}/.claude/skills/{{ localworker_name }}"
+
+# --- Deploy -------------------------------------------------------------------------
+# Start the coder at the end of a deploy (stops localworker_conflicts) and test it.
+localworker_start: false

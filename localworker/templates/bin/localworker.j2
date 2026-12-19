@@ -1,0 +1,32 @@
+#!/bin/sh
+# {{ ansible_managed }}
+# Runs one self-contained task on the local coder through Claude Code (headless).
+# Uses no Anthropic quota: every request goes to llama-server on 127.0.0.1.
+#   {{ localworker_name }} "task"        or        echo "task" | {{ localworker_name }}
+# Tools: read-only by default; LOCALWORKER_TOOLS overrides for one run.
+set -eu
+url=http://127.0.0.1:{{ localworker_port }}
+
+if ! curl -fsS -m 2 "$url/health" >/dev/null 2>&1; then
+    echo "{{ localworker_name }}: the coder isn't answering on $url." >&2
+    echo "  Start it: systemctl --user start {{ localworker_unit }}  (stops {{ localworker_conflicts | join(', ') }})" >&2
+    exit 3
+fi
+
+if [ $# -gt 0 ]; then task=$*; else task=$(cat); fi
+[ -n "$task" ] || { echo "usage: {{ localworker_name }} \"task\"" >&2; exit 2; }
+
+unset ANTHROPIC_API_KEY
+ANTHROPIC_BASE_URL=$url
+ANTHROPIC_AUTH_TOKEN=$(cat {{ localworker_api_key_file }})
+ANTHROPIC_MODEL={{ localworker_alias }}
+ANTHROPIC_DEFAULT_HAIKU_MODEL={{ localworker_alias }}
+CLAUDE_CODE_MAX_CONTEXT_TOKENS={{ localworker_ctx }}
+CLAUDE_CODE_MAX_OUTPUT_TOKENS={{ localworker_max_output_tokens }}
+CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+export ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL \
+       CLAUDE_CODE_MAX_CONTEXT_TOKENS CLAUDE_CODE_MAX_OUTPUT_TOKENS CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
+
+# --safe-mode: no CLAUDE.md, skills, MCP servers or hooks; the worker doesn't need them.
+exec {{ localworker_claude }} --safe-mode -p "$task" \
+    --allowedTools "${LOCALWORKER_TOOLS:-{{ localworker_tools }}}"
