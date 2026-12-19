@@ -14,9 +14,13 @@ judgment.
 ## Before delegating
 
 - Check it is up: `curl -fsS -m 2 http://127.0.0.1:{{ localworker_port }}/health`.
-- If it is down, **don't start it yourself**: `systemctl --user start {{ localworker_unit }}`
-  stops {{ localworker_conflicts | join(', ') }} (Noel's Codex and Readest X-Ray share that GPU).
-  Do the work yourself, or ask Noel whether to start it.
+- If it is down, check what holds the GPU:
+  `systemctl --user is-active {{ localworker_conflicts | join(' ') }}`.
+  - None active: start it yourself, `systemctl --user start {{ localworker_unit }}`, then wait for
+    `/health` (a cold start loads ~18 GB from disk; allow a couple of minutes).
+  - Any active: **don't start it**. Starting the coder stops {{ localworker_conflicts | join(', ') }}
+    (Noel's Codex and Readest X-Ray share that GPU), so he is probably using it. Do the work
+    yourself, or ask Noel.
 
 ## Good tasks
 
