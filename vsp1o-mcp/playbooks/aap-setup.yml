@@ -2,6 +2,8 @@
 # Brings AAP in line with vsp1o-mcp (controller API, built-in modules only). Idempotent.
 #   * inventory variables: vsp1o_mcp_* site values merged into "homelab" (other keys untouched)
 #   * credential type "VSP1O MCP secrets" + credential "homelab-vsp1o-mcp" (prompted; Enter skips)
+#   * credential type "VSP1O MCP reader" + credential "homelab-vsp1o-mcp-reader": the S3 keys of the
+#     read-only identity (vsp1o_mcp_reader), prompted separately; Enter skips
 #   * job templates "VSP1O MCP deploy" and "VSP1O MCP remove", with surveys, the machine credential,
 #     homelab-secrets (NIOS and NPM logins), "VSP1O secrets" (the vsp1o-vm Keycloak user's password,
 #     for the Keycloak step) and homelab-vsp1o-mcp attached
@@ -35,20 +37,29 @@
       prompt: "S3 secret key of the data profile's user"
       private: true
       default: ""
+    - name: vsp1o_mcp_reader_s3_access_key_in
+      prompt: "S3 access key of the read-only identity's bucket owner (Enter to skip)"
+      private: true
+      default: ""
+    - name: vsp1o_mcp_reader_s3_secret_key_in
+      prompt: "S3 secret key of the read-only identity's bucket owner"
+      private: true
+      default: ""
   vars:
     aap_api: "{{ aap_url }}/api/controller/v2"
     aap_project: ansible-homelab
     aap_inventory: homelab
     aap_machine_credential: homelab-ssh
-    vsp1o_mcp_aap_credentials: [homelab-secrets, VSP1O secrets, homelab-vsp1o-mcp]
-    aap_optional_credentials: [homelab-vsp1o-mcp]
+    vsp1o_mcp_aap_credentials: [homelab-secrets, VSP1O secrets, homelab-vsp1o-mcp, homelab-vsp1o-mcp-reader]
+    aap_optional_credentials: [homelab-vsp1o-mcp, homelab-vsp1o-mcp-reader]
     vsp1o_mcp_secrets_type: VSP1O MCP secrets
+    vsp1o_mcp_reader_type: VSP1O MCP reader
     vsp1o_mcp_aap_host: "{{ vsp1o_mcp_host }}"
     # The KVM host as AAP's inventory names it (aap.local.yml's aap_kvm_hosts, as for vsp1o-vm)
     vsp1o_mcp_aap_kvm_host: "{{ (aap_kvm_hosts | default([vsp1o_kvm_host]))[0] }}"
     aap_ee: ""
     vsp1o_mcp_site_keys: [vsp1o_mcp_owner, vsp1o_mcp_ip, vsp1o_mcp_domain, vsp1o_mcp_host, vsp1o_mcp_enabled,
-                          vsp1o_mcp_write_allowlist, vsp1o_mcp_lab, vsp1o_mcp_prom_config,
+                          vsp1o_mcp_write_allowlist, vsp1o_mcp_reader, vsp1o_mcp_lab, vsp1o_mcp_prom_config,
                           vsp1o_mcp_grafana_provisioning, vsp1o_mcp_grafana_folder]
     vsp1o_mcp_site: >-
       {{ dict(vsp1o_mcp_site_keys | zip(query('ansible.builtin.vars', *vsp1o_mcp_site_keys))) }}
@@ -189,6 +200,62 @@
             s3_access_key: "{{ vsp1o_mcp_s3_access_key_in }}"
             s3_secret_key: "{{ vsp1o_mcp_s3_secret_key_in }}"
       when: vsp1o_mcp_admin_token_in | length > 0
+      changed_when: true
+      no_log: true
+
+    # --- Read-only identity credential (separate type: the one above stays as it is) ---
+    - name: Reader keys given together
+      ansible.builtin.assert:
+        that: (vsp1o_mcp_reader_s3_access_key_in | length > 0) == (vsp1o_mcp_reader_s3_secret_key_in | length > 0)
+        fail_msg: "Give both reader S3 keys, or neither."
+        quiet: true
+      no_log: true
+
+    - name: Credential type exists? {{ vsp1o_mcp_reader_type }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credential_types/?name={{ vsp1o_mcp_reader_type | urlencode }}"
+      register: vsp1o_mcp_rt_q
+      when: vsp1o_mcp_reader_s3_access_key_in | length > 0
+
+    - name: Create credential type {{ vsp1o_mcp_reader_type }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credential_types/"
+        method: POST
+        body:
+          name: "{{ vsp1o_mcp_reader_type }}"
+          description: S3 keys of the bucket owner behind vsp1o-mcp's read-only identity (vsp1o_mcp_reader)
+          kind: cloud
+          inputs:
+            fields:
+              - {id: s3_access_key, label: S3 access key (bucket owner), type: string, secret: true}
+              - {id: s3_secret_key, label: S3 secret key (bucket owner), type: string, secret: true}
+            required: [s3_access_key, s3_secret_key]
+          injectors:
+            extra_vars:
+              vsp1o_mcp_reader_s3_access_key: !unsafe "{{ s3_access_key }}"
+              vsp1o_mcp_reader_s3_secret_key: !unsafe "{{ s3_secret_key }}"
+      register: vsp1o_mcp_rt_new
+      when: vsp1o_mcp_reader_s3_access_key_in | length > 0 and vsp1o_mcp_rt_q.json.count == 0
+      changed_when: true
+
+    - name: Credential exists? homelab-vsp1o-mcp-reader
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credentials/?name=homelab-vsp1o-mcp-reader"
+      register: vsp1o_mcp_rcred_q
+      when: vsp1o_mcp_reader_s3_access_key_in | length > 0
+
+    - name: Create or update homelab-vsp1o-mcp-reader
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credentials/{{ (vsp1o_mcp_rcred_q.json.results[0].id ~ '/') if vsp1o_mcp_rcred_q.json.count else '' }}"
+        method: "{{ 'PATCH' if vsp1o_mcp_rcred_q.json.count else 'POST' }}"
+        body:
+          name: homelab-vsp1o-mcp-reader
+          credential_type: "{{ (vsp1o_mcp_rt_new.json.id if vsp1o_mcp_rt_q.json.count == 0 else vsp1o_mcp_rt_q.json.results[0].id) | int }}"
+          organization: "{{ aap_ids.results[0].json.results[0].organization | int }}"
+          inputs:
+            s3_access_key: "{{ vsp1o_mcp_reader_s3_access_key_in }}"
+            s3_secret_key: "{{ vsp1o_mcp_reader_s3_secret_key_in }}"
+      when: vsp1o_mcp_reader_s3_access_key_in | length > 0
       changed_when: true
       no_log: true
 

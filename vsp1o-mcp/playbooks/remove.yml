@@ -71,7 +71,8 @@
       loop: >-
         {{ vsp1o_mcp_all_profiles | map(attribute='name') | product(['token', 'env'])
            | map('join', '-') | map('regex_replace', '^', vsp1o_mcp_name ~ '-') | list
-           + [vsp1o_mcp_name ~ '-ops-platform-key'] }}
+           + [vsp1o_mcp_name ~ '-ops-platform-key']
+           + ([vsp1o_mcp_name ~ '-data-' ~ vsp1o_mcp_reader ~ '-env'] if vsp1o_mcp_reader | length > 0 else []) }}
       become: true
       become_user: "{{ vsp1o_mcp_owner }}"
       environment: "{{ vsp1o_mcp_user_env }}"

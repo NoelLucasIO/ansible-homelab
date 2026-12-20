@@ -54,6 +54,19 @@
   when: "'data' in vsp1o_mcp_enabled"
   no_log: true
 
+- name: Read-only identity is well formed and has its keys
+  ansible.builtin.assert:
+    that:
+      - vsp1o_mcp_reader is match('^[a-z][a-z0-9-]{0,30}$')
+      - vsp1o_mcp_reader != vsp1o_mcp_cluster
+      - vsp1o_mcp_reader_s3_access_key | default('') | length > 0
+      - vsp1o_mcp_reader_s3_secret_key | default('') | length > 0
+    fail_msg: >-
+      vsp1o_mcp_reader '{{ vsp1o_mcp_reader }}' needs a lowercase name (letters, digits, '-'), other than
+      '{{ vsp1o_mcp_cluster }}', and vsp1o_mcp_reader_s3_access_key / _secret_key (credential homelab-vsp1o-mcp-reader).
+    quiet: true
+  when: "'data' in vsp1o_mcp_enabled and vsp1o_mcp_reader | length > 0"
+
 - name: Ops profile has the platform key (from the cluster record)
   ansible.builtin.assert:
     that: "'PRIVATE KEY' in vsp1o_mcp_c.platform_key"
@@ -99,7 +112,9 @@
   loop: >-
     {{ ([vsp1o_mcp_client_secret] if vsp1o_mcp_client_secret | length > 0 else [])
        + ([vsp1o_mcp_s3_access_key | default(''), vsp1o_mcp_s3_secret_key | default('')]
-          if 'data' in vsp1o_mcp_enabled else []) }}
+          if 'data' in vsp1o_mcp_enabled else [])
+       + ([vsp1o_mcp_reader_s3_access_key | default(''), vsp1o_mcp_reader_s3_secret_key | default('')]
+          if 'data' in vsp1o_mcp_enabled and vsp1o_mcp_reader | length > 0 else []) }}
   no_log: true
 
 - name: NPM runs on the vsp1o-mcp host

@@ -15,8 +15,13 @@ Environment=VSP1O_MCP_PROFILE={{ p.name }}
 Environment=VSP1O_MCP_BIND={{ vsp1o_mcp_bind }}
 Environment=VSP1O_MCP_PORT={{ p.port }}
 Environment=VSP1O_MCP_ALLOWED_HOSTS={{ p.fqdn }}
-Environment=VSP1O_MCP_CLUSTERS={{ vsp1o_mcp_cluster }}
+{% set reader = vsp1o_mcp_reader if p.name == 'data' and vsp1o_mcp_reader | length > 0 else '' %}
+Environment=VSP1O_MCP_CLUSTERS={{ vsp1o_mcp_cluster }}{{ (',' ~ reader) if reader else '' }}
 Environment=VSP1O_MCP_{{ vsp1o_mcp_cluster | upper | replace('-', '_') }}_ENV=/run/secrets/vsp1o-{{ vsp1o_mcp_cluster }}.env
+{% if reader %}
+# Read-only identity: the owner's keys of a bucket the lab user can't read, no write allowlist.
+Environment=VSP1O_MCP_{{ reader | upper | replace('-', '_') }}_ENV=/run/secrets/vsp1o-{{ reader }}.env
+{% endif %}
 # The auth latch (and, for ops, the pinned node host keys) survive restarts here.
 Environment=VSP1O_MCP_STATE_DIR=/var/lib/vsp1o-mcp
 Volume={{ vsp1o_mcp_name }}-{{ p.name }}-state:/var/lib/vsp1o-mcp:U
@@ -25,6 +30,9 @@ Volume={{ vsp1o_mcp_ca_bundle }}:/etc/vsp1o-mcp/ca.pem:ro
 {% endif %}
 Secret={{ vsp1o_mcp_name }}-{{ p.name }}-token,type=env,target=VSP1O_MCP_TOKEN
 Secret={{ vsp1o_mcp_name }}-{{ p.name }}-env,type=mount,target=vsp1o-{{ vsp1o_mcp_cluster }}.env,mode=0400,uid=1001
+{% if reader %}
+Secret={{ vsp1o_mcp_name }}-data-{{ reader }}-env,type=mount,target=vsp1o-{{ reader }}.env,mode=0400,uid=1001
+{% endif %}
 {% if p.name == 'ops' %}
 Secret={{ vsp1o_mcp_name }}-ops-platform-key,type=mount,target=vsp1o-platform-key,mode=0400,uid=1001
 {% endif %}

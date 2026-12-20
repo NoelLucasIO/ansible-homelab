@@ -111,6 +111,13 @@ Claude Desktop: the same three, through `mcp-remote` as in [hcp-mcp](../hcp-mcp/
 - Grafana: dashboard **vsp1o-mcp: VSP One Object MCP servers** (latch state, up, changes, calls by
   tool and outcome, call time).
 - Upgrade: tag a new Utilities release, run **VSP1O MCP deploy** with that version.
+- Reading another S3 user's bucket (3.4.1 has no cross-user read): set `vsp1o_mcp_reader` to a name
+  (e.g. `cmt4`) in `site-vars.yml`, rerun `aap-setup.yml` and give that bucket owner's S3 keys at the
+  reader prompts (credential `homelab-vsp1o-mcp-reader`, type `VSP1O MCP reader`), then run
+  **VSP1O MCP deploy** (Utilities `vsp1o-mcp-v0.1.4` or later). The data server gets a second
+  cluster entry with those keys and an empty write allowlist, so every write tool refuses it;
+  Claude reaches it with `cluster="cmt4"`. Empty `vsp1o_mcp_reader` turns it off (remove the
+  `vsp1o-mcp-data-<name>-env` Podman secret by hand if you want it gone).
 - Remove: **VSP1O MCP remove** stops the servers and removes units, images, secrets, state volumes,
   scrape job and dashboard. The NPM proxy hosts, NIOS records and the Keycloak client and group stay.
 

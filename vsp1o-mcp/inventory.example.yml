@@ -15,6 +15,7 @@ all:
     vsp1o_mcp_src_version: CHANGE_ME         # Utilities tag or full commit SHA
     vsp1o_mcp_enabled: [admin, data, ops]
     vsp1o_mcp_write_allowlist: [mcp-scratch]
+    vsp1o_mcp_reader: ""                     # read-only identity for another S3 user's bucket, e.g. cmt4
     # The vsp1o-vm cluster (same values as its deploy)
     vsp1o_kvm_host: kvm.example.com
     vsp1o_disk_dir: /data/VSP1O

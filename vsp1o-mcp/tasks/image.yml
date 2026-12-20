@@ -69,6 +69,18 @@
   register: vsp1o_mcp_secrets
   no_log: true
 
+- name: Podman secret, the read-only identity's cluster file (data)
+  containers.podman.podman_secret:
+    name: "{{ vsp1o_mcp_name }}-data-{{ vsp1o_mcp_reader }}-env"
+    data: "{{ lookup('ansible.builtin.template', playbook_dir | dirname ~ '/templates/vsp1o.env.j2', template_vars={'p': 'reader'}) }}"
+    state: present
+  when: "'data' in vsp1o_mcp_enabled and vsp1o_mcp_reader | length > 0"
+  become: true
+  become_user: "{{ vsp1o_mcp_owner }}"
+  environment: "{{ vsp1o_mcp_user_env }}"
+  register: vsp1o_mcp_reader_secret
+  no_log: true
+
 - name: Podman secret, the platform key (ops)
   containers.podman.podman_secret:
     name: "{{ vsp1o_mcp_name }}-ops-platform-key"

@@ -39,6 +39,11 @@ vsp1o_vm_prefix: VSPO-N
 vsp1o_mcp_cluster: lab                     # the cluster's name in the tools (cluster="lab")
 vsp1o_mcp_lab: true                        # enables the ops profile's lab-only fixes
 vsp1o_mcp_write_allowlist: [mcp-scratch]   # data profile: buckets the server may change
+# Read-only identity (data profile). On 3.4.1 one S3 user can't read another user's bucket, so
+# naming one here gives the data server a second cluster entry with that bucket owner's keys
+# (credential homelab-vsp1o-mcp-reader: vsp1o_mcp_reader_s3_access_key/_secret_key) and an empty
+# write allowlist: every write tool refuses it. Tools pick it with cluster="<name>". "": off.
+vsp1o_mcp_reader: ""
 vsp1o_mcp_verify_tls: true
 # The host's CA bundle, mounted read-only into the containers: it must trust the CA that signed
 # the region certificate (the lab CA here).
