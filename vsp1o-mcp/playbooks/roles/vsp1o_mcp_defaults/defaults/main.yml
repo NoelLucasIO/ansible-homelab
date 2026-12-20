@@ -48,6 +48,9 @@ vsp1o_mcp_verify_tls: true
 # The host's CA bundle, mounted read-only into the containers: it must trust the CA that signed
 # the region certificate (the lab CA here).
 vsp1o_mcp_ca_bundle: /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem
+# hash_objects compare_file manifests (sha256sum format) for the data profile, mounted read-only
+# at /manifests. "" = <owner's home>/.local/share/vsp1o-mcp/manifests.
+vsp1o_mcp_manifest_dir: ""
 
 # --- Keycloak (admin profile) ----------------------------------------------------------
 # The deploy makes the confidential client, its group and the service account's membership, then

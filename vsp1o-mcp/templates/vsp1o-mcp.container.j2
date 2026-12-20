@@ -25,6 +25,11 @@ Environment=VSP1O_MCP_{{ reader | upper | replace('-', '_') }}_ENV=/run/secrets/
 # The auth latch (and, for ops, the pinned node host keys) survive restarts here.
 Environment=VSP1O_MCP_STATE_DIR=/var/lib/vsp1o-mcp
 Volume={{ vsp1o_mcp_name }}-{{ p.name }}-state:/var/lib/vsp1o-mcp:U
+{% if p.name == 'data' %}
+# hash_objects compare_file: sha256sum-format manifests, read-only.
+Environment=VSP1O_MCP_MANIFEST_DIR=/manifests
+Volume={{ vsp1o_mcp_manifest_dir or (vsp1o_mcp_home ~ '/.local/share/vsp1o-mcp/manifests') }}:/manifests:ro,Z
+{% endif %}
 {% if vsp1o_mcp_ca_bundle | length > 0 %}
 Volume={{ vsp1o_mcp_ca_bundle }}:/etc/vsp1o-mcp/ca.pem:ro
 {% endif %}

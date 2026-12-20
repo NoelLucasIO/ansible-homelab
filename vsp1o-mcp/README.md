@@ -121,6 +121,11 @@ Claude Desktop: the same three, through `mcp-remote` as in [hcp-mcp](../hcp-mcp/
 - Remove: **VSP1O MCP remove** stops the servers and removes units, images, secrets, state volumes,
   scrape job and dashboard. The NPM proxy hosts, NIOS records and the Keycloak client and group stay.
 
+**Manifests for `hash_objects compare_file`** (Utilities `vsp1o-mcp-v0.1.7` or later): the data
+server mounts `vsp1o_mcp_manifest_dir` (default `~/.local/share/vsp1o-mcp/manifests` of the owner)
+read-only at `/manifests`. Drop a `sha256sum`-format file there (`<sha256>  <key>` per line, keys as
+stored in the bucket) and pass its file name as `compare_file`.
+
 ## Files
 
 | Path | What |

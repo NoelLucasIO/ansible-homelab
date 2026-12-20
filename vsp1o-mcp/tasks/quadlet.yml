@@ -7,6 +7,17 @@
     group: "{{ vsp1o_mcp_owner }}"
     mode: "0755"
 
+- name: Manifest directory (hash_objects compare_file, data profile)
+  ansible.builtin.file:
+    path: "{{ vsp1o_mcp_manifests }}"
+    state: directory
+    owner: "{{ vsp1o_mcp_owner }}"
+    group: "{{ vsp1o_mcp_owner }}"
+    mode: "0750"
+  vars:
+    vsp1o_mcp_manifests: "{{ vsp1o_mcp_manifest_dir or (vsp1o_mcp_home ~ '/.local/share/vsp1o-mcp/manifests') }}"
+  when: vsp1o_mcp_profiles | selectattr('name', 'equalto', 'data') | list | length > 0
+
 - name: Container units
   ansible.builtin.template:
     src: "{{ playbook_dir | dirname }}/templates/vsp1o-mcp.container.j2"
