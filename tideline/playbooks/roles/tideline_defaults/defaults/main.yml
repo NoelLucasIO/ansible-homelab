@@ -107,6 +107,7 @@ tideline_policy:
 tideline_hold:
   - {source: container, container: postgres, why: Tideline's own database (and others'); upgrade by hand}
   - {host: "aap*", source: container, why: AAP restarting its own containers would kill the job}
+  - {source: winget, name: [Microsoft.Edge, Microsoft.EdgeWebView2Runtime], why: "updates itself (Edge Update); winget can't replace its installer"}
 # What apply.yml knows how to do: source -> advisory types ([] = all). An auto- or approve-tier
 # update outside this is planned as manual. patch/minor/major container updates are tag bumps:
 # every Quadlet with Image=<old ref> gets the new tag (major stays manual by the policy above).

@@ -111,7 +111,7 @@ night, and the **approve** tier once you approve it in AAP. Manual and hold are 
 | `auto` | dnf `security` / `bugfix` (not kernels); container same-tag `rebuild` | installed by the nightly *Tideline apply* workflow |
 | `approve` | everything from Windows (`windows`, `winget`); dnf `kernel*` / `kmod-*` (reboot); container `patch` / `minor` (newer tag) | installed after you approve the *Tideline approve* workflow (see *Approvals*) |
 | `manual` | `major` versions; anything no rule matches (AUR, pacman, appliances, ...) | report only |
-| `hold` | `tideline_hold`, checked before the policy: the `postgres` container, AAP's own containers | never touched |
+| `hold` | `tideline_hold`, checked before the policy: the `postgres` container, AAP's own containers, Edge and WebView2 on Windows (they update themselves) | never touched |
 
 A rule names any of `host`, `source`, `name`, `arch`, `type` (advisory type), `severity`,
 `container` (a container's name), `security` (true/false), as globs or lists of globs, plus
