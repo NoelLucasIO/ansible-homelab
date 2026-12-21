@@ -24,7 +24,10 @@ Order: a PBS file backup first (database dumps included), then dnf, then contain
  tag bump   (patch/minor, approved): every Quadlet file of that user with the line
             Image=<old ref> gets Image=<new ref>; the new image is pulled first, then
             daemon-reload, restart and the same health check. On failure the files are restored
-            and the units restart on the old image (rolled_back).
+            and the units restart on the old image (rolled_back). Edited Quadlets with no
+            container (one-shots such as database migrations, whose container is gone once they
+            exit) run first and must succeed. A bump is skipped when another Quadlet of that
+            user runs the same image at a different tag: the set is already out of step.
 Standard library only, Python 3.6+.
 """
 import fnmatch
@@ -259,6 +262,40 @@ def quadlet_files(user, ref):
     return found
 
 
+def other_tags(user, ref, new_ref):
+    """Quadlet files of this user whose Image= is the same repository as ref at another tag."""
+    repo = ref.rsplit(":", 1)[0]
+    line = re.compile(r"^Image=" + re.escape(repo) + r":(\S+)\s*$", re.M)
+    found = []
+    for d in quadlet_dirs(user):
+        for root, _, files in os.walk(d):
+            for f in files:
+                if f.endswith((".container", ".pod", ".kube", ".image")):
+                    try:
+                        with open(os.path.join(root, f)) as fh:
+                            tags = line.findall(fh.read())
+                    except OSError:
+                        continue
+                    found += ["%s (%s)" % (f, t) for t in tags if repo + ":" + t not in (ref, new_ref)]
+    return found
+
+
+def oneshot_units(user, files, units):
+    """Units of edited .container Quadlets that have no container now (one-shots that ran and
+    exited, e.g. a migrations init): they must run again on the new image, before the rest."""
+    out = []
+    for path, _ in files:
+        base = os.path.basename(path)
+        if base.endswith(".container"):
+            u = base[:-len(".container")] + ".service"
+            if u in units:
+                continue
+            _, typ, _ = run(systemctl(user, "show", "-p", "Type", "--value", u), timeout=30)
+            if typ.strip() == "oneshot":      # a stopped long-running service stays stopped
+                out.append(u)
+    return out
+
+
 def write_keep(path, text):
     """Rewrite in place: same inode, so owner, group and mode stay as they were."""
     with open(path, "r+") as fh:
@@ -280,6 +317,10 @@ def container_bump(a, cfg):
     files = quadlet_files(user, old_ref)
     if not files:
         return "skipped", "no Quadlet of %s has Image=%s; bump it by hand" % (user, old_ref), None
+    split = other_tags(user, old_ref, new_ref)
+    if split:
+        return "skipped", "out of step: %s also run this image at another tag; align them by hand " \
+               "or redeploy, then bump" % ", ".join(split), None
     old = image_id(user, old_ref)
     running = containers_of(user, old, old_ref) if old else []
     loose = [c["name"] for c in running if not c["unit"]]
@@ -287,18 +328,27 @@ def container_bump(a, cfg):
         return "skipped", "not started by systemd, left alone: " + ", ".join(loose), None
     units = sorted({c["unit"] for c in running})
     names = [c["name"] for c in running]      # Quadlet containers keep their names across restarts
+    first = oneshot_units(user, files, units)
     pin = {"from": old_ref, "to": new_ref}
     where = ", ".join(os.path.basename(p) for p, _ in files)
+    order = first + restart_targets(user, units)
     if cfg.get("dry_run"):
-        return "skipped", "dry run: would set Image=%s in %s and restart %s, and pin it in image_pins" % (
-            new_ref, where, ", ".join(restart_targets(user, units)) or "nothing (no container running)"), None
+        return "skipped", "dry run: would set Image=%s in %s and run %s, and pin it in image_pins" % (
+            new_ref, where, ", ".join(order) or "nothing (no container running)"), None
     rc, _, err = run(as_user(user, ["podman", "pull", "-q", new_ref]), timeout=1800)
     if rc != 0:
         return "failed", "pull %s: %s (nothing changed)" % (new_ref, tail(err, 300)), None
     for path, text in files:
         write_keep(path, re.sub(r"^Image=" + re.escape(old_ref) + r"(\s*)$", "Image=" + new_ref + r"\1", text, flags=re.M))
     run(systemctl(user, "daemon-reload"), timeout=120)
-    why = restart(user, units)
+    why, ran = "", []
+    for u in first:                           # a one-shot's restart returns when it has finished
+        rc, _, err = run(systemctl(user, "restart", u), timeout=3600)
+        if rc != 0:
+            why = "%s failed: %s" % (u, tail(err, 200))
+            break
+        ran.append(u)
+    why = why or restart(user, units)
     wait = int(cfg.get("health_timeout", 180))
     if why:
         ok, why2 = False, why
@@ -307,16 +357,19 @@ def container_bump(a, cfg):
     else:
         ok, why2 = True, ""
     if ok:
-        return "applied", "%s -> %s in %s; restarted %s" % (
-            old_ref, new_ref, where, ", ".join(restart_targets(user, units)) or "nothing"), pin
+        return "applied", "%s -> %s in %s; ran %s" % (old_ref, new_ref, where, ", ".join(order) or "nothing"), pin
     for path, text in files:
         write_keep(path, text)
     run(systemctl(user, "daemon-reload"), timeout=120)
     restart(user, units)
     back, why3 = healthy(user, units, names, wait) if units else (True, "")
     return ("rolled_back" if back else "failed",
-            "%s failed (%s); %s" % (new_ref, why2, "files restored, back on %s" % old_ref if back
-                                    else "files restored, but ROLLBACK ALSO FAILED: " + why3), None)
+            "%s failed (%s); %s%s" % (new_ref, why2, "files restored, back on %s" % old_ref if back
+                                      else "files restored, but ROLLBACK ALSO FAILED: " + why3,
+                                      "; %s already ran on the new image (a migration can't be undone: "
+                                      "restore the database backup if the old version won't start)"
+                                      % ", ".join(ran) if ran else ""),
+            None)
 
 
 def main():
