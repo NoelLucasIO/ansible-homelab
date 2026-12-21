@@ -158,5 +158,6 @@
         body:
           name: "{{ c2h_template }} weekly"
           rrule: "{{ c2h_schedule }}"
+          extra_data: {cfg2html_hosts: all}   # the survey answer; required on a surveyed template
           enabled: true
       changed_when: true
