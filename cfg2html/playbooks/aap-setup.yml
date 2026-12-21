@@ -17,7 +17,7 @@
     c2h_inventory: homelab
     c2h_machine_credential: homelab-ssh
     c2h_template: cfg2html collect
-    c2h_schedule: "DTSTART;TZID=America/New_York:20261227T032300 RRULE:FREQ=WEEKLY;BYDAY=SU"   # Sun 03:23
+    c2h_schedule: "DTSTART;TZID=America/New_York:20261227T032300 RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=SU"   # Sun 03:23
     aap_ee: homelab-ee-next              # execution environment name; blank = project/org default
     c2h_extra_vars:
       cfg2html_store_host: "{{ cfg2html_store_host }}"
