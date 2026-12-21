@@ -11,100 +11,125 @@
   gather_facts: true
   gather_subset: [min]
   vars:
-    cfg2html_version: "7.3.1"
+    # Tunables (cfg2html_version, cfg2html_timeout, cfg2html_journal_lines, cfg2html_store_dir,
+    # cfg2html_retention_days) use inline defaults rather than play vars, so inventory/group vars
+    # can override them per host.
+    c2h_version: "{{ cfg2html_version | default('7.3.1') }}"
     cfg2html_home: /opt/cfg2html
-    cfg2html_bin: "{{ cfg2html_home }}/cfg2html-{{ cfg2html_version }}/cfg2html"
+    cfg2html_bin: "{{ cfg2html_home }}/cfg2html-{{ c2h_version }}/cfg2html"
     cfg2html_run_dir: /var/tmp/cfg2html-run
     cfg2html_stamp: "{{ lookup('pipe', 'date +%Y%m%d-%H%M') }}"
     cfg2html_stage: "/tmp/cfg2html-{{ awx_job_id | default('local') }}"
-    cfg2html_timeout: 1800
   tasks:
     - name: Skip non-Linux hosts (OPNsense, Windows)
       ansible.builtin.meta: end_host
       when: ansible_facts['system'] != 'Linux'
 
-    - name: Create install dir
-      ansible.builtin.file:
-        path: "{{ cfg2html_home }}"
-        state: directory
-        mode: "0755"
+    # A host whose run fails is recorded, not dropped from the job, so the store play still runs
+    # (even when that host is the store host) and the last play fails the job listing it.
+    - name: Install cfg2html, run it and pull the report
+      block:
+        - name: Create install dir
+          ansible.builtin.file:
+            path: "{{ cfg2html_home }}"
+            state: directory
+            mode: "0755"
 
-    - name: Install pinned cfg2html release from upstream tarball
-      ansible.builtin.unarchive:
-        src: "https://github.com/cfg2html/cfg2html/archive/refs/tags/{{ cfg2html_version }}.tar.gz"
-        dest: "{{ cfg2html_home }}"
-        remote_src: true
-        creates: "{{ cfg2html_bin }}"
+        - name: Install pinned cfg2html release from upstream tarball
+          ansible.builtin.unarchive:
+            src: "https://github.com/cfg2html/cfg2html/archive/refs/tags/{{ c2h_version }}.tar.gz"
+            dest: "{{ cfg2html_home }}"
+            remote_src: true
+            creates: "{{ cfg2html_bin }}"
 
-    - name: Reset run dir
-      ansible.builtin.file:
-        path: "{{ cfg2html_run_dir }}"
-        state: "{{ item }}"
-        mode: "0700"
-      loop: [absent, directory]
+        # Upstream loads "journalctl -b -p 3" whole into a bash variable; on a host with a noisy
+        # journal (millions of lines) that spins at 100% CPU for hours. Keep the newest lines only.
+        - name: Cap the journal errors section
+          ansible.builtin.replace:
+            path: "{{ cfg2html_home }}/cfg2html-{{ c2h_version }}/linux/cfg2html-linux.sh"
+            regexp: '(journalctl -b -p 3 --no-pager 2>/dev/null)( \| tail -n \d+)?"'
+            replace: '\1 | tail -n {{ cfg2html_journal_lines | default(500) | int }}"'
 
-    # The upstream wrapper has no shebang on purpose (it re-execs per OS), so call it via bash:
-    # executed directly it fails with ENOEXEC (rc 8).
-    - name: Run cfg2html
-      ansible.builtin.command:
-        argv: ["/bin/bash", "{{ cfg2html_bin }}", "-o", "{{ cfg2html_run_dir }}", "-2", "{{ cfg2html_stamp }}"]
-      async: "{{ cfg2html_timeout }}"
-      poll: 15
-      changed_when: true
+        - name: Reset run dir
+          ansible.builtin.file:
+            path: "{{ cfg2html_run_dir }}"
+            state: "{{ item }}"
+            mode: "0700"
+          loop: [absent, directory]
 
-    - name: Find report files
-      ansible.builtin.find:
-        paths: "{{ cfg2html_run_dir }}"
-        file_type: file
-      register: cfg2html_files
+        # The upstream wrapper has no shebang on purpose (it re-execs per OS), so call it via bash:
+        # executed directly it fails with ENOEXEC (rc 8).
+        - name: Run cfg2html
+          ansible.builtin.command:
+            argv: ["/bin/bash", "{{ cfg2html_bin }}", "-o", "{{ cfg2html_run_dir }}", "-2", "{{ cfg2html_stamp }}"]
+          async: "{{ cfg2html_timeout | default(1800) }}"   # seconds; async kills cfg2html past this
+          poll: 15
+          changed_when: true
 
-    - name: Fail if no HTML report was produced
-      ansible.builtin.assert:
-        that: cfg2html_files.files | selectattr('path', 'search', '\.html$') | list | length > 0
-        fail_msg: "cfg2html produced no HTML report on {{ inventory_hostname }}"
-        quiet: true
+        - name: Find report files
+          ansible.builtin.find:
+            paths: "{{ cfg2html_run_dir }}"
+            file_type: file
+          register: cfg2html_files
 
-    - name: Pull reports to the controller
-      ansible.builtin.fetch:
-        src: "{{ item.path }}"
-        dest: "{{ cfg2html_stage }}/{{ inventory_hostname }}/"
-        flat: true
-      loop: "{{ cfg2html_files.files }}"
-      loop_control:
-        label: "{{ item.path | basename }}"
+        - name: Fail if no HTML report was produced
+          ansible.builtin.assert:
+            that: cfg2html_files.files | selectattr('path', 'search', '\.html$') | list | length > 0
+            fail_msg: "cfg2html produced no HTML report on {{ inventory_hostname }}"
+            quiet: true
 
-    - name: Remove run dir
-      ansible.builtin.file:
-        path: "{{ cfg2html_run_dir }}"
-        state: absent
+        - name: Pull reports to the controller
+          ansible.builtin.fetch:
+            src: "{{ item.path }}"
+            dest: "{{ cfg2html_stage }}/{{ inventory_hostname }}/"
+            flat: true
+          loop: "{{ cfg2html_files.files }}"
+          loop_control:
+            label: "{{ item.path | basename }}"
+
+        - name: Remove run dir
+          ansible.builtin.file:
+            path: "{{ cfg2html_run_dir }}"
+            state: absent
+      rescue:
+        - name: Record the failure
+          ansible.builtin.set_fact:
+            cfg2html_failed: "{{ ansible_failed_task.name }}: {{ ansible_failed_result.msg | default('failed') }}"
 
 - name: Store reports centrally
   hosts: "{{ cfg2html_store_host | default('cfg2html_store') }}"
   become: true
   gather_facts: false
   vars:
-    cfg2html_store_dir: /srv/cfg2html
+    c2h_store_dir: "{{ cfg2html_store_dir | default('/srv/cfg2html') }}"
     cfg2html_stage: "/tmp/cfg2html-{{ awx_job_id | default('local') }}"
-    cfg2html_retention_days: 365
   tasks:
     - name: Create the store (reports hold full system config detail)
       ansible.builtin.file:
-        path: "{{ cfg2html_store_dir }}"
+        path: "{{ c2h_store_dir }}"
         state: directory
         mode: "0750"
 
+    - name: Any reports collected?
+      ansible.builtin.stat:
+        path: "{{ cfg2html_stage }}"
+      delegate_to: localhost
+      become: false
+      register: cfg2html_staged
+
     - name: Copy reports into the store, one dir per host
+      when: cfg2html_staged.stat.exists
       ansible.builtin.copy:
         src: "{{ cfg2html_stage }}/"
-        dest: "{{ cfg2html_store_dir }}/"
+        dest: "{{ c2h_store_dir }}/"
         directory_mode: "0750"
         mode: "0640"
 
     - name: Find reports past retention
       ansible.builtin.find:
-        paths: "{{ cfg2html_store_dir }}"
+        paths: "{{ c2h_store_dir }}"
         recurse: true
-        age: "{{ cfg2html_retention_days }}d"
+        age: "{{ cfg2html_retention_days | default(365) }}d"
       register: cfg2html_old
 
     - name: Prune reports past retention
@@ -121,3 +146,15 @@
         state: absent
       delegate_to: localhost
       become: false
+
+- name: Report hosts whose collection failed
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Fail the job if any host failed
+      ansible.builtin.assert:
+        that: c2h_failed | length == 0
+        fail_msg: "cfg2html failed on {{ c2h_failed | join(', ') }} (reason in each host's \"Record the failure\" task)"
+        quiet: true
+      vars:
+        c2h_failed: "{{ hostvars | dict2items | selectattr('value.cfg2html_failed', 'defined') | map(attribute='key') | list }}"

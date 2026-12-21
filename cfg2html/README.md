@@ -17,6 +17,8 @@ config files, as one HTML report (plus a text copy) per host per run, stored cen
 | `cfg2html_store_host` | inventory host that keeps the reports |
 | `cfg2html_store_dir` | directory on it |
 | `cfg2html_retention_days` | optional, default 365 |
+| `cfg2html_journal_lines` | optional, default 500: newest lines kept in the "journal errors" section (upstream reads it all into bash, which stalls on a noisy journal) |
+| `cfg2html_timeout` | optional, default 1800 s per host |
 
 ## Use
 
