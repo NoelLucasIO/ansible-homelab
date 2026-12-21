@@ -2595,6 +2595,290 @@
       "title": "WAN packet loss",
       "type": "timeseries",
       "description": "Packet loss to each WAN gateway monitor, from OPNsense gateway monitoring."
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prom}"
+      },
+      "type": "timeseries",
+      "title": "Core switch throughput (10G)",
+      "id": 40,
+      "description": "Per-port traffic on the MikroTik core switch (in +, out \u2212), labelled by the port comment set on the switch.",
+      "gridPos": {
+        "h": 8,
+        "w": 14,
+        "x": 0,
+        "y": 44
+      },
+      "links": [
+        {
+          "title": "MikroTik Switch",
+          "url": "/d/mikrotik-switch?${__url_time_range}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bps",
+          "custom": {
+            "fillOpacity": 10,
+            "lineWidth": 1
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "refId": "A",
+          "legendFormat": "{{ifAlias}} in",
+          "expr": "8 * rate(ifHCInOctets{ifAlias!=\"\",ifName=~\"(ether|sfp-sfpplus|combo|qsfp)[0-9-]+\"}[$__rate_interval]) and on(instance) sysDescr{sysDescr=~\"RouterOS.*\"}"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "refId": "B",
+          "legendFormat": "{{ifAlias}} out",
+          "expr": "-8 * rate(ifHCOutOctets{ifAlias!=\"\",ifName=~\"(ether|sfp-sfpplus|combo|qsfp)[0-9-]+\"}[$__rate_interval]) and on(instance) sysDescr{sysDescr=~\"RouterOS.*\"}"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prom}"
+      },
+      "type": "stat",
+      "title": "Core switch links",
+      "id": 41,
+      "description": "Negotiated speed of each named port on the MikroTik core switch. Anything other than the expected speed means a renegotiation.",
+      "gridPos": {
+        "h": 4,
+        "w": 10,
+        "x": 14,
+        "y": 44
+      },
+      "links": [
+        {
+          "title": "MikroTik Switch",
+          "url": "/d/mikrotik-switch?${__url_time_range}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "down",
+                  "color": "red",
+                  "index": 0
+                },
+                "1000": {
+                  "text": "1G",
+                  "color": "blue",
+                  "index": 1
+                },
+                "2500": {
+                  "text": "2.5G",
+                  "color": "blue",
+                  "index": 2
+                },
+                "5000": {
+                  "text": "5G",
+                  "color": "yellow",
+                  "index": 3
+                },
+                "10000": {
+                  "text": "10G",
+                  "color": "green",
+                  "index": 4
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "vertical"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "refId": "A",
+          "legendFormat": "{{ifAlias}}",
+          "instant": true,
+          "expr": "max by (ifAlias) (ifHighSpeed{ifAlias!=\"\",ifName=~\"(ether|sfp-sfpplus|combo|qsfp)[0-9-]+\"} and on(instance) sysDescr{sysDescr=~\"RouterOS.*\"})"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prom}"
+      },
+      "type": "stat",
+      "title": "Switch temperature",
+      "id": 42,
+      "description": "MikroTik core switch chip temperature (fanless). Orange at 70 \u00b0C, red at 80 \u00b0C.",
+      "gridPos": {
+        "h": 4,
+        "w": 5,
+        "x": 14,
+        "y": 48
+      },
+      "links": [
+        {
+          "title": "MikroTik Switch",
+          "url": "/d/mikrotik-switch?${__url_time_range}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 70
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "refId": "A",
+          "expr": "max(mtxrGaugeValue{mtxrGaugeName=~\".*temperature.*\"})"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prom}"
+      },
+      "type": "stat",
+      "title": "Switch link flaps (24 h)",
+      "id": 43,
+      "description": "Link state changes on named ports of the MikroTik core switch in the last 24 hours.",
+      "gridPos": {
+        "h": 4,
+        "w": 5,
+        "x": 19,
+        "y": 48
+      },
+      "links": [
+        {
+          "title": "MikroTik Switch",
+          "url": "/d/mikrotik-switch?${__url_time_range}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "refId": "A",
+          "expr": "sum(changes(ifOperStatus{ifAlias!=\"\",ifName=~\"(ether|sfp-sfpplus|combo|qsfp)[0-9-]+\"}[24h]) and on(instance) sysDescr{sysDescr=~\"RouterOS.*\"}) or vector(0)"
+        }
+      ]
     }
   ],
   "refresh": "1m",

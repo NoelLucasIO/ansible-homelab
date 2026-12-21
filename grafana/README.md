@@ -6,7 +6,7 @@ directory; this project holds everything else and the shared pieces:
 
 | What | Where it lands (Grafana provisioning mount) |
 |---|---|
-| Lab dashboards, read-only (`allowUiUpdates: false`): Lab health (org home), Home Lab Overview/Logs, Podman, Node Exporter, Performance, Workstation Backup, Trilium, Frigate, NIOS DNS, DNS & DHCP, Juniper, Suricata DNS, OPNsense, netmon, Q-Feeds/CrowdSec, Keycloak, NPM Visitors | `dashboards/grafana-lab/<Folder>/*.json` (sub-folder = Grafana folder) |
+| Lab dashboards, read-only (`allowUiUpdates: false`): Lab health (org home), Home Lab Overview/Logs, Podman, Node Exporter, Performance, Workstation Backup, Trilium, Frigate, NIOS DNS, DNS & DHCP, Juniper, MikroTik Switch, Suricata DNS, OPNsense, netmon, Q-Feeds/CrowdSec, Keycloak, NPM Visitors | `dashboards/grafana-lab/<Folder>/*.json` (sub-folder = Grafana folder) |
 | **Prometheus** (uid `bg14884efuy9sd`, default) and **Loki** (uid `loki`) datasources; removes the old `Loki (netmon)` / `Loki (logs + traces)` | `datasources/grafana-lab.yaml` |
 | Q-Feeds "LAN device contacted a listed IP" alert rule | `alerting/qfeeds.yaml` |
 | Keycloak, Frigate and smartctl scrape jobs; drift and SMART alert rules | Prometheus `scrape.d/grafana-lab.yml`, `rules.d/grafana.yml` |
