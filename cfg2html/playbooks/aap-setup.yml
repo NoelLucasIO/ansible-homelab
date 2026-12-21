@@ -1,0 +1,162 @@
+---
+# Brings AAP in line with cfg2html (controller API, built-in modules only). Safe to rerun.
+#   * job template "cfg2html collect" on inventory "homelab" with credential "homelab-ssh",
+#     a survey for the hosts to report on (default all; non-Linux hosts are skipped)
+#   * the store settings (cfg2html_store_*) from site-vars.yml as the template's extra vars
+#   * a weekly schedule
+#   The API calls re-apply the same settings each run and report "changed".
+#
+#   ansible-playbook playbooks/aap-setup.yml -e @../hcp-vm/aap.local.yml -e @../site-vars.yml
+- name: AAP setup for cfg2html
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    aap_api: "{{ aap_url }}/api/controller/v2"
+    aap_project: ansible-homelab
+    c2h_inventory: homelab
+    c2h_machine_credential: homelab-ssh
+    c2h_template: cfg2html collect
+    c2h_schedule: "DTSTART;TZID=America/New_York:20261227T032300 RRULE:FREQ=WEEKLY;BYDAY=SU"   # Sun 03:23
+    aap_ee: homelab-ee-next              # execution environment name; blank = project/org default
+    c2h_extra_vars:
+      cfg2html_store_host: "{{ cfg2html_store_host }}"
+      cfg2html_store_dir: "{{ cfg2html_store_dir }}"
+      cfg2html_retention_days: "{{ cfg2html_retention_days | default(365) }}"
+  module_defaults:
+    ansible.builtin.uri:
+      headers: "{{ {'Authorization': 'Bearer ' ~ aap_token} if aap_token | default('') | length > 0 else omit }}"
+      user: "{{ omit if aap_token | default('') | length > 0 else aap_user }}"
+      password: "{{ omit if aap_token | default('') | length > 0 else aap_password }}"
+      force_basic_auth: "{{ aap_token | default('') | length == 0 }}"
+      validate_certs: "{{ aap_validate_certs | default(false) }}"
+      body_format: json
+      return_content: true
+      status_code: [200, 201, 202, 204]
+  tasks:
+    - name: Settings given
+      ansible.builtin.assert:
+        that:
+          - aap_url is defined
+          - aap_token | default('') | length > 0 or (aap_user is defined and aap_password is defined)
+          - cfg2html_store_host | default('') | length > 0
+          - cfg2html_store_dir | default('') | length > 0
+        fail_msg: >-
+          Pass -e @../hcp-vm/aap.local.yml -e @../site-vars.yml (aap_url and aap_token, or
+          aap_user/aap_password; cfg2html_store_host and cfg2html_store_dir).
+        quiet: true
+
+    - name: Project
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/projects/?name={{ aap_project | urlencode }}"
+      register: c2h_project
+      failed_when: c2h_project.json.count != 1
+
+    - name: Sync the project
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/projects/{{ c2h_project.json.results[0].id }}/update/"
+        method: POST
+      register: c2h_sync
+      changed_when: true
+
+    - name: Wait for the sync
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/project_updates/{{ c2h_sync.json.id }}/"
+      register: c2h_sync_job
+      until: c2h_sync_job.json.status in ['successful', 'failed', 'error', 'canceled']
+      retries: 60
+      delay: 5
+      failed_when: c2h_sync_job.json.status != 'successful'
+
+    - name: Inventory {{ c2h_inventory }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/inventories/?name={{ c2h_inventory | urlencode }}"
+      register: c2h_inv
+      failed_when: c2h_inv.json.count != 1
+
+    - name: Execution environment id
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/execution_environments/?name={{ aap_ee | urlencode }}"
+      register: aap_ee_q
+      when: aap_ee | length > 0
+
+    - name: Execution environment not found
+      ansible.builtin.debug:
+        msg: >-
+          No execution environment '{{ aap_ee }}'. A new template gets the project/organization
+          default; an existing one keeps the execution environment it already has.
+      when: aap_ee | length > 0 and aap_ee_q.json.count == 0
+
+    - name: Job template exists?
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/job_templates/?name={{ c2h_template | urlencode }}"
+      register: c2h_jt_q
+
+    # become stays off at template level: the plays set it.
+    - name: Create or update {{ c2h_template }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/job_templates/{{ (c2h_jt_q.json.results[0].id ~ '/') if c2h_jt_q.json.count else '' }}"
+        method: "{{ 'PATCH' if c2h_jt_q.json.count else 'POST' }}"
+        body: "{{ c2h_jt_body | combine({'execution_environment': aap_ee_q.json.results[0].id}
+                if aap_ee | length > 0 and aap_ee_q.json.count | default(0) > 0 else {}) }}"
+      vars:
+        c2h_jt_body:
+          name: "{{ c2h_template }}"
+          description: "cfg2html HTML/text config baseline of each Linux host, stored centrally"
+          job_type: run
+          project: "{{ c2h_project.json.results[0].id | int }}"
+          inventory: "{{ c2h_inv.json.results[0].id | int }}"
+          playbook: cfg2html/playbooks/cfg2html.yml
+          become_enabled: false
+          survey_enabled: true
+          extra_vars: "{{ c2h_extra_vars | to_nice_yaml }}"
+          timeout: 3600
+      register: c2h_jt
+      changed_when: true
+
+    - name: Survey
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/job_templates/{{ c2h_jt.json.id }}/survey_spec/"
+        method: POST
+        body:
+          name: ""
+          description: ""
+          spec:
+            - question_name: Hosts
+              question_description: Inventory pattern to report on; non-Linux hosts are skipped
+              variable: cfg2html_hosts
+              type: text
+              required: true
+              default: all
+      changed_when: true
+
+    - name: Credential {{ c2h_machine_credential }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/credentials/?name={{ c2h_machine_credential | urlencode }}"
+      register: c2h_cred
+      failed_when: c2h_cred.json.count != 1
+
+    - name: Attach {{ c2h_machine_credential }}
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/job_templates/{{ c2h_jt.json.id }}/credentials/"
+        method: POST
+        body: {id: "{{ c2h_cred.json.results[0].id }}"}
+        status_code: [204, 400]           # 400: already attached
+      changed_when: false
+
+    - name: Schedule exists?
+      ansible.builtin.uri:
+        url: "{{ aap_api }}/job_templates/{{ c2h_jt.json.id }}/schedules/?name={{ (c2h_template ~ ' weekly') | urlencode }}"
+      register: c2h_sched_q
+
+    - name: Weekly schedule
+      ansible.builtin.uri:
+        url: >-
+          {{ aap_api }}/{{ ('schedules/' ~ c2h_sched_q.json.results[0].id ~ '/') if c2h_sched_q.json.count
+             else ('job_templates/' ~ c2h_jt.json.id ~ '/schedules/') }}
+        method: "{{ 'PATCH' if c2h_sched_q.json.count else 'POST' }}"
+        body:
+          name: "{{ c2h_template }} weekly"
+          rrule: "{{ c2h_schedule }}"
+          enabled: true
+      changed_when: true
