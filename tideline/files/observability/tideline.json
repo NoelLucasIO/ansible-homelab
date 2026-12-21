@@ -9,7 +9,7 @@
     "lab"
   ],
   "timezone": "browser",
-  "schemaVersion": 39,
+  "schemaVersion": 42,
   "refresh": "15m",
   "time": {
     "from": "now-30d",
@@ -105,49 +105,24 @@
   },
   "panels": [
     {
-      "type": "stat",
-      "title": "Pending updates",
-      "description": "Open updates matching the filters above.",
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "tideline"
-          },
-          "format": "table",
-          "rawQuery": true,
-          "editorMode": "code",
-          "rawSql": "SELECT count(*) AS \"Pending\",\n  count(*) FILTER (WHERE u.security) AS \"Security\",\n  count(*) FILTER (WHERE u.security AND u.severity IN ('critical', 'high')) AS \"Critical / high\",\n  count(DISTINCT u.host) AS \"Systems with updates\"\nFROM tideline.updates u\nWHERE u.resolved_at IS NULL AND u.host IN (${host:sqlstring}) AND u.source IN (${source:sqlstring}) AND ('${scope}' = 'all' OR u.security) AND (${q:sqlstring} = '' OR u.name ILIKE '%' || ${q:sqlstring} || '%' OR coalesce(u.advisory_title, '') ILIKE '%' || ${q:sqlstring} || '%' OR coalesce(u.advisory_id, '') ILIKE '%' || ${q:sqlstring} || '%' OR array_to_string(u.cves, ' ') ILIKE '%' || ${q:sqlstring} || '%')"
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "value_and_name",
-        "orientation": "horizontal",
-        "justifyMode": "center"
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "tideline"
       },
+      "description": "Open updates matching the filters above.",
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
           "decimals": 0,
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
                 "color": "green",
-                "value": null
+                "value": 0
               }
             ]
-          }
+          },
+          "unit": "none"
         },
         "overrides": [
           {
@@ -163,7 +138,7 @@
                   "steps": [
                     {
                       "color": "green",
-                      "value": null
+                      "value": 0
                     },
                     {
                       "color": "blue",
@@ -187,7 +162,7 @@
                   "steps": [
                     {
                       "color": "green",
-                      "value": null
+                      "value": 0
                     },
                     {
                       "color": "blue",
@@ -211,7 +186,7 @@
                   "steps": [
                     {
                       "color": "green",
-                      "value": null
+                      "value": 0
                     },
                     {
                       "color": "orange",
@@ -235,7 +210,7 @@
                   "steps": [
                     {
                       "color": "green",
-                      "value": null
+                      "value": 0
                     },
                     {
                       "color": "red",
@@ -248,36 +223,19 @@
           }
         ]
       },
-      "id": 1,
       "gridPos": {
-        "x": 0,
-        "y": 0,
+        "h": 5,
         "w": 12,
-        "h": 5
+        "x": 0,
+        "y": 0
       },
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "tideline"
-      }
-    },
-    {
-      "type": "stat",
-      "title": "Health",
-      "description": "Stale: no complete collection in 30 hours. Errors: a source failed (its last known rows are kept).",
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "tideline"
-          },
-          "format": "table",
-          "rawQuery": true,
-          "editorMode": "code",
-          "rawSql": "SELECT\n  (SELECT count(*) FROM tideline.hosts WHERE reboot_required AND host IN (${host:sqlstring})) AS \"Reboot needed\",\n  (SELECT coalesce(max(extract(day FROM now() - u.first_seen)), 0)::int FROM tideline.updates u\n    WHERE u.resolved_at IS NULL AND u.security AND u.host IN (${host:sqlstring})) AS \"Oldest security update (days)\",\n  (SELECT count(*) FROM tideline.hosts WHERE (last_success IS NULL OR last_success < now() - interval '30 hours')\n    AND host IN (${host:sqlstring})) AS \"Stale systems\",\n  (SELECT count(*) FROM tideline.hosts WHERE jsonb_array_length(last_errors) > 0 AND host IN (${host:sqlstring})) AS \"With errors\"\n"
-        }
-      ],
+      "id": 1,
       "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "percentChangeColorMode": "standard",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -285,25 +243,46 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
-        "graphMode": "none",
+        "showPercentChange": false,
         "textMode": "value_and_name",
-        "orientation": "horizontal",
-        "justifyMode": "center"
+        "wideLayout": true
       },
+      "pluginVersion": "13.4.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "tideline"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) AS \"Pending\",\n  count(*) FILTER (WHERE u.security) AS \"Security\",\n  count(*) FILTER (WHERE u.security AND u.severity IN ('critical', 'high')) AS \"Critical / high\",\n  count(DISTINCT u.host) AS \"Systems with updates\"\nFROM tideline.updates u\nWHERE u.resolved_at IS NULL AND u.host IN (${host:sqlstring}) AND u.source IN (${source:sqlstring}) AND ('${scope}' = 'all' OR u.security) AND (${q:sqlstring} = '' OR u.name ILIKE '%' || ${q:sqlstring} || '%' OR coalesce(u.advisory_title, '') ILIKE '%' || ${q:sqlstring} || '%' OR coalesce(u.advisory_id, '') ILIKE '%' || ${q:sqlstring} || '%' OR array_to_string(u.cves, ' ') ILIKE '%' || ${q:sqlstring} || '%')",
+          "refId": "A"
+        }
+      ],
+      "title": "Pending updates",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "tideline"
+      },
+      "description": "Stale: no complete collection in 30 hours. Errors: a source failed (its last known rows are kept).",
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
           "decimals": 0,
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
                 "color": "green",
-                "value": null
+                "value": 0
               }
             ]
-          }
+          },
+          "unit": "none"
         },
         "overrides": [
           {
@@ -319,7 +298,7 @@
                   "steps": [
                     {
                       "color": "green",
-                      "value": null
+                      "value": 0
                     },
                     {
                       "color": "orange",
@@ -343,7 +322,7 @@
                   "steps": [
                     {
                       "color": "green",
-                      "value": null
+                      "value": 0
                     },
                     {
                       "color": "orange",
@@ -371,7 +350,7 @@
                   "steps": [
                     {
                       "color": "green",
-                      "value": null
+                      "value": 0
                     },
                     {
                       "color": "red",
@@ -395,7 +374,7 @@
                   "steps": [
                     {
                       "color": "green",
-                      "value": null
+                      "value": 0
                     },
                     {
                       "color": "orange",
@@ -408,51 +387,78 @@
           }
         ]
       },
-      "id": 2,
       "gridPos": {
-        "x": 12,
-        "y": 0,
+        "h": 5,
         "w": 12,
-        "h": 5
+        "x": 12,
+        "y": 0
       },
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "tideline"
-      }
-    },
-    {
-      "type": "table",
-      "title": "Systems",
-      "description": "One row per system. Reboot: running kernel or libraries older than what's installed.",
+      "id": 2,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "horizontal",
+        "percentChangeColorMode": "standard",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "value_and_name",
+        "wideLayout": true
+      },
+      "pluginVersion": "13.4.0",
       "targets": [
         {
-          "refId": "A",
           "datasource": {
             "type": "grafana-postgresql-datasource",
             "uid": "tideline"
           },
+          "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "editorMode": "code",
-          "rawSql": "SELECT h.host AS \"System\", h.kind AS \"Kind\", concat_ws(' ', h.os, h.os_version) AS \"OS\",\n  count(u.id) AS \"Pending\",\n  count(u.id) FILTER (WHERE u.security) AS \"Security\",\n  count(u.id) FILTER (WHERE u.security AND u.severity IN ('critical', 'high')) AS \"Crit/High\",\n  min(u.first_seen) AS \"Oldest pending\",\n  CASE WHEN h.reboot_required THEN 'yes' WHEN h.reboot_required IS NULL THEN '' ELSE 'no' END AS \"Reboot\",\n  h.kernel AS \"Kernel / build\",\n  array_to_string(h.managers, ', ') AS \"Checked\",\n  h.last_success AS \"Last success\",\n  (SELECT string_agg(e, ' | ') FROM jsonb_array_elements_text(h.last_errors) e) AS \"Errors\"\nFROM tideline.hosts h\nLEFT JOIN tideline.updates u ON u.host = h.host AND u.resolved_at IS NULL\nWHERE h.host IN (${host:sqlstring})\nGROUP BY h.host\nORDER BY \"Crit/High\" DESC, \"Security\" DESC, \"Pending\" DESC, h.host"
+          "rawSql": "SELECT\n  (SELECT count(*) FROM tideline.hosts WHERE reboot_required AND host IN (${host:sqlstring})) AS \"Reboot needed\",\n  (SELECT coalesce(max(extract(day FROM now() - u.first_seen)), 0)::int FROM tideline.updates u\n    WHERE u.resolved_at IS NULL AND u.security AND u.host IN (${host:sqlstring})) AS \"Oldest security update (days)\",\n  (SELECT count(*) FROM tideline.hosts WHERE (last_success IS NULL OR last_success < now() - interval '30 hours')\n    AND host IN (${host:sqlstring})) AS \"Stale systems\",\n  (SELECT count(*) FROM tideline.hosts WHERE jsonb_array_length(last_errors) > 0 AND host IN (${host:sqlstring})) AS \"With errors\"\n",
+          "refId": "A"
         }
       ],
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm",
-        "footer": {
-          "show": false
-        },
-        "sortBy": []
+      "title": "Health",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "tideline"
       },
+      "description": "One row per system. Reboot: running kernel or libraries older than what's installed.",
       "fieldConfig": {
         "defaults": {
           "custom": {
             "align": "auto",
-            "filterable": true,
             "cellOptions": {
               "type": "auto"
-            }
+            },
+            "filterable": true,
+            "footer": {
+              "reducers": []
+            },
+            "inspect": false
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
           }
         },
         "overrides": [
@@ -477,6 +483,10 @@
               {
                 "id": "unit",
                 "value": "dateTimeFromNow"
+              },
+              {
+                "id": "custom.width",
+                "value": 147
               }
             ]
           },
@@ -490,22 +500,26 @@
                 "id": "mappings",
                 "value": [
                   {
-                    "type": "value",
                     "options": {
                       "yes": {
                         "color": "orange",
                         "index": 0
                       }
-                    }
+                    },
+                    "type": "value"
                   }
                 ]
               },
               {
                 "id": "custom.cellOptions",
                 "value": {
-                  "type": "color-background",
-                  "mode": "basic"
+                  "mode": "basic",
+                  "type": "color-background"
                 }
+              },
+              {
+                "id": "custom.width",
+                "value": 102
               }
             ]
           },
@@ -528,7 +542,7 @@
                   "steps": [
                     {
                       "color": "text",
-                      "value": null
+                      "value": 0
                     },
                     {
                       "color": "red",
@@ -536,6 +550,10 @@
                     }
                   ]
                 }
+              },
+              {
+                "id": "custom.width",
+                "value": 100
               }
             ]
           },
@@ -558,7 +576,7 @@
                   "steps": [
                     {
                       "color": "text",
-                      "value": null
+                      "value": 0
                     },
                     {
                       "color": "orange",
@@ -566,6 +584,10 @@
                     }
                   ]
                 }
+              },
+              {
+                "id": "custom.width",
+                "value": 106
               }
             ]
           },
@@ -584,8 +606,8 @@
               {
                 "id": "color",
                 "value": {
-                  "mode": "fixed",
-                  "fixedColor": "orange"
+                  "fixedColor": "orange",
+                  "mode": "fixed"
                 }
               },
               {
@@ -593,54 +615,136 @@
                 "value": true
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Kind",
+              "scope": "series"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 106
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "OS",
+              "scope": "series"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 293
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Pending",
+              "scope": "series"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 96
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Kernel / build",
+              "scope": "series"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 215
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Checked",
+              "scope": "series"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 197
+              }
+            ]
           }
         ]
       },
-      "id": 3,
       "gridPos": {
-        "x": 0,
-        "y": 5,
+        "h": 8,
         "w": 24,
-        "h": 8
+        "x": 0,
+        "y": 5
       },
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "tideline"
-      }
-    },
-    {
-      "type": "table",
-      "title": "Planned",
-      "description": "What Tideline will do with each open update. auto: applied by the nightly \"Tideline apply\" workflow (PBS snapshot first). approve: Tideline plan launches a \"Tideline approve\" workflow; Status awaiting means it waits for you in AAP (approve to apply exactly these, deny to keep these versions manual). manual: report only. hold: on tideline_hold. Rules: tideline_policy / tideline_hold in AAP > Inventories > homelab > Variables.",
+      "id": 3,
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true,
+        "showRowNumbers": false,
+        "sortBy": [],
+        "zebraStriping": false
+      },
+      "pluginVersion": "13.4.0",
       "targets": [
         {
-          "refId": "A",
           "datasource": {
             "type": "grafana-postgresql-datasource",
             "uid": "tideline"
           },
+          "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "editorMode": "code",
-          "rawSql": "SELECT a.tier AS \"Tier\", a.status AS \"Status\", a.host AS \"System\", a.source AS \"Source\", a.name AS \"Package\",\n  a.from_version AS \"Installed\", a.to_version AS \"Available\", a.advisory_type AS \"Type\",\n  CASE WHEN a.security THEN coalesce(a.severity, 'unrated') END AS \"Severity\",\n  a.reason AS \"Why\", a.approval_job AS \"Approval job\", a.planned_at AS \"Planned\"\nFROM tideline.actions a\nWHERE a.status IN ('planned', 'awaiting')\n  AND a.host IN (${host:sqlstring}) AND a.source IN (${source:sqlstring})\nORDER BY array_position(ARRAY['auto','approve','manual','hold'], a.tier), a.status DESC, a.host, a.source, a.name\nLIMIT 2000"
+          "rawSql": "SELECT h.host AS \"System\", h.kind AS \"Kind\", concat_ws(' ', h.os, h.os_version) AS \"OS\",\n  count(u.id) AS \"Pending\",\n  count(u.id) FILTER (WHERE u.security) AS \"Security\",\n  count(u.id) FILTER (WHERE u.security AND u.severity IN ('critical', 'high')) AS \"Crit/High\",\n  min(u.first_seen) AS \"Oldest pending\",\n  CASE WHEN h.reboot_required THEN 'yes' WHEN h.reboot_required IS NULL THEN '' ELSE 'no' END AS \"Reboot\",\n  h.kernel AS \"Kernel / build\",\n  array_to_string(h.managers, ', ') AS \"Checked\",\n  h.last_success AS \"Last success\",\n  (SELECT string_agg(e, ' | ') FROM jsonb_array_elements_text(h.last_errors) e) AS \"Errors\"\nFROM tideline.hosts h\nLEFT JOIN tideline.updates u ON u.host = h.host AND u.resolved_at IS NULL\nWHERE h.host IN (${host:sqlstring})\nGROUP BY h.host\nORDER BY \"Crit/High\" DESC, \"Security\" DESC, \"Pending\" DESC, h.host",
+          "refId": "A"
         }
       ],
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm",
-        "footer": {
-          "show": false
-        },
-        "sortBy": []
+      "title": "Systems",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "tideline"
       },
+      "description": "What Tideline will do with each open update. auto: applied by the nightly \"Tideline apply\" workflow (PBS snapshot first). approve: Tideline plan launches a \"Tideline approve\" workflow; Status awaiting means it waits for you in AAP (approve to apply exactly these, deny to keep these versions manual). manual: report only. hold: on tideline_hold. Rules: tideline_policy / tideline_hold in AAP > Inventories > homelab > Variables.",
       "fieldConfig": {
         "defaults": {
           "custom": {
             "align": "auto",
-            "filterable": true,
             "cellOptions": {
               "type": "auto"
-            }
+            },
+            "filterable": true,
+            "footer": {
+              "reducers": []
+            },
+            "inspect": false
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
           }
         },
         "overrides": [
@@ -654,33 +758,33 @@
                 "id": "mappings",
                 "value": [
                   {
-                    "type": "value",
                     "options": {
-                      "auto": {
-                        "color": "green",
-                        "index": 0
-                      },
                       "approve": {
                         "color": "yellow",
                         "index": 1
                       },
-                      "manual": {
-                        "color": "blue",
-                        "index": 2
+                      "auto": {
+                        "color": "green",
+                        "index": 0
                       },
                       "hold": {
                         "color": "purple",
                         "index": 3
+                      },
+                      "manual": {
+                        "color": "blue",
+                        "index": 2
                       }
-                    }
+                    },
+                    "type": "value"
                   }
                 ]
               },
               {
                 "id": "custom.cellOptions",
                 "value": {
-                  "type": "color-background",
-                  "mode": "basic"
+                  "mode": "basic",
+                  "type": "color-background"
                 }
               },
               {
@@ -711,18 +815,18 @@
                 "id": "mappings",
                 "value": [
                   {
-                    "type": "value",
                     "options": {
-                      "planned": {
-                        "color": "text",
-                        "index": 0
-                      },
                       "awaiting": {
                         "color": "orange",
                         "index": 1,
                         "text": "awaiting approval"
+                      },
+                      "planned": {
+                        "color": "text",
+                        "index": 0
                       }
-                    }
+                    },
+                    "type": "value"
                   }
                 ]
               },
@@ -734,57 +838,170 @@
               },
               {
                 "id": "custom.width",
-                "value": 150
+                "value": 96
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "System",
+              "scope": "series"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 163
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Source",
+              "scope": "series"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 118
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Package",
+              "scope": "series"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 212
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Installed",
+              "scope": "series"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 162
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Available",
+              "scope": "series"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 163
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Why",
+              "scope": "series"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 235
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Severity",
+              "scope": "series"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 125
               }
             ]
           }
         ]
       },
       "gridPos": {
-        "x": 0,
-        "y": 13,
+        "h": 9,
         "w": 24,
-        "h": 9
+        "x": 0,
+        "y": 13
       },
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "tideline"
+      "id": 9,
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true,
+        "showRowNumbers": false,
+        "sortBy": [
+          {
+            "desc": false,
+            "displayName": "Tier"
+          }
+        ],
+        "zebraStriping": false
       },
-      "id": 9
-    },
-    {
-      "type": "table",
-      "title": "Apply log (in the time range)",
-      "description": "Every change Tideline made or tried. rolled_back: the new image didn't come up healthy and the old one runs again. denied / expired: an approval was denied (that version stays manual) or timed out (asked again). Undo a dnf transaction with the command in Detail.",
+      "pluginVersion": "13.4.0",
       "targets": [
         {
-          "refId": "A",
           "datasource": {
             "type": "grafana-postgresql-datasource",
             "uid": "tideline"
           },
+          "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "editorMode": "code",
-          "rawSql": "SELECT coalesce(a.finished_at, a.started_at) AS \"When\", a.status AS \"Outcome\", a.host AS \"System\",\n  a.source AS \"Source\", a.name AS \"Package\", a.from_version AS \"From\", a.to_version AS \"To\",\n  a.detail AS \"Detail\", a.apply_job AS \"AAP job\"\nFROM tideline.actions a\nWHERE a.status NOT IN ('planned', 'awaiting')\n  AND coalesce(a.finished_at, a.started_at) BETWEEN $__timeFrom() AND $__timeTo()\n  AND a.host IN (${host:sqlstring}) AND a.source IN (${source:sqlstring})\nORDER BY 1 DESC\nLIMIT 2000"
+          "rawSql": "SELECT a.tier AS \"Tier\", a.status AS \"Status\", a.host AS \"System\", a.source AS \"Source\", a.name AS \"Package\",\n  a.from_version AS \"Installed\", a.to_version AS \"Available\", a.advisory_type AS \"Type\",\n  CASE WHEN a.security THEN coalesce(a.severity, 'unrated') END AS \"Severity\",\n  a.reason AS \"Why\", a.approval_job AS \"Approval job\", a.planned_at AS \"Planned\"\nFROM tideline.actions a\nWHERE a.status IN ('planned', 'awaiting')\n  AND a.host IN (${host:sqlstring}) AND a.source IN (${source:sqlstring})\nORDER BY array_position(ARRAY['auto','approve','manual','hold'], a.tier), a.status DESC, a.host, a.source, a.name\nLIMIT 2000",
+          "refId": "A"
         }
       ],
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm",
-        "footer": {
-          "show": false
-        },
-        "sortBy": []
+      "title": "Planned",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "tideline"
       },
+      "description": "Every change Tideline made or tried. rolled_back: the new image didn't come up healthy and the old one runs again. denied / expired: an approval was denied (that version stays manual) or timed out (asked again). Undo a dnf transaction with the command in Detail.",
       "fieldConfig": {
         "defaults": {
           "custom": {
             "align": "auto",
-            "filterable": true,
             "cellOptions": {
               "type": "auto"
-            }
+            },
+            "filterable": true,
+            "footer": {
+              "reducers": []
+            },
+            "inspect": false
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
           }
         },
         "overrides": [
@@ -798,27 +1015,14 @@
                 "id": "mappings",
                 "value": [
                   {
-                    "type": "value",
                     "options": {
                       "applied": {
                         "color": "green",
                         "index": 0
                       },
-                      "rolled_back": {
+                      "awaiting": {
                         "color": "orange",
-                        "index": 1
-                      },
-                      "failed": {
-                        "color": "red",
-                        "index": 2
-                      },
-                      "skipped": {
-                        "color": "text",
-                        "index": 3
-                      },
-                      "running": {
-                        "color": "blue",
-                        "index": 4
+                        "index": 7
                       },
                       "denied": {
                         "color": "purple",
@@ -828,19 +1032,32 @@
                         "color": "text",
                         "index": 6
                       },
-                      "awaiting": {
+                      "failed": {
+                        "color": "red",
+                        "index": 2
+                      },
+                      "rolled_back": {
                         "color": "orange",
-                        "index": 7
+                        "index": 1
+                      },
+                      "running": {
+                        "color": "blue",
+                        "index": 4
+                      },
+                      "skipped": {
+                        "color": "text",
+                        "index": 3
                       }
-                    }
+                    },
+                    "type": "value"
                   }
                 ]
               },
               {
                 "id": "custom.cellOptions",
                 "value": {
-                  "type": "color-background",
-                  "mode": "basic"
+                  "mode": "basic",
+                  "type": "color-background"
                 }
               },
               {
@@ -864,50 +1081,67 @@
         ]
       },
       "gridPos": {
-        "x": 0,
-        "y": 22,
+        "h": 9,
         "w": 24,
-        "h": 9
+        "x": 0,
+        "y": 22
       },
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "tideline"
+      "id": 10,
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true,
+        "showRowNumbers": false,
+        "sortBy": [],
+        "zebraStriping": false
       },
-      "id": 10
-    },
-    {
-      "type": "table",
-      "title": "Pending updates",
-      "description": "Package links to its distro page; Advisory to the erratum, security advisory or release notes; Notes to the package's change history. Hover a cell and use Inspect to read long text.",
+      "pluginVersion": "13.4.0",
       "targets": [
         {
-          "refId": "A",
           "datasource": {
             "type": "grafana-postgresql-datasource",
             "uid": "tideline"
           },
+          "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "editorMode": "code",
-          "rawSql": "SELECT u.host AS \"System\", u.source AS \"Source\", u.name AS \"Package\",\n  u.installed_version AS \"Installed\", u.installed_at AS \"Installed on\", u.new_version AS \"Available\",\n  CASE WHEN u.security THEN coalesce(u.severity, 'unrated') END AS \"Severity\",\n  u.advisory_type AS \"Type\",\n  coalesce(u.advisory_id, CASE WHEN u.advisory_url IS NOT NULL THEN 'release notes' END) AS \"Advisory\",\n  coalesce(u.advisory_title, u.summary) AS \"Notes\",\n  u.first_seen AS \"Pending since\", u.repo AS \"Repo\",\n  u.advisory_url, u.package_url, u.changes_url\nFROM tideline.updates u\nWHERE u.resolved_at IS NULL AND u.host IN (${host:sqlstring}) AND u.source IN (${source:sqlstring}) AND ('${scope}' = 'all' OR u.security) AND (${q:sqlstring} = '' OR u.name ILIKE '%' || ${q:sqlstring} || '%' OR coalesce(u.advisory_title, '') ILIKE '%' || ${q:sqlstring} || '%' OR coalesce(u.advisory_id, '') ILIKE '%' || ${q:sqlstring} || '%' OR array_to_string(u.cves, ' ') ILIKE '%' || ${q:sqlstring} || '%')\nORDER BY CASE u.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE CASE WHEN u.security THEN 4 ELSE 5 END END, u.host, u.source, u.name\nLIMIT 5000"
+          "rawSql": "SELECT coalesce(a.finished_at, a.started_at) AS \"When\", a.status AS \"Outcome\", a.host AS \"System\",\n  a.source AS \"Source\", a.name AS \"Package\", a.from_version AS \"From\", a.to_version AS \"To\",\n  a.detail AS \"Detail\", a.apply_job AS \"AAP job\"\nFROM tideline.actions a\nWHERE a.status NOT IN ('planned', 'awaiting')\n  AND coalesce(a.finished_at, a.started_at) BETWEEN $__timeFrom() AND $__timeTo()\n  AND a.host IN (${host:sqlstring}) AND a.source IN (${source:sqlstring})\nORDER BY 1 DESC\nLIMIT 2000",
+          "refId": "A"
         }
       ],
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm",
-        "footer": {
-          "show": false
-        },
-        "sortBy": []
+      "title": "Apply log (in the time range)",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "tideline"
       },
+      "description": "Package links to its distro page; Advisory to the erratum, security advisory or release notes; Notes to the package's change history. Hover a cell and use Inspect to read long text.",
       "fieldConfig": {
         "defaults": {
           "custom": {
             "align": "auto",
-            "filterable": true,
             "cellOptions": {
               "type": "auto"
-            }
+            },
+            "filterable": true,
+            "footer": {
+              "reducers": []
+            },
+            "inspect": false
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
           }
         },
         "overrides": [
@@ -921,7 +1155,6 @@
                 "id": "mappings",
                 "value": [
                   {
-                    "type": "value",
                     "options": {
                       "critical": {
                         "color": "dark-red",
@@ -931,27 +1164,28 @@
                         "color": "orange",
                         "index": 1
                       },
-                      "medium": {
-                        "color": "yellow",
-                        "index": 2
-                      },
                       "low": {
                         "color": "blue",
                         "index": 3
+                      },
+                      "medium": {
+                        "color": "yellow",
+                        "index": 2
                       },
                       "unrated": {
                         "color": "purple",
                         "index": 4
                       }
-                    }
+                    },
+                    "type": "value"
                   }
                 ]
               },
               {
                 "id": "custom.cellOptions",
                 "value": {
-                  "type": "color-background",
-                  "mode": "basic"
+                  "mode": "basic",
+                  "type": "color-background"
                 }
               }
             ]
@@ -966,9 +1200,9 @@
                 "id": "links",
                 "value": [
                   {
+                    "targetBlank": true,
                     "title": "Package page",
-                    "url": "${__data.fields.package_url}",
-                    "targetBlank": true
+                    "url": "${__data.fields.package_url}"
                   }
                 ]
               }
@@ -984,9 +1218,9 @@
                 "id": "links",
                 "value": [
                   {
+                    "targetBlank": true,
                     "title": "Advisory / release notes",
-                    "url": "${__data.fields.advisory_url}",
-                    "targetBlank": true
+                    "url": "${__data.fields.advisory_url}"
                   }
                 ]
               }
@@ -1002,9 +1236,9 @@
                 "id": "links",
                 "value": [
                   {
+                    "targetBlank": true,
                     "title": "Changes",
-                    "url": "${__data.fields.changes_url}",
-                    "targetBlank": true
+                    "url": "${__data.fields.changes_url}"
                   }
                 ]
               }
@@ -1043,9 +1277,12 @@
               {
                 "id": "custom.cellOptions",
                 "value": {
-                  "type": "auto",
-                  "wrapText": true
+                  "type": "auto"
                 }
+              },
+              {
+                "id": "custom.wrapText",
+                "value": true
               },
               {
                 "id": "custom.inspect",
@@ -1064,7 +1301,7 @@
             },
             "properties": [
               {
-                "id": "custom.hidden",
+                "id": "custom.hideFrom.viz",
                 "value": true
               }
             ]
@@ -1076,7 +1313,7 @@
             },
             "properties": [
               {
-                "id": "custom.hidden",
+                "id": "custom.hideFrom.viz",
                 "value": true
               }
             ]
@@ -1088,58 +1325,75 @@
             },
             "properties": [
               {
-                "id": "custom.hidden",
+                "id": "custom.hideFrom.viz",
                 "value": true
               }
             ]
           }
         ]
       },
-      "id": 4,
       "gridPos": {
-        "x": 0,
-        "y": 31,
+        "h": 15,
         "w": 24,
-        "h": 15
+        "x": 0,
+        "y": 31
       },
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "tideline"
-      }
-    },
-    {
-      "type": "table",
-      "title": "Advisories and release notes",
-      "description": "One row per advisory (Fedora/RHEL errata, Arch AVGs), Debian changelog entry or upstream release. Description is the advisory's own text.",
+      "id": 4,
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true,
+        "showRowNumbers": false,
+        "sortBy": [],
+        "zebraStriping": false
+      },
+      "pluginVersion": "13.4.0",
       "targets": [
         {
-          "refId": "A",
           "datasource": {
             "type": "grafana-postgresql-datasource",
             "uid": "tideline"
           },
+          "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "editorMode": "code",
-          "rawSql": "SELECT coalesce(u.advisory_id, u.name) AS \"Advisory\",\n  (array_agg(u.advisory_type ORDER BY CASE u.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE CASE WHEN u.security THEN 4 ELSE 5 END END))[1] AS \"Type\",\n  (array_agg(CASE WHEN u.security THEN coalesce(u.severity, 'unrated') END ORDER BY CASE u.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE CASE WHEN u.security THEN 4 ELSE 5 END END))[1] AS \"Severity\",\n  max(u.advisory_title) AS \"Title\",\n  string_agg(DISTINCT u.host, ', ') AS \"Systems\",\n  count(DISTINCT u.name) AS \"Packages\",\n  max(u.advisory_issued) AS \"Issued\",\n  string_agg(DISTINCT c.cve, ' ') AS \"CVEs\",\n  max(u.advisory_text) AS \"Description\",\n  max(u.advisory_url) AS advisory_url\nFROM tideline.updates u\nLEFT JOIN LATERAL unnest(u.cves) AS c(cve) ON true\nWHERE u.resolved_at IS NULL AND u.host IN (${host:sqlstring}) AND u.source IN (${source:sqlstring}) AND ('${scope}' = 'all' OR u.security) AND (${q:sqlstring} = '' OR u.name ILIKE '%' || ${q:sqlstring} || '%' OR coalesce(u.advisory_title, '') ILIKE '%' || ${q:sqlstring} || '%' OR coalesce(u.advisory_id, '') ILIKE '%' || ${q:sqlstring} || '%' OR array_to_string(u.cves, ' ') ILIKE '%' || ${q:sqlstring} || '%') AND (u.advisory_id IS NOT NULL OR u.advisory_text IS NOT NULL)\nGROUP BY coalesce(u.advisory_id, u.name)\nORDER BY min(CASE u.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE CASE WHEN u.security THEN 4 ELSE 5 END END), max(u.advisory_issued) DESC NULLS LAST\nLIMIT 2000"
+          "rawSql": "SELECT u.host AS \"System\", u.source AS \"Source\", u.name AS \"Package\",\n  u.installed_version AS \"Installed\", u.installed_at AS \"Installed on\", u.new_version AS \"Available\",\n  CASE WHEN u.security THEN coalesce(u.severity, 'unrated') END AS \"Severity\",\n  u.advisory_type AS \"Type\",\n  coalesce(u.advisory_id, CASE WHEN u.advisory_url IS NOT NULL THEN 'release notes' END) AS \"Advisory\",\n  coalesce(u.advisory_title, u.summary) AS \"Notes\",\n  u.first_seen AS \"Pending since\", u.repo AS \"Repo\",\n  u.advisory_url, u.package_url, u.changes_url\nFROM tideline.updates u\nWHERE u.resolved_at IS NULL AND u.host IN (${host:sqlstring}) AND u.source IN (${source:sqlstring}) AND ('${scope}' = 'all' OR u.security) AND (${q:sqlstring} = '' OR u.name ILIKE '%' || ${q:sqlstring} || '%' OR coalesce(u.advisory_title, '') ILIKE '%' || ${q:sqlstring} || '%' OR coalesce(u.advisory_id, '') ILIKE '%' || ${q:sqlstring} || '%' OR array_to_string(u.cves, ' ') ILIKE '%' || ${q:sqlstring} || '%')\nORDER BY CASE u.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE CASE WHEN u.security THEN 4 ELSE 5 END END, u.host, u.source, u.name\nLIMIT 5000",
+          "refId": "A"
         }
       ],
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm",
-        "footer": {
-          "show": false
-        },
-        "sortBy": []
+      "title": "Pending updates",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "tideline"
       },
+      "description": "One row per advisory (Fedora/RHEL errata, Arch AVGs), Debian changelog entry or upstream release. Description is the advisory's own text.",
       "fieldConfig": {
         "defaults": {
           "custom": {
             "align": "auto",
-            "filterable": true,
             "cellOptions": {
               "type": "auto"
-            }
+            },
+            "filterable": true,
+            "footer": {
+              "reducers": []
+            },
+            "inspect": false
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
           }
         },
         "overrides": [
@@ -1153,7 +1407,6 @@
                 "id": "mappings",
                 "value": [
                   {
-                    "type": "value",
                     "options": {
                       "critical": {
                         "color": "dark-red",
@@ -1163,27 +1416,28 @@
                         "color": "orange",
                         "index": 1
                       },
-                      "medium": {
-                        "color": "yellow",
-                        "index": 2
-                      },
                       "low": {
                         "color": "blue",
                         "index": 3
+                      },
+                      "medium": {
+                        "color": "yellow",
+                        "index": 2
                       },
                       "unrated": {
                         "color": "purple",
                         "index": 4
                       }
-                    }
+                    },
+                    "type": "value"
                   }
                 ]
               },
               {
                 "id": "custom.cellOptions",
                 "value": {
-                  "type": "color-background",
-                  "mode": "basic"
+                  "mode": "basic",
+                  "type": "color-background"
                 }
               }
             ]
@@ -1198,9 +1452,9 @@
                 "id": "links",
                 "value": [
                   {
+                    "targetBlank": true,
                     "title": "Open advisory / release notes",
-                    "url": "${__data.fields.advisory_url}",
-                    "targetBlank": true
+                    "url": "${__data.fields.advisory_url}"
                   }
                 ]
               }
@@ -1227,9 +1481,12 @@
               {
                 "id": "custom.cellOptions",
                 "value": {
-                  "type": "auto",
-                  "wrapText": true
+                  "type": "auto"
                 }
+              },
+              {
+                "id": "custom.wrapText",
+                "value": true
               },
               {
                 "id": "custom.inspect",
@@ -1250,9 +1507,12 @@
               {
                 "id": "custom.cellOptions",
                 "value": {
-                  "type": "auto",
-                  "wrapText": true
+                  "type": "auto"
                 }
+              },
+              {
+                "id": "custom.wrapText",
+                "value": true
               },
               {
                 "id": "custom.inspect",
@@ -1273,9 +1533,12 @@
               {
                 "id": "custom.cellOptions",
                 "value": {
-                  "type": "auto",
-                  "wrapText": true
+                  "type": "auto"
                 }
+              },
+              {
+                "id": "custom.wrapText",
+                "value": true
               },
               {
                 "id": "custom.inspect",
@@ -1294,58 +1557,75 @@
             },
             "properties": [
               {
-                "id": "custom.hidden",
+                "id": "custom.hideFrom.viz",
                 "value": true
               }
             ]
           }
         ]
       },
-      "id": 5,
       "gridPos": {
-        "x": 0,
-        "y": 46,
+        "h": 14,
         "w": 24,
-        "h": 14
+        "x": 0,
+        "y": 46
       },
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "tideline"
-      }
-    },
-    {
-      "type": "table",
-      "title": "Appliances",
-      "description": "From the tideline_appliances catalog you edit (AAP inventory variables). From = live when a probe read the running version, manual otherwise.",
+      "id": 5,
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true,
+        "showRowNumbers": false,
+        "sortBy": [],
+        "zebraStriping": false
+      },
+      "pluginVersion": "13.4.0",
       "targets": [
         {
-          "refId": "A",
           "datasource": {
             "type": "grafana-postgresql-datasource",
             "uid": "tideline"
           },
+          "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "editorMode": "code",
-          "rawSql": "SELECT name AS \"Appliance\", product AS \"Product\", vendor AS \"Vendor\",\n  installed_version AS \"Installed\", installed_source AS \"From\", installed_on AS \"Installed on\",\n  latest_version AS \"Latest\", latest_released AS \"Released\",\n  CASE WHEN update_available THEN 'update available' WHEN NOT update_available THEN 'current' ELSE 'unknown' END AS \"Status\",\n  notes AS \"Notes\", probe_error AS \"Probe error\", checked_at AS \"Checked\",\n  release_notes_url, download_url\nFROM tideline.appliances\nORDER BY update_available DESC NULLS LAST, name"
+          "rawSql": "SELECT coalesce(u.advisory_id, u.name) AS \"Advisory\",\n  (array_agg(u.advisory_type ORDER BY CASE u.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE CASE WHEN u.security THEN 4 ELSE 5 END END))[1] AS \"Type\",\n  (array_agg(CASE WHEN u.security THEN coalesce(u.severity, 'unrated') END ORDER BY CASE u.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE CASE WHEN u.security THEN 4 ELSE 5 END END))[1] AS \"Severity\",\n  max(u.advisory_title) AS \"Title\",\n  string_agg(DISTINCT u.host, ', ') AS \"Systems\",\n  count(DISTINCT u.name) AS \"Packages\",\n  max(u.advisory_issued) AS \"Issued\",\n  string_agg(DISTINCT c.cve, ' ') AS \"CVEs\",\n  max(u.advisory_text) AS \"Description\",\n  max(u.advisory_url) AS advisory_url\nFROM tideline.updates u\nLEFT JOIN LATERAL unnest(u.cves) AS c(cve) ON true\nWHERE u.resolved_at IS NULL AND u.host IN (${host:sqlstring}) AND u.source IN (${source:sqlstring}) AND ('${scope}' = 'all' OR u.security) AND (${q:sqlstring} = '' OR u.name ILIKE '%' || ${q:sqlstring} || '%' OR coalesce(u.advisory_title, '') ILIKE '%' || ${q:sqlstring} || '%' OR coalesce(u.advisory_id, '') ILIKE '%' || ${q:sqlstring} || '%' OR array_to_string(u.cves, ' ') ILIKE '%' || ${q:sqlstring} || '%') AND (u.advisory_id IS NOT NULL OR u.advisory_text IS NOT NULL)\nGROUP BY coalesce(u.advisory_id, u.name)\nORDER BY min(CASE u.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE CASE WHEN u.security THEN 4 ELSE 5 END END), max(u.advisory_issued) DESC NULLS LAST\nLIMIT 2000",
+          "refId": "A"
         }
       ],
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm",
-        "footer": {
-          "show": false
-        },
-        "sortBy": []
+      "title": "Advisories and release notes",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "tideline"
       },
+      "description": "From the tideline_appliances catalog you edit (AAP inventory variables). From = live when a probe read the running version, manual otherwise.",
       "fieldConfig": {
         "defaults": {
           "custom": {
             "align": "auto",
-            "filterable": true,
             "cellOptions": {
               "type": "auto"
-            }
+            },
+            "filterable": true,
+            "footer": {
+              "reducers": []
+            },
+            "inspect": false
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
           }
         },
         "overrides": [
@@ -1359,12 +1639,7 @@
                 "id": "mappings",
                 "value": [
                   {
-                    "type": "value",
                     "options": {
-                      "update available": {
-                        "color": "orange",
-                        "index": 0
-                      },
                       "current": {
                         "color": "green",
                         "index": 1
@@ -1372,16 +1647,21 @@
                       "unknown": {
                         "color": "purple",
                         "index": 2
+                      },
+                      "update available": {
+                        "color": "orange",
+                        "index": 0
                       }
-                    }
+                    },
+                    "type": "value"
                   }
                 ]
               },
               {
                 "id": "custom.cellOptions",
                 "value": {
-                  "type": "color-background",
-                  "mode": "basic"
+                  "mode": "basic",
+                  "type": "color-background"
                 }
               }
             ]
@@ -1396,9 +1676,9 @@
                 "id": "links",
                 "value": [
                   {
+                    "targetBlank": true,
                     "title": "Release notes",
-                    "url": "${__data.fields.release_notes_url}",
-                    "targetBlank": true
+                    "url": "${__data.fields.release_notes_url}"
                   }
                 ]
               }
@@ -1414,9 +1694,9 @@
                 "id": "links",
                 "value": [
                   {
+                    "targetBlank": true,
                     "title": "Downloads",
-                    "url": "${__data.fields.download_url}",
-                    "targetBlank": true
+                    "url": "${__data.fields.download_url}"
                   }
                 ]
               }
@@ -1467,9 +1747,12 @@
               {
                 "id": "custom.cellOptions",
                 "value": {
-                  "type": "auto",
-                  "wrapText": true
+                  "type": "auto"
                 }
+              },
+              {
+                "id": "custom.wrapText",
+                "value": true
               },
               {
                 "id": "custom.inspect",
@@ -1490,9 +1773,12 @@
               {
                 "id": "custom.cellOptions",
                 "value": {
-                  "type": "auto",
-                  "wrapText": true
+                  "type": "auto"
                 }
+              },
+              {
+                "id": "custom.wrapText",
+                "value": true
               },
               {
                 "id": "custom.inspect",
@@ -1511,7 +1797,7 @@
             },
             "properties": [
               {
-                "id": "custom.hidden",
+                "id": "custom.hideFrom.viz",
                 "value": true
               }
             ]
@@ -1523,117 +1809,177 @@
             },
             "properties": [
               {
-                "id": "custom.hidden",
+                "id": "custom.hideFrom.viz",
                 "value": true
               }
             ]
           }
         ]
       },
-      "id": 6,
       "gridPos": {
-        "x": 0,
-        "y": 60,
+        "h": 8,
         "w": 24,
-        "h": 8
+        "x": 0,
+        "y": 60
       },
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "tideline"
-      }
-    },
-    {
-      "type": "timeseries",
-      "title": "Pending updates over time",
-      "description": "Open updates at each point, from Tideline's history (starts when Tideline first ran).",
+      "id": 6,
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true,
+        "showRowNumbers": false,
+        "sortBy": [],
+        "zebraStriping": false
+      },
+      "pluginVersion": "13.4.0",
       "targets": [
         {
-          "refId": "A",
           "datasource": {
             "type": "grafana-postgresql-datasource",
             "uid": "tideline"
           },
-          "format": "time_series",
-          "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT d AS time, u.host AS metric, count(*) AS value\nFROM (SELECT generate_series(date_trunc('hour', $__timeFrom()::timestamptz), least($__timeTo()::timestamptz, now()), interval '6 hours')\n      UNION SELECT least($__timeTo()::timestamptz, now())) AS s(d)\nJOIN tideline.updates u ON u.first_seen <= d AND (u.resolved_at IS NULL OR u.resolved_at > d)\nWHERE u.host IN (${host:sqlstring}) AND u.source IN (${source:sqlstring}) AND ('${scope}' = 'all' OR u.security)\nGROUP BY 1, 2\nORDER BY 1"
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT name AS \"Appliance\", product AS \"Product\", vendor AS \"Vendor\",\n  installed_version AS \"Installed\", installed_source AS \"From\", installed_on AS \"Installed on\",\n  latest_version AS \"Latest\", latest_released AS \"Released\",\n  CASE WHEN update_available THEN 'update available' WHEN NOT update_available THEN 'current' ELSE 'unknown' END AS \"Status\",\n  notes AS \"Notes\", probe_error AS \"Probe error\", checked_at AS \"Checked\",\n  release_notes_url, download_url\nFROM tideline.appliances\nORDER BY update_available DESC NULLS LAST, name",
+          "refId": "A"
         }
       ],
+      "title": "Appliances",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "tideline"
+      },
+      "description": "Open updates at each point, from Tideline's history (starts when Tideline first ran).",
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
           "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
             "drawStyle": "line",
-            "lineInterpolation": "stepAfter",
             "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "stepAfter",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
             "stacking": {
-              "mode": "normal",
-              "group": "A"
+              "group": "A",
+              "mode": "normal"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
             }
           },
-          "unit": "none",
-          "decimals": 0
-        },
-        "overrides": []
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "none"
+        }
       },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 68
+      },
+      "id": 7,
       "options": {
         "legend": {
-          "displayMode": "table",
-          "placement": "right",
           "calcs": [
             "lastNotNull",
             "max"
-          ]
+          ],
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true
         },
         "tooltip": {
+          "hideZeros": false,
           "mode": "multi",
           "sort": "desc"
         }
       },
-      "id": 7,
-      "gridPos": {
-        "x": 0,
-        "y": 68,
-        "w": 24,
-        "h": 8
-      },
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "tideline"
-      }
-    },
-    {
-      "type": "table",
-      "title": "Applied or withdrawn (in the time range)",
-      "description": "Updates a later run no longer offered: almost always because they were installed.",
+      "pluginVersion": "13.4.0",
       "targets": [
         {
-          "refId": "A",
           "datasource": {
             "type": "grafana-postgresql-datasource",
             "uid": "tideline"
           },
-          "format": "table",
-          "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT u.resolved_at AS \"Resolved\", u.host AS \"System\", u.source AS \"Source\",\n  u.name AS \"Package\", u.installed_version AS \"From\", u.new_version AS \"To\",\n  CASE WHEN u.security THEN coalesce(u.severity, 'unrated') END AS \"Severity\",\n  u.advisory_id AS \"Advisory\", u.first_seen AS \"First seen\", u.advisory_url\nFROM tideline.updates u\nWHERE u.resolved_at BETWEEN $__timeFrom() AND $__timeTo()\n  AND u.host IN (${host:sqlstring}) AND u.source IN (${source:sqlstring})\nORDER BY u.resolved_at DESC\nLIMIT 2000"
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT d AS time, u.host AS metric, count(*) AS value\nFROM (SELECT generate_series(date_trunc('hour', $__timeFrom()::timestamptz), least($__timeTo()::timestamptz, now()), interval '6 hours')\n      UNION SELECT least($__timeTo()::timestamptz, now())) AS s(d)\nJOIN tideline.updates u ON u.first_seen <= d AND (u.resolved_at IS NULL OR u.resolved_at > d)\nWHERE u.host IN (${host:sqlstring}) AND u.source IN (${source:sqlstring}) AND ('${scope}' = 'all' OR u.security)\nGROUP BY 1, 2\nORDER BY 1",
+          "refId": "A"
         }
       ],
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm",
-        "footer": {
-          "show": false
-        },
-        "sortBy": []
+      "title": "Pending updates over time",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "tideline"
       },
+      "description": "Updates a later run no longer offered: almost always because they were installed.",
       "fieldConfig": {
         "defaults": {
           "custom": {
             "align": "auto",
-            "filterable": true,
             "cellOptions": {
               "type": "auto"
-            }
+            },
+            "filterable": true,
+            "footer": {
+              "reducers": []
+            },
+            "inspect": false
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
           }
         },
         "overrides": [
@@ -1647,7 +1993,6 @@
                 "id": "mappings",
                 "value": [
                   {
-                    "type": "value",
                     "options": {
                       "critical": {
                         "color": "dark-red",
@@ -1657,27 +2002,28 @@
                         "color": "orange",
                         "index": 1
                       },
-                      "medium": {
-                        "color": "yellow",
-                        "index": 2
-                      },
                       "low": {
                         "color": "blue",
                         "index": 3
+                      },
+                      "medium": {
+                        "color": "yellow",
+                        "index": 2
                       },
                       "unrated": {
                         "color": "purple",
                         "index": 4
                       }
-                    }
+                    },
+                    "type": "value"
                   }
                 ]
               },
               {
                 "id": "custom.cellOptions",
                 "value": {
-                  "type": "color-background",
-                  "mode": "basic"
+                  "mode": "basic",
+                  "type": "color-background"
                 }
               }
             ]
@@ -1692,9 +2038,9 @@
                 "id": "links",
                 "value": [
                   {
+                    "targetBlank": true,
                     "title": "Advisory",
-                    "url": "${__data.fields.advisory_url}",
-                    "targetBlank": true
+                    "url": "${__data.fields.advisory_url}"
                   }
                 ]
               }
@@ -1731,24 +2077,43 @@
             },
             "properties": [
               {
-                "id": "custom.hidden",
+                "id": "custom.hideFrom.viz",
                 "value": true
               }
             ]
           }
         ]
       },
-      "id": 8,
       "gridPos": {
-        "x": 0,
-        "y": 76,
+        "h": 9,
         "w": 24,
-        "h": 9
+        "x": 0,
+        "y": 76
       },
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "tideline"
-      }
+      "id": 8,
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true,
+        "showRowNumbers": false,
+        "sortBy": [],
+        "zebraStriping": false
+      },
+      "pluginVersion": "13.4.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "tideline"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT u.resolved_at AS \"Resolved\", u.host AS \"System\", u.source AS \"Source\",\n  u.name AS \"Package\", u.installed_version AS \"From\", u.new_version AS \"To\",\n  CASE WHEN u.security THEN coalesce(u.severity, 'unrated') END AS \"Severity\",\n  u.advisory_id AS \"Advisory\", u.first_seen AS \"First seen\", u.advisory_url\nFROM tideline.updates u\nWHERE u.resolved_at BETWEEN $__timeFrom() AND $__timeTo()\n  AND u.host IN (${host:sqlstring}) AND u.source IN (${source:sqlstring})\nORDER BY u.resolved_at DESC\nLIMIT 2000",
+          "refId": "A"
+        }
+      ],
+      "title": "Applied or withdrawn (in the time range)",
+      "type": "table"
     }
   ]
 }
