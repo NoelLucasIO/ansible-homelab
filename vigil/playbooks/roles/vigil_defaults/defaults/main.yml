@@ -24,16 +24,16 @@ vigil_gb_feed_release: "24.10"
 # Upgrade by changing this and rerunning deploy (--tags config,quadlets,start), never by
 # editing the Quadlets: vigil-dojo-init must run the new version's migrations before the
 # app starts, and a hand-edited app on an old init fails with missing-column errors.
-vigil_dojo_version: "3.6.100"
+vigil_dojo_version: "3.6.200"
 vigil_dojo_image: "docker.io/defectdojo/defectdojo-django:{{ vigil_dojo_version }}"
 vigil_dojo_nginx_image: "docker.io/defectdojo/defectdojo-nginx:{{ vigil_dojo_version }}"
 vigil_valkey_image: docker.io/valkey/valkey:9.2.2-alpine   # don't go back down: an older valkey may not read newer data
 vigil_nuclei_image: docker.io/projectdiscovery/nuclei:v3.11.1
-vigil_zap_image: docker.io/zaproxy/zap-stable:2.17.0
+vigil_zap_image: docker.io/zaproxy/zap-stable:2.17.1
 vigil_falco_image: docker.io/falcosecurity/falco:0.45.2
 vigil_falcosidekick_image: docker.io/falcosecurity/falcosidekick:2.35.1
-vigil_semgrep_image: docker.io/semgrep/semgrep:1.186.0
-vigil_checkov_image: docker.io/bridgecrew/checkov:3.4.6
+vigil_semgrep_image: docker.io/semgrep/semgrep:1.190.0
+vigil_checkov_image: docker.io/bridgecrew/checkov:3.4.15
 # By digest, on purpose: Trivy's release pipeline was compromised in March 2026 (CVE-2026-33634)
 # and tags were re-pointed. Tideline skips digest refs, so it never bumps this one. To upgrade,
 # verify the signature first (README, "Upgrading Trivy").
