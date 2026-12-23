@@ -1,11 +1,14 @@
 ---
-# One catalog entry (tl_app): probe the running version when a probe is given, then compare
-# with the catalog's "latest". A probe that fails is reported and the manual value is used.
+# One catalog entry (tl_app): probe the running version when a probe is given, read "latest"
+# from the vendor when a latest_probe is given (an http URL and a regex), then compare. A probe
+# that fails is reported and the catalog's manual value is used instead.
 - name: "Start clean, {{ tl_app.name }}"
   ansible.builtin.set_fact:
     tl_live: ""
+    tl_live_latest: ""
     tl_perr: ""
     tl_probe: "{{ tl_app.probe | default({}) }}"
+    tl_lprobe: "{{ tl_app.latest_probe | default({}) }}"
 
 - name: "Probe, {{ tl_app.name }}"
   when: tl_probe.type is defined
@@ -109,10 +112,39 @@
         tl_live: ""
         tl_perr: "{{ (ansible_failed_result.msg | default('probe failed') | string) | truncate(300, true, '…', 0) }}"
 
+# --- Latest from the vendor (RouterOS: upgrade.mikrotik.com/routeros/NEWESTa7.stable)
+- name: "Latest from the vendor, {{ tl_app.name }}"
+  when: tl_lprobe.url is defined
+  block:
+    - name: "Latest, HTTP, {{ tl_app.name }}"
+      ansible.builtin.uri:
+        url: "{{ tl_lprobe.url }}"
+        validate_certs: true
+        return_content: true
+        timeout: 20
+      register: tl_lhttp
+
+    - name: "Latest from the answer, {{ tl_app.name }}"
+      ansible.builtin.set_fact:
+        tl_live_latest: "{{ (tl_lhttp.content | default('') | regex_search(tl_lprobe.regex | default('^\\s*(\\S+)'), '\\1') or [''])[0] }}"
+
+    - name: "The latest probe found a version, {{ tl_app.name }}"
+      ansible.builtin.assert:
+        that: tl_live_latest | length > 0
+        fail_msg: "latest_probe answered but no version was found in it"
+        quiet: true
+  rescue:
+    - name: "Latest probe failed, using the catalog's latest, {{ tl_app.name }}"
+      ansible.builtin.set_fact:
+        tl_live_latest: ""
+        tl_perr: >-
+          {{ ((tl_perr ~ '; ') if tl_perr else '') ~ 'latest: '
+             ~ ((ansible_failed_result.msg | default('probe failed') | string) | truncate(200, true, '…', 0)) }}
+
 - name: "Compare, {{ tl_app.name }}"
   vars:
     tl_installed: "{{ tl_live if tl_live | length > 0 else (tl_app.installed | default('') | string) }}"
-    tl_latest: "{{ tl_app.latest | default('') | string }}"
+    tl_latest: "{{ tl_live_latest if tl_live_latest | length > 0 else (tl_app.latest | default('') | string) }}"
   ansible.builtin.set_fact:
     tl_appliances: >-
       {{ tl_appliances | default([]) + [{

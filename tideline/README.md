@@ -66,7 +66,8 @@ security-only and a search box (package, advisory ID, CVE):
 
 ## Vendor appliances: the catalog
 
-Vendor portals need a login, so "latest" for appliances is yours to keep. The list lives in
+Vendor portals need a login, so "latest" for appliances is usually yours to keep (where the
+vendor publishes it openly, a `latest_probe` reads it instead). The list lives in
 `tideline_appliances`: in AAP under **Inventories → homelab → Variables** (edit it there any
 time; `aap-setup.yml` only seeds it when it's absent, so a rerun never overwrites your edits),
 or `site-vars.yml` for CLI runs.
@@ -95,6 +96,25 @@ Probes (optional) read the running version, so only `latest` needs your hand:
 | `http` | `url`, then `regex` (one capture group) | optional `user` and `password_var` (name of a variable holding it) |
 | `command` | `command` on inventory host `host`, then `regex` | the job's machine credential |
 | `raw` | same over plain SSH (network gear, e.g. Junos `show version`) | the job's machine credential |
+
+`latest_probe: {url, regex}` (optional) reads "latest" the same way from a public URL, so
+neither version needs your hand; `regex` defaults to the first word of the answer. Failed: the
+catalog's `latest` is used and the error shows. Example, a MikroTik switch on RouterOS 7, its
+running version read from the SNMP metrics Prometheus already scrapes (no credentials):
+
+```yaml
+  - name: xge.example.com
+    product: MikroTik RouterOS (CRS304-4XG-IN)
+    vendor: MikroTik
+    probe:
+      type: http
+      url: 'http://prometheus.example.com:9090/api/v1/query?query=mtxrLicVersion%7Binstance%3D%22xge%22%7D'
+      regex: '"mtxrLicVersion":"([^"]+)"'
+    latest_probe:
+      url: https://upgrade.mikrotik.com/routeros/NEWESTa7.stable     # "7.25.3 1796645366"
+    release_notes: https://mikrotik.com/download/changelogs
+    download: https://mikrotik.com/download
+```
 
 The comparison is natural-version (`22.9r7` < `22.9r10`, `9.1.0-45678` < `9.1.1-1`). A failed
 probe falls back to `installed` and shows its error in the Appliances table. Hosts named in the
