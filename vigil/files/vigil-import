@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# vigil-import <gvm|nuclei|zap|semgrep|checkov>: (re)import the newest reports of one tool into DefectDojo.
+# vigil-import <gvm|nuclei|zap|semgrep|checkov|trivy>: (re)import the newest reports of one tool into DefectDojo.
 #   Reports:  $REPORTS/<tool>/<scope>[--<label>].<ext>   (scope picks the DefectDojo product)
 #   Then:     moved to $REPORTS/archive/<date>/<tool>/, archives older than $KEEP_DAYS deleted.
 # reimport-scan with auto_create_context creates the product/engagement/test on first
 # use, then updates that test: fixed findings are closed, new ones added, repeats deduplicated.
 set -euo pipefail
 
-tool=${1:?usage: vigil-import <gvm|nuclei|zap|semgrep|checkov>}
+tool=${1:?usage: vigil-import <gvm|nuclei|zap|semgrep|checkov|trivy>}
 set -a
 # shellcheck source=/dev/null
 . /etc/vigil/import.env
@@ -18,6 +18,7 @@ case $tool in
   zap)    scan_type="ZAP Scan";       pattern='*.xml' ;;
   semgrep) scan_type="Semgrep JSON Report"; pattern='*.json' ;;
   checkov) scan_type="Checkov Scan";  pattern='*.json' ;;
+  trivy)  scan_type="Trivy Scan";     pattern='*.json' ;;
   *) echo "vigil-import: unknown tool '$tool'" >&2; exit 64 ;;
 esac
 
@@ -56,12 +57,15 @@ for f in "${files[@]}"; do
     echo "vigil-import: $f is empty (no findings), archiving"
     mv "$f" "$archive/"; continue
   fi
+  extra=()
   case $tool in
     gvm)    title="Greenbone" ;;
     nuclei) title="Nuclei" ;;
     zap)    title="ZAP ${label:-$scope}" ;;
     semgrep) title="Semgrep" ;;
     checkov) title="Checkov" ;;
+    # service is part of the dedupe hash: without it, one CVE in two images is one finding
+    trivy)  title="Trivy $label"; extra=(-F "service=$label") ;;
   esac
 
   if out=$(curl -fsS --max-time 600 -X POST "$DOJO_URL/api/v2/reimport-scan/" \
@@ -71,7 +75,7 @@ for f in "${files[@]}"; do
         -F "engagement_name=$ENGAGEMENT" -F "test_title=$title" \
         -F "auto_create_context=true" -F "close_old_findings=true" \
         -F "deduplication_on_engagement=true" -F "minimum_severity=Info" \
-        -F "active=true" -F "verified=false" -F "scan_date=$(date +%F)" 2>&1); then
+        -F "active=true" -F "verified=false" -F "scan_date=$(date +%F)" "${extra[@]}" 2>&1); then
     test_id=$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d.get("test_id") or d.get("test") or "?")' "$out" 2>/dev/null || echo "?")
     echo "vigil-import: $product / $title <- $(basename "$f") (test $test_id)"
     mv "$f" "$archive/"

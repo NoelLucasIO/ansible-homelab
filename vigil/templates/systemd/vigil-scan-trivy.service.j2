@@ -1,0 +1,18 @@
+# {{ ansible_managed }}
+# A host script, not a Quadlet: it exports each running image and scans it in its own
+# networkless container. Imports run even if some images failed, so the rest still land.
+[Unit]
+Description=vigil: Trivy CVE scan of every running container image
+Wants=network-online.target
+After=network-online.target
+OnSuccess=vigil-import@trivy.service
+OnFailure=vigil-import@trivy.service
+
+[Service]
+Type=oneshot
+Environment=TRIVY_IMAGE={{ vigil_trivy_image }}
+Environment=TRIVY_SEVERITY={{ vigil_trivy_severity }}
+Environment=ROOTLESS_USER={{ vigil_pg_owner }}
+Environment=VIGIL_DATA={{ vigil_data }}
+Environment=TEXTFILE_DIR={{ vigil_textfile_dir }}
+ExecStart={{ vigil_libexec }}/vigil-scan-trivy

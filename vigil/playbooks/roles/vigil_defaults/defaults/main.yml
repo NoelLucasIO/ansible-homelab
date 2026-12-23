@@ -34,6 +34,10 @@ vigil_falco_image: docker.io/falcosecurity/falco:0.45.2
 vigil_falcosidekick_image: docker.io/falcosecurity/falcosidekick:2.35.1
 vigil_semgrep_image: docker.io/semgrep/semgrep:1.186.0
 vigil_checkov_image: docker.io/bridgecrew/checkov:3.4.6
+# By digest, on purpose: Trivy's release pipeline was compromised in March 2026 (CVE-2026-33634)
+# and tags were re-pointed. Tideline skips digest refs, so it never bumps this one. To upgrade,
+# verify the signature first (README, "Upgrading Trivy").
+vigil_trivy_image: ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
 
 # --- Ports (the pod shares the host network: keep clear of 80/443/5432/6379) --
 vigil_gsad_port: 9392                     # 127.0.0.1 only; gsad also serves the GSA web UI
@@ -99,6 +103,10 @@ vigil_code_repos: []
 vigil_semgrep_configs: [p/default]        # Semgrep registry rulesets (fetched each run)
 vigil_checkov_frameworks: [ansible, dockerfile, github_actions]   # secrets: gitleaks covers that
 
+# --- Trivy: CVEs in the images of every running container (rootful + vigil_pg_owner's) ----
+vigil_trivy_product: Container images     # DefectDojo product; one test per image
+vigil_trivy_severity: HIGH,CRITICAL       # only CVEs that have a fixed version are reported
+
 # --- Falco: runtime detection on the host (modern eBPF), alerts -> Falcosidekick -> Loki ---
 vigil_falco_priority: notice              # lowest rule priority Falco emits
 # Falco's own least-privilege container set (SYS_ADMIN, SYS_RESOURCE, SYS_PTRACE); BPF + PERFMON
@@ -122,6 +130,7 @@ vigil_oncalendar:
   zap: "Sat *-*-* 04:00"
   semgrep: "Sun *-*-* 03:00"              # each code scan fetches the repos first
   checkov: "Sun *-*-* 03:30"              # apart from semgrep: imports into the same products
+  trivy: "Sun *-*-* 04:00"
   gvm_export: "*-*-* 07:00"               # imports each scope's newest finished Greenbone report
   feed_sync: "*-*-* 05:30"                # pulls new Greenbone feed images
 
@@ -145,4 +154,5 @@ vigil_prom_url: http://127.0.0.1:9091
 vigil_grafana_provisioning: /srv/grafana-provisioning   # mounted at /etc/grafana/provisioning
 vigil_grafana_unit: grafana.service       # rootless user unit
 vigil_loki_uid: loki                      # uid of the Loki datasource in Grafana
+vigil_textfile_dir: /var/lib/node_exporter/textfile_collector   # node_exporter's; must exist (opnsense-backup sets it up)
 vigil_podman_exporter_scope: rootful      # label on the rootful podman exporter (9882)

@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""vigil-scan-trivy: CVE scan of every image a running container uses (rootful + one rootless user).
+
+Settings come from the environment (vigil-scan-trivy.service). For each image: podman save,
+scan, delete the archive, so only one is on disk at a time. Trivy is treated as untrusted:
+  - the scan has no network, no capabilities and no Podman socket; it sees one image archive
+  - the vulnerability DB download has network, but no images and no host paths
+Writes  <data>/reports/trivy/images--<image>.json  (imported by vigil-import@trivy) and
+        <textfile dir>/vigil_trivy.prom            (counts only; CVE IDs stay in DefectDojo)
+`vigil-scan-trivy --self-test` checks the naming and counting logic.
+"""
+import json
+import os
+import pwd
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+CACHE = ["-v", "vigil-trivy-cache:/cache"]
+SANDBOX = ["--rm", "--log-driver", "none", "--cap-drop", "all", "--security-opt", "no-new-privileges"]
+
+
+def podman(user, *args):
+    if user == "root":
+        return ["podman", *args]
+    pw = pwd.getpwnam(user)
+    return ["runuser", "-u", user, "--", "env", f"HOME={pw.pw_dir}",
+            f"XDG_RUNTIME_DIR=/run/user/{pw.pw_uid}", "podman", *args]
+
+
+def label_images(images):
+    """{image id: (user, ref)} -> {label: (user, id)}.
+
+    The label names the DefectDojo test, so it leaves the tag out: a tag bump then updates the
+    same test and closes what it fixed. Only repos running as several images get more detail.
+    """
+    def names(ref, image_id):
+        name = ref.split("@")[0]
+        has_tag = ":" in name.rsplit("/", 1)[-1]
+        repo = name.rsplit(":", 1)[0] if has_tag else name
+        return [n.replace("/", "_").replace(":", "_") for n in (repo, name, f"{name}_{image_id[:12]}")]
+
+    candidates = {i: names(ref, i) for i, (_, ref) in images.items()}
+    labels = {}
+    for image_id, options in candidates.items():
+        others = [o for i, o in candidates.items() if i != image_id]
+        label = next((n for level, n in enumerate(options) if all(o[level] != n for o in others)), options[-1])
+        labels[label] = (images[image_id][0], image_id)
+    return labels
+
+
+def count(report, severities):
+    """Distinct CVEs per severity."""
+    seen = {s: set() for s in severities}
+    for result in report.get("Results") or []:
+        for v in result.get("Vulnerabilities") or []:
+            seen[v["Severity"]].add(v["VulnerabilityID"])
+    return {s: len(ids) for s, ids in seen.items()}
+
+
+def write(path, text):
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    tmp.chmod(0o644)
+    tmp.replace(path)
+
+
+def main():
+    trivy = os.environ["TRIVY_IMAGE"]
+    severities = os.environ["TRIVY_SEVERITY"].split(",")
+    data = Path(os.environ["VIGIL_DATA"])
+    metrics = Path(os.environ["TEXTFILE_DIR"]) / "vigil_trivy.prom"
+    reports = data / "reports/trivy"
+    known = reports / "images.txt"      # labels of the previous run
+
+    images = {}
+    for user in dict.fromkeys(["root", os.environ["ROOTLESS_USER"]]):
+        out = subprocess.run(podman(user, "ps", "--format", "json"), check=True, stdout=subprocess.PIPE).stdout
+        for c in json.loads(out):
+            if not c.get("IsInfra"):
+                images.setdefault(c["ImageID"], (user, c["Image"]))
+    labels = label_images(images)
+
+    for db in ("--download-db-only", "--download-java-db-only"):
+        subprocess.run(["podman", "run", *SANDBOX, "--network", "host", *CACHE, trivy, "image", db,
+                        "--cache-dir", "/cache", "--no-progress", "--disable-telemetry"], check=True)
+
+    counts, failed = {}, []
+    for label, (user, image_id) in sorted(labels.items()):
+        with tempfile.TemporaryDirectory(dir=data, prefix="trivy-") as tmp:
+            archive = Path(tmp) / "image.tar"
+            try:
+                with archive.open("wb") as f:
+                    subprocess.run(podman(user, "save", "--format", "docker-archive", image_id), check=True, stdout=f)
+                out = subprocess.run(
+                    ["podman", "run", *SANDBOX, "--network", "none", *CACHE, "-v", f"{archive}:/image.tar:ro,z",
+                     trivy, "image", "--input", "/image.tar", "--scanners", "vuln", "--ignore-unfixed",
+                     "--severity", ",".join(severities), "--format", "json", "--quiet",
+                     "--cache-dir", "/cache", "--cache-backend", "memory", "--skip-db-update",
+                     "--skip-java-db-update", "--offline-scan", "--skip-version-check", "--disable-telemetry"],
+                    check=True, stdout=subprocess.PIPE).stdout
+                counts[label] = count(json.loads(out), severities)
+            except (subprocess.CalledProcessError, ValueError, OSError) as e:
+                print(f"trivy: {label} FAILED: {e}", file=sys.stderr)
+                failed.append(label)
+                continue
+        write(reports / f"images--{label}.json", out.decode())
+        print(f"trivy: {label} {counts[label]}")
+
+    # Images that no longer run: an empty report closes their findings in DefectDojo.
+    for label in set(known.read_text().split() if known.exists() else []) - set(labels):
+        write(reports / f"images--{label}.json", '{"SchemaVersion": 2, "Results": []}')
+        print(f"trivy: {label} no longer runs, closing its findings")
+    write(known, "".join(f"{label}\n" for label in sorted(labels)))
+
+    lines = ["# HELP vigil_trivy_fixable_vulnerabilities Distinct CVEs with a fixed version, per running image",
+             "# TYPE vigil_trivy_fixable_vulnerabilities gauge"]
+    lines += [f'vigil_trivy_fixable_vulnerabilities{{image="{label}",severity="{s}"}} {n}'
+              for label, by_severity in counts.items() for s, n in by_severity.items()]
+    lines += ["# TYPE vigil_trivy_failed_images gauge", f"vigil_trivy_failed_images {len(failed)}",
+              "# TYPE vigil_trivy_last_run_timestamp_seconds gauge",
+              f"vigil_trivy_last_run_timestamp_seconds {int(time.time())}"]
+    write(metrics, "\n".join(lines) + "\n")
+    return 1 if failed else 0
+
+
+def self_test():
+    labels = label_images({
+        "a" * 64: ("root", "quay.io/keycloak/keycloak:26.8.4"),
+        "b" * 64: ("root", "docker.io/library/nginx:alpine"),
+        "c" * 64: ("u", "docker.io/library/nginx:1.31.11-alpine"),
+        "d" * 64: ("root", "docker.io/valkey/valkey:9.2"),
+        "e" * 64: ("u", "docker.io/valkey/valkey:9.2"),
+        "f" * 64: ("root", "docker.io/ncabatoff/process-exporter@sha256:" + "0" * 64),
+        "9" * 64: ("u", "localhost:5000/tool"),
+    })
+    assert set(labels) == {
+        "quay.io_keycloak_keycloak",
+        "docker.io_library_nginx_alpine", "docker.io_library_nginx_1.31.11-alpine",
+        "docker.io_valkey_valkey_9.2_" + "d" * 12, "docker.io_valkey_valkey_9.2_" + "e" * 12,
+        "docker.io_ncabatoff_process-exporter", "localhost_5000_tool"}, labels
+    assert labels["docker.io_library_nginx_alpine"] == ("root", "b" * 64)
+    cve = {"VulnerabilityID": "CVE-1", "Severity": "HIGH"}
+    report = {"Results": [{"Vulnerabilities": [cve, cve]}, {"Vulnerabilities": None}, {}]}
+    assert count(report, ["HIGH", "CRITICAL"]) == {"HIGH": 1, "CRITICAL": 0}
+    assert count({}, ["HIGH"]) == {"HIGH": 0}
+    print("ok")
+
+
+if __name__ == "__main__":
+    sys.exit(self_test() if sys.argv[1:] == ["--self-test"] else main())

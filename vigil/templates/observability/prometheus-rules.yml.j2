@@ -29,6 +29,26 @@ groups:
           summary: "Falco: {{ '{{' }} $labels.rule {{ '}}' }} ({{ '{{' }} $labels.priority_raw {{ '}}' }}) on {{ '{{' }} $labels.hostname {{ '}}' }}"
           description: 'Details in Loki: {source="syscall"} | json | rule="{{ '{{' }} $labels.rule {{ '}}' }}"'
 
+      # Compared with last week's scan, not with 0: most images always carry some CVE their
+      # publisher hasn't rebuilt for. Clears itself after a week; DefectDojo keeps the list.
+      - alert: VigilTrivyNewCritical
+        expr: |
+          vigil_trivy_fixable_vulnerabilities{severity="CRITICAL"}
+            > vigil_trivy_fixable_vulnerabilities{severity="CRITICAL"} offset 7d
+        labels: { severity: warning, pod: {{ vigil_name }} }
+        annotations:
+          summary: "Trivy: more fixable critical CVEs in {{ '{{' }} $labels.image {{ '}}' }} than last week ({{ '{{' }} $value {{ '}}' }})"
+
+      - alert: VigilTrivyScanFailing
+        expr: |
+          time() - vigil_trivy_last_run_timestamp_seconds > 8 * 86400
+          or vigil_trivy_failed_images > 0
+          or absent(vigil_trivy_last_run_timestamp_seconds)
+        for: 1h
+        labels: { severity: warning, pod: {{ vigil_name }} }
+        annotations:
+          summary: "The weekly Trivy image scan is overdue, or some images failed (journalctl -u vigil-scan-trivy)"
+
       # podman_container_state: 2 = running (prometheus-podman-exporter)
       - alert: VigilContainerNotRunning
         expr: |

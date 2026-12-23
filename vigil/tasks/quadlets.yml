@@ -31,12 +31,13 @@
   changed_when: true
   tags: [skip_ansible_lint]   # plain systemctl stop; unit may already be gone
 
-- name: Import and feed-sync units
+- name: Units that aren't Quadlets
   ansible.builtin.template:
     src: "{{ playbook_dir | dirname }}/templates/systemd/{{ item }}.j2"
     dest: "/etc/systemd/system/{{ item }}"
     mode: "0644"
-  loop: [vigil-import@.service, vigil-feed-sync.service, vigil-feed-sync.timer, vigil-code-fetch.service]
+  loop: [vigil-import@.service, vigil-feed-sync.service, vigil-feed-sync.timer, vigil-code-fetch.service,
+         vigil-scan-trivy.service, vigil-scan-trivy.timer]
   register: vigil_sysunits
 
 - name: Job timers
@@ -76,7 +77,7 @@
     enabled: true
     state: started
   loop: >-
-    {{ ['vigil-feed-sync.timer'] + (vigil_containers | selectattr('timer', 'defined')
+    {{ ['vigil-feed-sync.timer', 'vigil-scan-trivy.timer'] + (vigil_containers | selectattr('timer', 'defined')
        | map(attribute='name') | map('regex_replace', '^(.*)$', '\1.timer') | list) }}
 
 - name: Did the DefectDojo settings change?

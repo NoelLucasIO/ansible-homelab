@@ -9,6 +9,7 @@ A security-scanning and runtime-detection stack for one Podman host, all in one 
 | **Nuclei** | Weekly template checks of every scope and every web app | (timer) |
 | **ZAP** | Weekly passive baseline of every web app behind NPM | (timer) |
 | **Semgrep CE** + **Checkov** | Weekly SAST and IaC (Ansible, Dockerfile, GitHub Actions) scans of the git repos in `vigil_code_repos` | (timers) |
+| **Trivy** | Weekly CVE scan of the image behind every running container, rootful and rootless | (timer) |
 | **Falco** + Falcosidekick | Watches the host's syscalls (every container, rootful and rootless) for runtime threats; alerts go to Loki and Prometheus | Loki, Prometheus alert |
 
 Everything is a Quadlet in `/etc/containers/systemd/vigil*.{pod,container}`, rendered from `playbooks/vars/containers.yml`.
@@ -34,6 +35,8 @@ Nuclei timer (Sat 01:00) ───────┼─► <vigil_data>/reports/<to
 ZAP timer (Sat 04:00) ──────────┤        (export timer daily 07:00 for Greenbone)      reimport-scan API
 Semgrep (Sun 03:00) ────────────┤
 Checkov (Sun 03:30) ────────────┘  (each runs vigil-code-fetch first: git clone/fetch into <vigil_data>/src)
+Trivy (Sun 04:00) ─► vigil-scan-trivy: podman save → scan → reports/trivy ─► vigil-import@trivy ─► DefectDojo
+                                                         └► textfile collector ─► Prometheus
 
 Falco (host syscalls, modern eBPF) ─► Falcosidekick 127.0.0.1:2801 ─► Loki   {source="syscall", priority, rule}
                                                                    └► /metrics ─► Prometheus ─► VigilFalcoCriticalEvent
@@ -42,6 +45,8 @@ Falco (host syscalls, modern eBPF) ─► Falcosidekick 127.0.0.1:2801 ─► Lo
 - Each **scope** in `vigil_scopes` becomes a Greenbone target + weekly task, a Nuclei target list, and a DefectDojo product. Web apps are a third product, `Web apps`.
 - **Web targets** are every enabled NPM proxy host, plus `vigil_web_extra`, minus `vigil_web_exclude` (defaults to vigil's own UIs, so it doesn't scan DefectDojo or Greenbone). They're re-read from NPM on every deploy.
 - The import uses `reimport-scan` with `auto_create_context` and `close_old_findings`. Each scanner+scope is one DefectDojo test that gets updated: fixed findings close, repeats dedupe. Imported files are archived under `reports/archive/<date>/` for `vigil_report_keep_days`.
+- **Images:** `vigil-scan-trivy` is a host script (not a Quadlet, not in the pod). It lists the running containers of root and `vigil_pg_owner`, and scans each distinct image once. One product, `Container images`, with one test per image, named without the tag so a tag bump closes what it fixed. The tag (then the image ID) is added only when a repository runs as several images. Findings of an image that no longer runs are closed at the next scan. Only CVEs with a fixed version, at `vigil_trivy_severity`, are reported.
+- **Trivy is treated as untrusted** (its releases were compromised in March 2026, CVE-2026-33634): pinned by digest, and the scan container has no network, no capabilities and no Podman socket, only one image archive (read-only) and the DB cache. A separate container with no images mounted downloads the databases.
 - **Code:** each entry in `vigil_code_repos` is a DefectDojo product (`product`, default the repo name) with a Semgrep test and a Checkov test. `vigil-code-fetch` keeps a shallow checkout of the default branch per repo and deletes checkouts of repos you remove from the list. Repos with `auth: true` use `vigil_git_token` (HTTP Basic, user `x-access-token`), passed to git through the environment, so it's never in the process list or a `.git/config`. One unreachable repo is logged and skipped; the others are still scanned.
 - **Feeds:** `vigil-feed-sync.timer` pulls the Greenbone feed images daily. If one changed, it re-runs that copy unit, and `Requires=` restarts gvmd/ospd so they pick it up. Nuclei updates its templates at the start of each run.
 
@@ -50,7 +55,7 @@ Falco (host syscalls, modern eBPF) ─► Falcosidekick 127.0.0.1:2801 ─► Lo
 - **Logs:** nothing to add. Rootful containers log to the system journal, and Alloy's `loki.source.journal` (`playbooks/observability-agents.yml`) already labels them `unit="vigil-…"` (services also get `container="vigil-…"`). Long-running containers log through Podman's journald driver; one-shots use `passthrough` so each line is logged once, not twice.
 - **Metrics:** `scrape.d/vigil.yml` scrapes DefectDojo's `/django_metrics/metrics`. Container state comes from the existing rootful podman exporter (`:9882`).
 - **Falco alerts** go to Loki through Falcosidekick as JSON lines labelled `source="syscall"`, `priority`, `rule` and `hostname`: `{source="syscall"} | json` in Grafana Explore. Falco's stdout is off, so the journal (and Alloy) doesn't carry a second copy. Tune noise with `vigil_falco_rules` (rendered to `rules.d/vigil.yaml`, loaded after the stock rules: append exceptions or override macros there) and `vigil_falco_priority`.
-- **Alerts** (`rules.d/vigil.yml`): `VigilDefectDojoDown`, `VigilFalcosidekickDown`, `VigilFalcoCriticalEvent` (any Falco event at `vigil_falco_alert_priority`, by rule and host), `VigilContainerNotRunning`, `VigilContainersMissing` (Quadlet uses `--rm`, so a dead container disappears rather than showing "exited").
+- **Alerts** (`rules.d/vigil.yml`): `VigilDefectDojoDown`, `VigilFalcosidekickDown`, `VigilFalcoCriticalEvent` (any Falco event at `vigil_falco_alert_priority`, by rule and host), `VigilTrivyNewCritical` (more fixable criticals in an image than last week), `VigilTrivyScanFailing`, `VigilContainerNotRunning`, `VigilContainersMissing` (Quadlet uses `--rm`, so a dead container disappears rather than showing "exited").
 - **Grafana:** datasource `DefectDojo (vigil)` and dashboard **Security / vigil: vulnerability findings**: open findings by severity and product, new findings per day, the newest open findings (linked to DefectDojo), last import per scanner, and the pod's logs.
 - The playbook adds `/etc/prometheus/scrape.d/*.yml` and `/etc/prometheus/rules.d/*.yml` to `prometheus.yml`, keeping a backup. Existing entries aren't touched.
 
@@ -122,6 +127,7 @@ systemctl list-timers 'vigil-*'                  # next scans
 systemctl start vigil-scan-nuclei                # scan now (import follows on success)
 systemctl start vigil-gb-export                  # push the newest Greenbone reports now
 systemctl start vigil-scan-semgrep vigil-scan-checkov   # code scans now (fetch first, import after)
+systemctl start vigil-scan-trivy                 # image scan now (import after)
 journalctl -u vigil-code-fetch -n 20             # which commit each repo was scanned at
 journalctl CONTAINER_NAME=vigil-falco -n 30      # Falco itself (rules loaded, probe, plugin)
 journalctl -u 'vigil-import@*' -n 50             # what got imported
@@ -129,6 +135,18 @@ podman pod ps; podman ps --pod --filter pod=vigil
 ```
 
 Change scope, schedules or exclusions in your inventory variables and rerun with `--tags config,quadlets,greenbone`. Greenbone can't change the hosts of a target that a task uses. `vigil-gb-setup` logs a warning when they differ; delete that task + target in GSA and rerun to rebuild them.
+
+### Upgrading Trivy
+
+Verify the new release's image signature, then put the tag and the printed digest in `vigil_trivy_image` and rerun deploy with `--tags config,quadlets`. Tideline skips images pinned by digest, so nothing else changes it.
+
+```bash
+V=0.77.0
+cosign verify ghcr.io/aquasecurity/trivy:$V \
+  --certificate-identity-regexp '^https://github\.com/aquasecurity/trivy/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  | jq -r '.[0].critical.image."docker-manifest-digest"'
+```
 
 ## remove.yml
 

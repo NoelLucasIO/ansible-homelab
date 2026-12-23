@@ -8,7 +8,7 @@
     else
       podman pull -q "{{ item }}" >/dev/null && echo pulled
     fi
-  loop: "{{ vigil_containers | map(attribute='image') | unique | list }}"
+  loop: "{{ vigil_containers | map(attribute='image') | unique | list + [vigil_trivy_image] }}"
   register: vigil_pulled
   changed_when: "'pulled' in vigil_pulled.stdout"
   retries: 3

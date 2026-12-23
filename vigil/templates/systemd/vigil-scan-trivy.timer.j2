@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+[Unit]
+Description=vigil: weekly Trivy image scan
+
+[Timer]
+OnCalendar={{ vigil_oncalendar.trivy }}
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -20,6 +20,7 @@
     - { path: "{{ vigil_data }}/reports/zap", owner: "{{ vigil_uid.zap }}" }
     - { path: "{{ vigil_data }}/reports/semgrep" }   # semgrep and checkov images run as root
     - { path: "{{ vigil_data }}/reports/checkov" }
+    - { path: "{{ vigil_data }}/reports/trivy" }
     - { path: "{{ vigil_data }}/src", mode: "0700" }   # repo checkouts (vigil-code-fetch)
     - { path: "{{ vigil_etc }}/code" }
     - { path: "{{ vigil_etc }}/falco" }
@@ -40,6 +41,7 @@
     - { name: vigil-code-fetch, mode: "0755" }    # host
     - { name: semgrep-run.sh, mode: "0644" }      # semgrep container
     - { name: checkov-run.sh, mode: "0644" }      # checkov container
+    - { name: vigil-scan-trivy, mode: "0755" }    # host
 
 - name: Secrets and settings
   ansible.builtin.template:
