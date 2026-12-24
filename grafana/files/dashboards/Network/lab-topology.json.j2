@@ -6,7 +6,7 @@
 {%- set pos = {} %}
 {%- for n in grafana_topology_nodes %}{% set _ = pos.update({n.name: n}) %}{% endfor %}
 {%- set ds = {'type': 'prometheus', 'uid': '${prom}'} %}
-{%- set targets = [] %}{% set elements = [] %}{% set conns = {} %}
+{%- set targets = [] %}{% set history = [] %}{% set elements = [] %}{% set conns = {} %}
 {%- for l in grafana_topology_links %}
 {%-   set a = pos[l.a] %}{% set b = pos[l.b] %}
 {%-   set sel = '{instance="' ~ l.instance ~ '",ifName="' ~ l.port ~ '"}[$__rate_interval])' %}
@@ -16,6 +16,8 @@
 {%-     set _ = targets.append({'datasource': ds, 'editorMode': 'code', 'expr': expr, 'instant': true, 'range': false,
                                 'legendFormat': legend, 'refId': 'Q' ~ (targets | length)}) %}
 {%-   endfor %}
+{%-   set _ = history.append({'datasource': ds, 'editorMode': 'code', 'range': true, 'legendFormat': f_sum, 'refId': 'H' ~ (history | length),
+                              'expr': '(rate(ifHCInOctets' ~ sel ~ ' + rate(ifHCOutOctets' ~ sel ~ ') * 8'}) %}
 {#-   Anchors: leave a and enter b on the facing sides (canvas y points up, screen y points down). -#}
 {%-   set dx = b.x - a.x %}{% set dy = b.y - a.y %}
 {%-   if dx | abs > dy | abs %}{% set src = {'x': 1 if dx > 0 else -1, 'y': 0} %}{% else %}{% set src = {'x': 0, 'y': -1 if dy > 0 else 1} %}{% endif %}
@@ -65,7 +67,7 @@
   'fiscalYearStartMonth': 0,
   'schemaVersion': 42,
   'refresh': '1m',
-  'time': {'from': 'now-15m', 'to': 'now'},
+  'time': {'from': 'now-6h', 'to': 'now'},
   'timepicker': {},
   'timezone': 'browser',
   'weekStart': '',
@@ -84,7 +86,7 @@
   'panels': [{
     'id': 1, 'type': 'canvas', 'title': 'Links and traffic (bits per second, each direction)',
     'description': 'Each number is the traffic leaving the node it sits next to. Rates are averaged over the rate interval.',
-    'datasource': ds, 'interval': '1m', 'gridPos': {'h': 20, 'w': 24, 'x': 0, 'y': 0},
+    'datasource': ds, 'interval': '1m', 'gridPos': {'h': 20, 'w': 12, 'x': 0, 'y': 0},
     'fieldConfig': {'defaults': {'unit': 'bps', 'decimals': 1, 'color': {'mode': 'thresholds'},
                                  'thresholds': {'mode': 'absolute', 'steps': step}}, 'overrides': []},
     'options': {'inlineEditing': false, 'showAdvancedTypes': true, 'panZoom': true, 'zoomToContent': true,
@@ -93,5 +95,14 @@
                          'background': {'color': {'fixed': 'transparent'}}, 'border': {'color': {'fixed': 'dark-green'}},
                          'constraint': {'horizontal': 'left', 'vertical': 'top'},
                          'placement': {'left': 0, 'top': 0, 'width': 100, 'height': 100, 'rotation': 0}}},
-    'targets': targets}]
+    'targets': targets},
+   {'id': 2, 'type': 'timeseries', 'title': 'Traffic per link (both directions added)',
+    'description': 'The same port counters as the map, over the dashboard time range. The switch dashboards split each port by direction.',
+    'datasource': ds, 'interval': '1m', 'gridPos': {'h': 20, 'w': 12, 'x': 12, 'y': 0},
+    'fieldConfig': {'defaults': {'unit': 'bps', 'color': {'mode': 'palette-classic'},
+                                 'custom': {'drawStyle': 'line', 'fillOpacity': 10, 'gradientMode': 'opacity', 'lineWidth': 1,
+                                            'showPoints': 'never', 'spanNulls': false}}, 'overrides': []},
+    'options': {'legend': {'calcs': ['mean', 'max', 'lastNotNull'], 'displayMode': 'table', 'placement': 'bottom', 'showLegend': true},
+                'tooltip': {'mode': 'multi', 'sort': 'desc'}},
+    'targets': history}]
 } | to_nice_json(indent=2) }}
