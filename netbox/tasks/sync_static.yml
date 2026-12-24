@@ -1,6 +1,7 @@
 ---
 # One entry of netbox_static_devices: {name, role, manufacturer, model, platform?, serial?,
-# interface?, address? (CIDR), managed? (true: tagged for the AAP inventory source)}.
+# interface?, address? (CIDR), managed? (true: tagged for the AAP inventory source),
+# node_exporter? (true: tagged as a Prometheus node target; needs address)}.
 - name: "Manufacturer and device type: {{ nb_s.name }}"
   block:
     - name: "Manufacturer: {{ nb_s.name ~ ' ' ~ nb_s.manufacturer }}"
@@ -21,7 +22,8 @@
     data: >-
       {{ {'name': nb_s.name, 'device_type': nb_s.model, 'device_role': nb_s.role, 'site': netbox_site,
           'status': nb_s.status | default('active'), 'description': nb_s.description | default(''),
-          'tags': [netbox_sync_tag] + ([netbox_managed_tag] if nb_s.managed | default(false) | bool else [])}
+          'tags': [netbox_sync_tag] + ([netbox_managed_tag] if nb_s.managed | default(false) | bool else [])
+                  + ([netbox_node_tag] if nb_s.node_exporter | default(false) | bool else [])}
          | combine({'platform': nb_s.platform} if nb_s.platform is defined else {})
          | combine({'serial': nb_s.serial} if nb_s.serial is defined else {}) }}
     state: present

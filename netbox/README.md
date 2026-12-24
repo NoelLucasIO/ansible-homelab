@@ -25,7 +25,7 @@ AAP inventory "homelab-netbox" ◀── source "NetBox" (inventory/netbox.yml, 
 |---|---|
 | `playbooks/deploy.yml` | Role and database (with `ltree`) on the existing Postgres; NetBox's own Valkey; the web (Granian) and worker containers from the pinned netbox-docker image; secrets as Podman secrets mounted under `/run/secrets`; waits for migrations; creates/keeps the automation API token; Prometheus scrape + alert rules; Grafana dashboard; NPM proxy host (wildcard cert, LAN-only, `/metrics` blocked); NIOS A record; end-to-end check through NPM. |
 | `netbox_plugins` | Optional. Builds `localhost/netbox-plugins:<base tag>-<hash>` on the host from the pinned image (netbox-docker's documented way: `uv pip install`, `plugins.py`, `collectstatic`) and runs web and worker from it. Plugin migrations run on start with NetBox's own. |
-| `playbooks/sync.yml` | Gathers facts from `netbox_sync_targets`, lists libvirt domains on KVM hosts, reads NIOS networks, and creates/updates: site, roles, platforms, a cluster per KVM host, devices (vendor, model, serial, interfaces, IPv4, primary IP), VMs (vCPU, memory, state, interfaces, IPv4, primary IP), libvirt-only appliances (NIOS, vTM, HCP, PBS, ...), static devices (firewall, switch, cameras), prefixes, cables from `netbox_cables` (with the interfaces at both ends). Never deletes. Writes `netbox_sync.prom` for Prometheus. |
+| `playbooks/sync.yml` | Gathers facts from `netbox_sync_targets`, lists libvirt domains on KVM hosts, reads NIOS networks, and creates/updates: site, roles, platforms, a cluster per KVM host, devices (vendor, model, serial, interfaces, IPv4, primary IP), VMs (vCPU, memory, state, interfaces, IPv4, primary IP), libvirt-only appliances (NIOS, vTM, HCP, PBS, ...), static devices (firewall, switch, cameras), prefixes, cables from `netbox_cables` (with the interfaces at both ends). Never deletes. Then reads the devices tagged `node-exporter` back and writes Prometheus's file_sd targets (`targets/netbox/node.yml`). Writes `netbox_sync.prom` for Prometheus. |
 | `inventory/netbox.yml` | `netbox.netbox.nb_inventory` config for the AAP inventory source: hosts tagged `ansible-managed` with a primary IPv4, groups by role, platform, site, cluster (`cluster_fedora-kvm`) and tag, plus `kvm_hosts` and `windows`; local config context data become host variables. |
 | `playbooks/aap-setup.yml` | Credential types and credentials (secrets generated on the first run), job templates **NetBox deploy / sync / remove**, a daily sync schedule, and the inventory **homelab-netbox** with its NetBox source, beside **homelab**. |
 | `playbooks/remove.yml` | Stops and removes it; database and data stay unless `netbox_drop_data=true`. |
@@ -99,6 +99,15 @@ Tags (deploy): `db`, `quadlet`, `start`, `monitoring`, `dns`, `verify`.
 3. Move job templates one at a time (`ping` first) by changing their inventory to **homelab-netbox**.
 4. When everything has moved, the sync can run against **homelab-netbox** itself; new VMs from
    `ipam-vm/` arrive on the next sync.
+
+## Prometheus targets from NetBox
+
+Every physical host the sync records, and each static device with `node_exporter: true`, is tagged
+`node-exporter`; the sync writes those devices to `targets/netbox/node.yml` under the Prometheus
+config mount. Untag a device (or set it inactive) and the next sync stops scraping it. With
+`netbox_prom_node_job: true`, **NetBox deploy** defines the scrape job `node` on that file; delete a
+hand-written `node` job from `prometheus.yml` before turning it on. VMs are registered by the
+playbooks that build them (`node-vms`), not here.
 
 ## Grafana
 

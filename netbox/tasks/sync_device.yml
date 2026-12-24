@@ -44,7 +44,7 @@
           'description': (nb_f.distribution ~ ' ' ~ nb_f.distribution_version ~ ', kernel ' ~ nb_f.kernel ~ ', '
                           ~ nb_f.processor_vcpus | default('?') ~ ' vCPU, ' ~ nb_f.memtotal_mb | default('?') ~ ' MB')
                          | truncate(200, true, ''),
-          'tags': [netbox_sync_tag, netbox_managed_tag]}
+          'tags': [netbox_sync_tag, netbox_managed_tag, netbox_node_tag]}
          | combine({'serial': nb_serial} if nb_serial | length > 0 else {}) }}
     state: present
 

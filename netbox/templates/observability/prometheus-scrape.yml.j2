@@ -9,3 +9,9 @@ scrape_configs:
       - targets: ['{{ netbox_bind }}:{{ netbox_port }}']
         labels:
           instance: {{ netbox_fqdn }}
+{% if netbox_prom_node_job | bool %}
+  # node_exporter on the physical hosts NetBox knows (tag {{ netbox_node_tag }}); the sync keeps the file.
+  - job_name: node
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/netbox/node.yml]
+{% endif %}

@@ -59,7 +59,8 @@
     # role default, so later default changes in the repo still apply.
     netbox_site_keys: [netbox_host, netbox_owner, netbox_ip, netbox_domain, netbox_data_dir, netbox_prom_config,
                        netbox_prom_url, netbox_grafana_provisioning, netbox_grafana_folder,
-                       netbox_site, netbox_static_devices, netbox_libvirt_roles, netbox_plugins, netbox_cables]
+                       netbox_site, netbox_static_devices, netbox_libvirt_roles, netbox_plugins, netbox_cables,
+                       netbox_prom_node_job]
     netbox_site_values: >-
       {{ dict(netbox_site_keys | zip(query('ansible.builtin.vars', *netbox_site_keys))) }}
   module_defaults:

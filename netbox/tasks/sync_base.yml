@@ -11,6 +11,7 @@
   loop:
     - {name: "{{ netbox_sync_tag }}", color: 9e9e9e, description: "Created or updated by netbox/playbooks/sync.yml"}
     - {name: "{{ netbox_managed_tag }}", color: 4caf50, description: "Managed by Ansible: in the AAP NetBox inventory source"}
+    - {name: "{{ netbox_node_tag }}", color: e6522c, description: "Runs node_exporter: a target of Prometheus's node job"}
     - {name: libvirt, color: 3f51b5, description: "Seen as a libvirt domain on a KVM host"}
     - {name: nios, color: ff5722, description: "Mirrored from Infoblox NIOS (NIOS is the IPAM)"}
   loop_control: { label: "{{ item.name }}" }

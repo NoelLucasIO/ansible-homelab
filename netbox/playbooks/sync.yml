@@ -191,6 +191,26 @@
     - name: Cables -> interfaces at both ends, then the cable
       ansible.builtin.import_tasks: ../tasks/sync_cables.yml
 
+    # Read back from NetBox rather than from this run's facts: a host that didn't answer today
+    # (or a partial run) must not drop out of Prometheus.
+    - name: Devices tagged {{ netbox_node_tag }}
+      ansible.builtin.uri:
+        url: "{{ netbox_url }}/api/dcim/devices/?tag={{ netbox_node_tag }}&status=active&limit=1000"
+        headers: {Authorization: "Bearer {{ netbox_auth }}", Accept: application/json}
+        validate_certs: "{{ netbox_validate_certs }}"
+      register: netbox_node_q
+
+    # A device named by FQDN is scraped by that name (instance "<fqdn>:<port>", as a static config
+    # gives); a short-named one (static devices) by its primary IPv4 with instance = its name.
+    - name: node_exporter targets
+      ansible.builtin.set_fact:
+        netbox_node_targets: >-
+          {% set l = [] %}{% for d in netbox_node_q.json.results | sort(attribute='name') %}{%
+          if '.' in d.name %}{% set _ = l.append({'targets': [d.name ~ ':' ~ netbox_node_port]}) %}{%
+          elif d.primary_ip4 %}{% set _ = l.append({'targets': [d.primary_ip4.address.split('/')[0] ~ ':' ~ netbox_node_port],
+                                                     'labels': {'instance': d.name}}) %}{%
+          endif %}{% endfor %}{{ l }}
+
     - name: Totals for the metrics file
       ansible.builtin.uri:
         url: "{{ netbox_url }}/api/{{ item }}/?limit=1&brief=true"
@@ -231,3 +251,22 @@
       vars:
         m: "{{ hostvars['localhost'].netbox_sync_metrics }}"
       when: netbox_textfile.stat.exists
+
+    - name: Prometheus target directory
+      ansible.builtin.file:
+        path: "{{ netbox_prom_config }}/targets/netbox"
+        state: directory
+        owner: "{{ netbox_owner }}"
+        group: "{{ netbox_owner }}"
+        mode: "0755"
+
+    # file_sd: Prometheus rereads the file by itself, no reload.
+    - name: node_exporter targets from NetBox
+      ansible.builtin.copy:
+        dest: "{{ netbox_prom_config }}/targets/netbox/node.yml"
+        owner: "{{ netbox_owner }}"
+        group: "{{ netbox_owner }}"
+        mode: "0644"
+        content: |
+          # Written by netbox/playbooks/sync.yml from the NetBox devices tagged {{ netbox_node_tag }}.
+          {{ hostvars['localhost'].netbox_node_targets | to_nice_yaml }}

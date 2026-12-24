@@ -93,6 +93,15 @@ netbox_site: Home Lab
 netbox_site_tz: "{{ netbox_tz }}"
 netbox_sync_tag: ansible-sync              # on everything the sync creates or updates
 netbox_managed_tag: ansible-managed        # on hosts Ansible manages: the AAP inventory source filters on it
+# Devices carrying this tag are Prometheus's node_exporter targets: every physical host the sync
+# records from facts gets it, and static devices with node_exporter: true. The sync writes them
+# to <netbox_prom_config>/targets/netbox/node.yml (file_sd) from NetBox, so a host that is down
+# during a sync stays a target. VMs are not included (their playbooks register them).
+netbox_node_tag: node-exporter
+netbox_node_port: 9100
+# true: netbox/deploy also defines the scrape job "node" on that file. Remove any hand-written
+# job named "node" from prometheus.yml first: two jobs with one name make the config invalid.
+netbox_prom_node_job: false
 netbox_sync_interfaces: '^(en|eth|br|bond|wl)[a-z0-9._-]*$'   # interfaces recorded (no veth/podman/virbr/vnet)
 netbox_sync_libvirt: true                  # KVM hosts: every libvirt domain becomes a VM in "<host>-kvm"
 netbox_sync_nios: true                     # NIOS networks become NetBox prefixes (NIOS stays the IPAM)
@@ -111,7 +120,7 @@ netbox_roles:                              # created on every sync; name -> colo
   - {name: Appliance, color: 607d8b, vm_role: true}
 # Things that can't report facts (firewall, switch, cameras): set the real list in site-vars.
 #   - {name: gw, role: Firewall, manufacturer: Protectli, model: V1410, platform: OPNsense,
-#      interface: igc1, address: 192.0.2.1/24, managed: true}
+#      interface: igc1, address: 192.0.2.1/24, managed: true, node_exporter: true}
 netbox_static_devices: []
 # Cables between device interfaces, "device:interface" each end (the topology view draws these).
 # Interfaces that don't exist yet (switch ports) are created. Created and updated, never deleted.
