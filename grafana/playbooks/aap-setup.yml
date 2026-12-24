@@ -30,7 +30,8 @@
     grafana_site_keys: [grafana_host, grafana_owner, grafana_provisioning, grafana_prom_config_dir, grafana_domain, grafana_site_vhost,
                         grafana_podman_host, grafana_workstation, grafana_lan_host_ip, grafana_wan_primary, grafana_wan_backup,
                         grafana_qbt_ip, grafana_qbt_host_ip, grafana_qbt_port, grafana_kea_pool_size,
-                        grafana_qfeeds_out_rule, grafana_qfeeds_in_rule, grafana_crowdsec_in_rules, grafana_crowdsec_out_rules]
+                        grafana_qfeeds_out_rule, grafana_qfeeds_in_rule, grafana_crowdsec_in_rules, grafana_crowdsec_out_rules,
+                        grafana_topology_nodes, grafana_topology_links]
     grafana_site: >-
       {{ dict(grafana_site_keys | zip(query('ansible.builtin.vars', *grafana_site_keys))) }}
   module_defaults:

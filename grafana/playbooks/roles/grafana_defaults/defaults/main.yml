@@ -48,3 +48,11 @@ grafana_qfeeds_out_rule: CHANGE_ME
 grafana_qfeeds_in_rule: CHANGE_ME
 grafana_crowdsec_in_rules: CHANGE_ME
 grafana_crowdsec_out_rules: CHANGE_ME
+
+# --- Lab Topology dashboard (canvas): nodes at x/y pixels, links measured on a switch port ----
+# nodes: {name, x, y, label?, color?}. links: {a, b, instance, port}: instance/port are the SNMP
+# labels (instance, ifName) of the port on node b that faces node a. Empty: an empty canvas.
+#   grafana_topology_nodes: [{name: gw, x: 500, y: 20, color: red}, {name: sw1, x: 500, y: 220}]
+#   grafana_topology_links: [{a: gw, b: sw1, instance: sw1, port: ether1}]
+grafana_topology_nodes: []
+grafana_topology_links: []

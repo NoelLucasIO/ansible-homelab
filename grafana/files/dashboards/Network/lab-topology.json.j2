@@ -1,0 +1,92 @@
+{#- Lab topology with live link traffic, on the canvas panel. Everything site-specific comes from
+    grafana_topology_nodes / grafana_topology_links (see grafana_defaults); with both empty this
+    renders an empty canvas. A link is measured on one switch port (SNMP if_mib): in = a -> b,
+    out = b -> a, where b is the switch that owns the port. -#}
+{%- set nw = 150 %}{% set nh = 46 %}{% set vw = 104 %}{% set vh = 22 %}
+{%- set pos = {} %}
+{%- for n in grafana_topology_nodes %}{% set _ = pos.update({n.name: n}) %}{% endfor %}
+{%- set ds = {'type': 'prometheus', 'uid': '${prom}'} %}
+{%- set targets = [] %}{% set elements = [] %}{% set conns = {} %}
+{%- for l in grafana_topology_links %}
+{%-   set a = pos[l.a] %}{% set b = pos[l.b] %}
+{%-   set sel = '{instance="' ~ l.instance ~ '",ifName="' ~ l.port ~ '"}[$__rate_interval])' %}
+{%-   set f_ab = l.a ~ ' → ' ~ l.b %}{% set f_ba = l.b ~ ' → ' ~ l.a %}{% set f_sum = l.a ~ ' ↔ ' ~ l.b %}
+{%-   for legend, expr in [(f_ab, 'rate(ifHCInOctets' ~ sel ~ ' * 8'), (f_ba, 'rate(ifHCOutOctets' ~ sel ~ ' * 8'),
+                           (f_sum, '(rate(ifHCInOctets' ~ sel ~ ' + rate(ifHCOutOctets' ~ sel ~ ') * 8')] %}
+{%-     set _ = targets.append({'datasource': ds, 'editorMode': 'code', 'expr': expr, 'instant': true, 'range': false,
+                                'legendFormat': legend, 'refId': 'Q' ~ (targets | length)}) %}
+{%-   endfor %}
+{#-   Anchors: leave a and enter b on the facing sides (canvas y points up, screen y points down). -#}
+{%-   set dx = b.x - a.x %}{% set dy = b.y - a.y %}
+{%-   if dx | abs > dy | abs %}{% set src = {'x': 1 if dx > 0 else -1, 'y': 0} %}{% else %}{% set src = {'x': 0, 'y': -1 if dy > 0 else 1} %}{% endif %}
+{%-   set _ = conns.setdefault(l.a, []).append({
+        'source': src, 'target': {'x': -src.x, 'y': -src.y}, 'targetName': l.b, 'path': 'straight',
+        'color': {'field': f_sum, 'fixed': 'text'}, 'size': {'fixed': 3, 'min': 1, 'max': 10},
+        'direction': {'mode': 'fixed', 'fixed': 'none'}}) %}
+{#-   Each direction's rate sits on the link next to the node it leaves. -#}
+{%-   for field, t in [(f_ab, 0.3), (f_ba, 0.7)] %}
+{%-     set _ = elements.append({
+          'type': 'metric-value', 'name': field,
+          'config': {'text': {'mode': 'field', 'field': field, 'fixed': ''}, 'color': {'fixed': 'text'},
+                     'align': 'center', 'valign': 'middle', 'size': 12},
+          'background': {'color': {'fixed': 'panel-bg'}},
+          'border': {'color': {'fixed': 'transparent'}, 'width': 0, 'radius': 4},
+          'constraint': {'horizontal': 'left', 'vertical': 'top'},
+          'placement': {'left': (a.x + nw / 2 + dx * t - vw / 2) | round | int, 'top': (a.y + nh / 2 + dy * t - vh / 2) | round | int,
+                        'width': vw, 'height': vh, 'rotation': 0}}) %}
+{%-   endfor %}
+{%- endfor %}
+{%- set nodes = [] %}
+{%- for n in grafana_topology_nodes %}
+{%-   set _ = nodes.append({
+        'type': 'rectangle', 'name': n.name,
+        'config': {'text': {'mode': 'fixed', 'fixed': n.label | default(n.name)}, 'color': {'fixed': 'text'},
+                   'align': 'center', 'valign': 'middle', 'size': 14},
+        'background': {'color': {'fixed': 'panel-bg'}},
+        'border': {'color': {'fixed': n.color | default('blue')}, 'width': 2, 'radius': 6},
+        'constraint': {'horizontal': 'left', 'vertical': 'top'},
+        'placement': {'left': n.x, 'top': n.y, 'width': nw, 'height': nh, 'rotation': 0},
+        'connections': conns.get(n.name, [])}) %}
+{%- endfor %}
+{%- set step = [{'color': 'text', 'value': none}, {'color': 'blue', 'value': 100000}, {'color': 'green', 'value': 10000000},
+                {'color': 'yellow', 'value': 100000000}, {'color': 'orange', 'value': 1000000000}, {'color': 'red', 'value': 5000000000}] %}
+{{- {
+  'uid': 'lab-topology',
+  'title': 'Lab Topology',
+  'description': 'Physical links between the lab devices with live traffic per direction, from the switches\' SNMP port counters (if_mib). Line colour: under 100 kb/s grey, then blue, green from 10 Mb/s, yellow from 100 Mb/s, orange from 1 Gb/s, red from 5 Gb/s. The topology itself is in NetBox.',
+  'tags': ['topology', 'switch', 'snmp', 'network', 'lab'],
+  'editable': false,
+  'graphTooltip': 0,
+  'fiscalYearStartMonth': 0,
+  'schemaVersion': 42,
+  'refresh': '1m',
+  'time': {'from': 'now-15m', 'to': 'now'},
+  'timepicker': {},
+  'timezone': 'browser',
+  'weekStart': '',
+  'annotations': {'list': [{'builtIn': 1, 'datasource': {'type': 'grafana', 'uid': '-- Grafana --'}, 'enable': true, 'hide': true,
+                            'iconColor': 'rgba(0, 211, 255, 1)', 'name': 'Annotations & Alerts', 'type': 'dashboard'}]},
+  'links': [
+    {'type': 'dashboards', 'title': 'Lab dashboards', 'tags': ['lab'], 'asDropdown': true, 'includeVars': false, 'keepTime': true,
+     'icon': 'external link', 'targetBlank': false, 'tooltip': '', 'url': ''},
+    {'type': 'link', 'title': 'MikroTik Switch', 'url': '/d/mikrotik-switch', 'icon': 'dashboard', 'keepTime': true, 'asDropdown': false,
+     'includeVars': false, 'targetBlank': false, 'tags': [], 'tooltip': 'Core switch ports'},
+    {'type': 'link', 'title': 'Juniper EX2200', 'url': '/d/juniper-ex2200', 'icon': 'dashboard', 'keepTime': true, 'asDropdown': false,
+     'includeVars': false, 'targetBlank': false, 'tags': [], 'tooltip': 'Access switch ports'}],
+  'templating': {'list': [{'name': 'prom', 'label': 'Prometheus', 'type': 'datasource', 'query': 'prometheus', 'hide': 2,
+                           'current': {'selected': false, 'text': 'Prometheus', 'value': grafana_prom_ds_uid},
+                           'options': [], 'refresh': 1, 'regex': '', 'includeAll': false, 'multi': false, 'skipUrlSync': false}]},
+  'panels': [{
+    'id': 1, 'type': 'canvas', 'title': 'Links and traffic (bits per second, each direction)',
+    'description': 'Each number is the traffic leaving the node it sits next to. Rates are averaged over the rate interval.',
+    'datasource': ds, 'interval': '1m', 'gridPos': {'h': 20, 'w': 24, 'x': 0, 'y': 0},
+    'fieldConfig': {'defaults': {'unit': 'bps', 'decimals': 1, 'color': {'mode': 'thresholds'},
+                                 'thresholds': {'mode': 'absolute', 'steps': step}}, 'overrides': []},
+    'options': {'inlineEditing': false, 'showAdvancedTypes': true, 'panZoom': true, 'zoomToContent': true,
+                'tooltip': {'mode': 'none', 'disableForOneClick': false},
+                'root': {'type': 'frame', 'name': 'root', 'elements': nodes + elements,
+                         'background': {'color': {'fixed': 'transparent'}}, 'border': {'color': {'fixed': 'dark-green'}},
+                         'constraint': {'horizontal': 'left', 'vertical': 'top'},
+                         'placement': {'left': 0, 'top': 0, 'width': 100, 'height': 100, 'rotation': 0}}},
+    'targets': targets}]
+} | to_nice_json(indent=2) }}
