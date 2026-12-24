@@ -202,7 +202,7 @@
 
     # A device named by FQDN is scraped by that name (instance "<fqdn>:<port>", as a static config
     # gives); a short-named one (static devices) by its primary IPv4 with instance = its name.
-    - name: node_exporter targets
+    - name: Targets for node_exporter
       ansible.builtin.set_fact:
         netbox_node_targets: >-
           {% set l = [] %}{% for d in netbox_node_q.json.results | sort(attribute='name') %}{%
@@ -261,7 +261,7 @@
         mode: "0755"
 
     # file_sd: Prometheus rereads the file by itself, no reload.
-    - name: node_exporter targets from NetBox
+    - name: Targets file for node_exporter, from NetBox
       ansible.builtin.copy:
         dest: "{{ netbox_prom_config }}/targets/netbox/node.yml"
         owner: "{{ netbox_owner }}"
