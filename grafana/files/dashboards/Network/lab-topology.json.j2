@@ -23,7 +23,12 @@
         'source': src, 'target': {'x': -src.x, 'y': -src.y}, 'targetName': l.b, 'path': 'straight',
         'color': {'field': f_sum, 'fixed': 'text'}, 'size': {'fixed': 3, 'min': 1, 'max': 10},
         'direction': {'mode': 'fixed', 'fixed': 'none'}}) %}
-{#-   Each direction's rate sits on the link next to the node it leaves. -#}
+{#-   Each direction's rate sits beside the link (lines are drawn over elements), next to the node it leaves. -#}
+{#-   p and s: where the line leaves a, and its vector to where it enters b; u: unit normal. -#}
+{%-   set px = a.x + nw / 2 + src.x * nw / 2 %}{% set py = a.y + nh / 2 - src.y * nh / 2 %}
+{%-   set sx = b.x + nw / 2 - src.x * nw / 2 - px %}{% set sy = b.y + nh / 2 + src.y * nh / 2 - py %}
+{%-   set len = (sx * sx + sy * sy) ** 0.5 %}{% set ux = -sy / len %}{% set uy = sx / len %}
+{%-   set off = (vw / 2 + 4) * (ux | abs) + (vh / 2 + 4) * (uy | abs) %}
 {%-   for field, t in [(f_ab, 0.3), (f_ba, 0.7)] %}
 {%-     set _ = elements.append({
           'type': 'metric-value', 'name': field,
@@ -32,7 +37,7 @@
           'background': {'color': {'fixed': 'panel-bg'}},
           'border': {'color': {'fixed': 'transparent'}, 'width': 0, 'radius': 4},
           'constraint': {'horizontal': 'left', 'vertical': 'top'},
-          'placement': {'left': (a.x + nw / 2 + dx * t - vw / 2) | round | int, 'top': (a.y + nh / 2 + dy * t - vh / 2) | round | int,
+          'placement': {'left': (px + sx * t + ux * off - vw / 2) | round | int, 'top': (py + sy * t + uy * off - vh / 2) | round | int,
                         'width': vw, 'height': vh, 'rotation': 0}}) %}
 {%-   endfor %}
 {%- endfor %}
