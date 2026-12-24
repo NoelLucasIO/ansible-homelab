@@ -52,7 +52,9 @@
     netbox_aap_update_inventory: false
     netbox_secrets_file: "{{ lookup('ansible.builtin.env', 'HOME') }}/netbox-aap-secrets.txt"   # outside the repo
     netbox_sync_schedule: "DTSTART;TZID=America/New_York:20261129T052300 RRULE:FREQ=DAILY;INTERVAL=1"
-    aap_ee: homelab-ee                                         # needs netbox.netbox; inventory sources ignore the project default EE
+    # Needs netbox.netbox; inventory sources ignore the project default EE. Not homelab-ee: its
+    # ansible-core (<= 2.20) can't run modules on Python 3.15 targets (Fedora 45).
+    aap_ee: homelab-ee-next
     # Site values copied into the inventory (from -e @../site-vars.yml); everything else keeps its
     # role default, so later default changes in the repo still apply.
     netbox_site_keys: [netbox_host, netbox_owner, netbox_ip, netbox_domain, netbox_data_dir, netbox_prom_config,
