@@ -1,0 +1,6 @@
+# {{ ansible_managed }}
+# JSON, so YAML true/false become Python True/False.
+import json
+
+PLUGINS = json.loads(r'''{{ netbox_plugins | map(attribute='name') | list | to_json }}''')
+PLUGINS_CONFIG = json.loads(r'''{{ dict(netbox_plugins | map(attribute='name') | zip(netbox_plugins | map(attribute='config', default={}))) | to_json }}''')

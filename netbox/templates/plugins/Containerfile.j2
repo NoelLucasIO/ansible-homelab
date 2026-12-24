@@ -1,0 +1,9 @@
+# {{ ansible_managed }}
+# netbox-docker wiki, "Using Netbox Plugins": install into the image's venv, then collectstatic
+# with the plugins enabled (the key is only used for this build step).
+FROM {{ netbox_image_base }}
+COPY plugin_requirements.txt /opt/netbox/
+RUN /usr/local/bin/uv pip install -r /opt/netbox/plugin_requirements.txt
+COPY plugins.py /etc/netbox/config/plugins.py
+RUN {% for dir in netbox_plugins | map(attribute='static_dirs', default=[]) | flatten %}mkdir -p /opt/netbox/netbox/static/{{ dir }} && {% endfor %}DEBUG="true" SECRET_KEY="dummyKeyWithMinimumLength-------------------------" \
+    /opt/netbox/venv/bin/python /opt/netbox/netbox/manage.py collectstatic --no-input

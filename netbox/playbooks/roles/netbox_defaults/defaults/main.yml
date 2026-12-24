@@ -16,6 +16,23 @@ netbox_tz: America/New_York
 netbox_image: docker.io/netboxcommunity/netbox:v4.7.6-5.1.2
 netbox_valkey_image: docker.io/valkey/valkey:9.2
 
+# --- Plugins (optional): a local image built on top of netbox_image --------------------
+# pip: pinned PyPI requirement; name: Python module for PLUGINS; config: its PLUGINS_CONFIG;
+# static_dirs: directories under /opt/netbox/netbox/static the plugin expects to exist.
+# Plugins are tied to a NetBox minor release: check each plugin's compatibility table BEFORE
+# bumping netbox_image, and bump both together (or empty this list first).
+#   - {pip: "netbox-topology-views==5.0.3", name: netbox_topology_views,       # NetBox 4.7.x
+#      config: {allow_coordinates_saving: true, always_save_coordinates: true},
+#      static_dirs: [netbox_topology_views/img]}
+netbox_plugins: []
+netbox_image_base: "{{ (image_pins | default({})).get(netbox_image, netbox_image) }}"   # Tideline may pin a newer tag
+# What the containers run. With plugins, the tag carries the base tag and a hash of the list,
+# so a change to either builds a new image and restarts the units.
+netbox_image_run: >-
+  {{ ('localhost/' ~ netbox_name ~ '-plugins:' ~ netbox_image_base.split(':')[-1] ~ '-'
+      ~ (netbox_plugins | to_json(sort_keys=true) | hash('sha1'))[:8])
+     if netbox_plugins | length > 0 else netbox_image_base }}
+
 # --- The Podman host (Postgres, NPM, Prometheus and Grafana run there too) -----------
 netbox_host: fedora                        # inventory name
 netbox_owner: CHANGE_ME                    # owner of the rootless postgres/prometheus/grafana Quadlets (lingering on)
@@ -96,3 +113,8 @@ netbox_roles:                              # created on every sync; name -> colo
 #   - {name: gw, role: Firewall, manufacturer: Protectli, model: V1410, platform: OPNsense,
 #      interface: igc1, address: 192.0.2.1/24, managed: true}
 netbox_static_devices: []
+# Cables between device interfaces, "device:interface" each end (the topology view draws these).
+# Interfaces that don't exist yet (switch ports) are created. Created and updated, never deleted.
+#   - {a: "gw:igc2", b: "sw1:ge-0/0/0"}
+#   - {a: "host1.example.com:eno1", b: "sw1:ge-0/0/1", label: "patch 12", color: 2196f3}
+netbox_cables: []

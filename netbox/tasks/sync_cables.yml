@@ -1,0 +1,35 @@
+---
+# netbox_cables: [{a: "device:interface", b: "device:interface", label?, color?}]. Device names
+# may contain dots, interface names colons never: split on the last colon.
+- name: Cable ends are "device:interface"
+  ansible.builtin.assert:
+    that:
+      - item.a is match('^[^:]+:.+$')
+      - item.b is match('^[^:]+:.+$')
+    fail_msg: "netbox_cables entry {{ item }}: a and b must be \"device:interface\"."
+    quiet: true
+  loop: "{{ netbox_cables }}"
+
+# Same type the fact sync writes ("other"), so the two never fight over an interface.
+- name: Interfaces at the cable ends
+  netbox.netbox.netbox_device_interface:
+    data:
+      device: "{{ item.rsplit(':', 1)[0] }}"
+      name: "{{ item.rsplit(':', 1)[1] }}"
+      type: other
+    state: present
+  loop: "{{ (netbox_cables | map(attribute='a') | list + netbox_cables | map(attribute='b') | list) | unique }}"
+
+- name: Cables
+  netbox.netbox.netbox_cable:
+    data: >-
+      {{ {'termination_a_type': 'dcim.interface',
+          'termination_a': {'device': item.a.rsplit(':', 1)[0], 'name': item.a.rsplit(':', 1)[1]},
+          'termination_b_type': 'dcim.interface',
+          'termination_b': {'device': item.b.rsplit(':', 1)[0], 'name': item.b.rsplit(':', 1)[1]},
+          'status': 'connected', 'tags': [netbox_sync_tag]}
+         | combine({'label': item.label} if item.label is defined else {})
+         | combine({'color': item.color} if item.color is defined else {}) }}
+    state: present
+  loop: "{{ netbox_cables }}"
+  loop_control: { label: "{{ item.a }} <-> {{ item.b }}" }

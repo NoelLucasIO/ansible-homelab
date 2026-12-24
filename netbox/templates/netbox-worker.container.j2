@@ -6,7 +6,7 @@ After={{ netbox_name }}.service
 
 [Container]
 ContainerName={{ netbox_name }}-worker
-Image={{ (image_pins | default({})).get(netbox_image, netbox_image) }}
+Image={{ netbox_image_run }}
 Network=host
 LogDriver=journald
 User=999

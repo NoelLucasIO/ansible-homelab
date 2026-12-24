@@ -42,6 +42,39 @@
   environment: "{{ netbox_user_env }}"
   register: netbox_images
 
+# Plugins: netbox-docker's documented way (a derived image; collectstatic picks up their static
+# files). The tag changes with the base image or the plugin list, so "present" is enough.
+- name: Plugin image
+  when: netbox_plugins | length > 0
+  block:
+    - name: Plugin image build directory
+      ansible.builtin.file:
+        path: "{{ netbox_config_dir }}/build"
+        state: directory
+        owner: "{{ netbox_owner }}"
+        group: "{{ netbox_owner }}"
+        mode: "0750"
+
+    - name: Containerfile, plugins.py and requirements
+      ansible.builtin.template:
+        src: "{{ playbook_dir | dirname }}/templates/plugins/{{ item }}.j2"
+        dest: "{{ netbox_config_dir }}/build/{{ item }}"
+        owner: "{{ netbox_owner }}"
+        group: "{{ netbox_owner }}"
+        mode: "0640"
+      loop: [Containerfile, plugins.py, plugin_requirements.txt]
+
+    - name: "Build {{ netbox_image_run }}"
+      containers.podman.podman_image:
+        name: "{{ netbox_image_run }}"
+        path: "{{ netbox_config_dir }}/build"
+        build:
+          file: "{{ netbox_config_dir }}/build/Containerfile"
+        state: present
+      become: true
+      become_user: "{{ netbox_owner }}"
+      environment: "{{ netbox_user_env }}"
+
 # Rootless Podman secrets, mounted as files under /run/secrets (netbox-docker reads them there);
 # never in the unit or the environment file.
 - name: Podman secrets

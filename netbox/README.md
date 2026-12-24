@@ -24,7 +24,8 @@ AAP inventory "homelab-netbox" ◀── source "NetBox" (inventory/netbox.yml, 
 | Piece | Does |
 |---|---|
 | `playbooks/deploy.yml` | Role and database (with `ltree`) on the existing Postgres; NetBox's own Valkey; the web (Granian) and worker containers from the pinned netbox-docker image; secrets as Podman secrets mounted under `/run/secrets`; waits for migrations; creates/keeps the automation API token; Prometheus scrape + alert rules; Grafana dashboard; NPM proxy host (wildcard cert, LAN-only, `/metrics` blocked); NIOS A record; end-to-end check through NPM. |
-| `playbooks/sync.yml` | Gathers facts from `netbox_sync_targets`, lists libvirt domains on KVM hosts, reads NIOS networks, and creates/updates: site, roles, platforms, a cluster per KVM host, devices (vendor, model, serial, interfaces, IPv4, primary IP), VMs (vCPU, memory, state, interfaces, IPv4, primary IP), libvirt-only appliances (NIOS, vTM, HCP, PBS, ...), static devices (firewall, switch, cameras), prefixes. Never deletes. Writes `netbox_sync.prom` for Prometheus. |
+| `netbox_plugins` | Optional. Builds `localhost/netbox-plugins:<base tag>-<hash>` on the host from the pinned image (netbox-docker's documented way: `uv pip install`, `plugins.py`, `collectstatic`) and runs web and worker from it. Plugin migrations run on start with NetBox's own. |
+| `playbooks/sync.yml` | Gathers facts from `netbox_sync_targets`, lists libvirt domains on KVM hosts, reads NIOS networks, and creates/updates: site, roles, platforms, a cluster per KVM host, devices (vendor, model, serial, interfaces, IPv4, primary IP), VMs (vCPU, memory, state, interfaces, IPv4, primary IP), libvirt-only appliances (NIOS, vTM, HCP, PBS, ...), static devices (firewall, switch, cameras), prefixes, cables from `netbox_cables` (with the interfaces at both ends). Never deletes. Writes `netbox_sync.prom` for Prometheus. |
 | `inventory/netbox.yml` | `netbox.netbox.nb_inventory` config for the AAP inventory source: hosts tagged `ansible-managed` with a primary IPv4, groups by role, platform, site, cluster (`cluster_fedora-kvm`) and tag, plus `kvm_hosts` and `windows`; local config context data become host variables. |
 | `playbooks/aap-setup.yml` | Credential types and credentials (secrets generated on the first run), job templates **NetBox deploy / sync / remove**, a daily sync schedule, and the inventory **homelab-netbox** with its NetBox source, beside **homelab**. |
 | `playbooks/remove.yml` | Stops and removes it; database and data stay unless `netbox_drop_data=true`. |
@@ -63,6 +64,12 @@ node_exporter's textfile collector for the sync metrics. The EE needs `netbox.ne
      - {name: gw, role: Firewall, manufacturer: Protectli, model: V1410, platform: OPNsense,
         interface: igc1, address: 192.0.2.1/24, managed: true}
      - {name: sw1, role: Switch, manufacturer: Juniper, model: EX2200-C-12T-2G, platform: Junos}
+   netbox_cables:                           # optional: what the topology view draws
+     - {a: "gw:igc1", b: "sw1:ge-0/0/0"}
+   netbox_plugins:                          # optional
+     - {pip: "netbox-topology-views==5.0.3", name: netbox_topology_views,
+        config: {allow_coordinates_saving: true, always_save_coordinates: true},
+        static_dirs: [netbox_topology_views/img]}
    ```
 
 2. **AAP:** `ansible-playbook playbooks/aap-setup.yml -e @../hcp-vm/aap.local.yml -e @../site-vars.yml`.
@@ -107,7 +114,13 @@ Alerts: `NetBoxDown`, `NetBoxServerErrors`, `NetBoxSyncStale` (no success for
 - Logs: `journalctl --user -u netbox -u netbox-worker -u netbox-valkey` on the host (and Loki).
 - Upgrade: read the NetBox and netbox-docker release notes, compare `templates/launch-netbox.sh.j2`
   with the new image's script (`podman run --rm --entrypoint cat <image> /opt/netbox/launch-netbox.sh`),
-  bump `netbox_image`, run **NetBox deploy** (migrations run on start).
+  bump `netbox_image`, run **NetBox deploy** (migrations run on start). With `netbox_plugins`,
+  first check every plugin's NetBox compatibility table and bump its `pip` pin in the same change
+  (netbox-topology-views supports exactly one NetBox minor per release); if a plugin has no
+  release for the new NetBox yet, stay put or empty the list.
+- Topology (netbox-topology-views): **Plugins → Topology** draws devices and the cables between
+  them. Links come from `netbox_cables`; VMs are not drawn. Drag once to lay it out: positions
+  are saved (`allow_coordinates_saving`). Exports to PNG and draw.io XML.
 - Rotate the API token: rerun aap-setup typing all five values (a new token is generated), then
   **NetBox deploy**. The admin password is only used when the user is first created; change it in
   the UI afterwards.
@@ -124,5 +137,6 @@ Alerts: `NetBoxDown`, `NetBoxServerErrors`, `NetBoxSyncStale` (no success for
 | `tasks/` | Deploy steps; `sync_*.yml` for the sync; AAP helpers |
 | `templates/*.container.j2` | Quadlets: `netbox`, `netbox-worker`, `netbox-valkey` |
 | `templates/netbox.env.j2`, `launch-netbox.sh.j2`, `valkey.conf.j2`, `db.sql.j2` | Configuration |
+| `templates/plugins/` | Containerfile, `plugins.py` and requirements for the plugin image |
 | `templates/observability/` | Scrape config, alert rules, Grafana provider and dashboard |
 | `templates/netbox_sync.prom.j2` | Sync metrics for node_exporter's textfile collector |

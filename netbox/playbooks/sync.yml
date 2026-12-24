@@ -80,6 +80,7 @@
     netbox.netbox.netbox_virtual_machine: *nb
     netbox.netbox.netbox_vm_interface: *nb
     netbox.netbox.netbox_prefix: *nb
+    netbox.netbox.netbox_cable: *nb
   vars:
     netbox_auth: "nbt_{{ netbox_api_key }}.{{ netbox_api_token }}"
     netbox_targets: "{{ query('ansible.builtin.inventory_hostnames', netbox_sync_targets) }}"
@@ -186,6 +187,9 @@
       loop_control:
         loop_var: nb_s
         label: "{{ nb_s.name }}"
+
+    - name: Cables -> interfaces at both ends, then the cable
+      ansible.builtin.import_tasks: ../tasks/sync_cables.yml
 
     - name: Totals for the metrics file
       ansible.builtin.uri:

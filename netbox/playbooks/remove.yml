@@ -82,7 +82,7 @@
       containers.podman.podman_image:
         name: "{{ item }}"
         state: absent
-      loop: ["{{ netbox_image }}", "{{ netbox_valkey_image }}"]
+      loop: "{{ [netbox_image_run, netbox_image_base, netbox_image, netbox_valkey_image] | unique }}"
       become: true
       become_user: "{{ netbox_owner }}"
       environment: "{{ netbox_user_env }}"
