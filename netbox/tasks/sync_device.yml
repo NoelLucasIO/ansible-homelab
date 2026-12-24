@@ -8,8 +8,13 @@
       {{ hostvars[nb_h].netbox_manufacturer | default(
          (hostvars[nb_h].ansible_facts.system_vendor | default('') is search('(?i)^(|na|to be filled.*|default string|system manufacturer)$'))
          | ternary('Unknown', hostvars[nb_h].ansible_facts.system_vendor | default('Unknown'))) }}
+    # Lenovo puts the machine type (30E1S68903) in product_name and the model name in product_version.
     nb_model: >-
       {{ hostvars[nb_h].netbox_device_type | default(
+         hostvars[nb_h].ansible_facts.product_version
+         if hostvars[nb_h].ansible_facts.system_vendor | default('') | upper == 'LENOVO'
+            and hostvars[nb_h].ansible_facts.product_version | default('') is not search('(?i)^(|na|invalid|none|not specified|to be filled.*|default string)$')
+         else
          (hostvars[nb_h].ansible_facts.product_name | default('') is search('(?i)^(|na|to be filled.*|default string|system product name)$'))
          | ternary('Unknown', hostvars[nb_h].ansible_facts.product_name | default('Unknown'))) }}
     nb_serial: >-
