@@ -16,6 +16,7 @@ nut_vendorid: ""                     # "" = the one USB UPS on the host (any mak
 nut_host_overrides: {}
 nut_shutdown_charge_percent: "{{ (nut_host_overrides[inventory_hostname] | default({})).charge_percent | default(50) }}"
 nut_shutdown_runtime_seconds: "{{ (nut_host_overrides[inventory_hostname] | default({})).runtime_seconds | default(600) }}"
+nut_pollonly: "{{ (nut_host_overrides[inventory_hostname] | default({})).pollonly | default(false) }}"  # CyberPower: skip the USB interrupt pipe
 
 # --- Shutdown. The UPS's outlets are always cut after the host halts (killpower), so a
 # host that finished shutting down while mains came back still powers on again.

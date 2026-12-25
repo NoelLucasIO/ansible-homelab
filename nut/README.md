@@ -24,6 +24,10 @@ The shutdown has to finish on what's left after the threshold. With a Back-UPS 1
 ≤ 5 min for the guests (in parallel) plus the host's own shutdown. A host with a bigger load
 or a weaker battery wants a higher `nut_shutdown_charge_percent` or `nut_shutdown_runtime_seconds`.
 
+The runtime estimate follows the load, so a load spike can push it under the threshold with the
+battery full: only a message on mains, but an immediate shutdown on battery. Keep the threshold
+below the dips seen on mains (`min_over_time(nut_battery_runtime_seconds[14d])`).
+
 ## Setup
 
 1. **BIOS/UEFI on each host:** *AC power recovery* = **Power On** (or *Last state*). Without
@@ -31,7 +35,7 @@ or a weaker battery wants a higher `nut_shutdown_charge_percent` or `nut_shutdow
 2. **Site values** (`site-vars.yml`):
    ```yaml
    nut_hosts_default: server1.example.com     # survey default: host(s) with a UPS on USB, never "all"
-   nut_host_overrides:                        # optional, per host: charge_percent, runtime_seconds
+   nut_host_overrides:                        # optional, per host: charge_percent, runtime_seconds, pollonly
      server1.example.com: {runtime_seconds: 420}
    nut_prom_host: fedora.example.com
    nut_prom_rules_dir: /srv/prometheus/config/rules.d

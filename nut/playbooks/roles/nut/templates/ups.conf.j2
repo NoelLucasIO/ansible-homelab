@@ -9,6 +9,9 @@ maxretry = 3
 {% endif %}
   desc = "{{ nut_ups_desc }}"
   pollinterval = 5
+{% if nut_pollonly | bool %}
+  pollonly
+{% endif %}
   # Raise low battery ourselves, well before the UPS would (its own LB is ~10%):
   # whichever comes first, charge or estimated runtime left.
   ignorelb
