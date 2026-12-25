@@ -16,3 +16,5 @@ porkbun-ddns.env
 
 # local Claude Code config (agents, settings)
 .claude/
+
+.codex/
