@@ -9,8 +9,10 @@ localworker_api_key_file: "{{ localworker_home }}/.config/llama/apikey"
 localworker_router_dir: "{{ localworker_home }}/.config/llama/router"
 
 # Use only the pinned local files. The second Qwen4 shard lives beside the first.
-localworker_chat_path: "{{ localworker_home }}/.cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/3260a77d6f04ad2a5b227b1915b6a1d148140fad/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"
-localworker_embed_path: /srv/models/models--nomic-ai--nomic-embed-text-v1.5-GGUF/snapshots/0188c9bf409793f810680a5a431e7b899c46104c/nomic-embed-text-v1.5.Q8_0.gguf
+localworker_chat_path: "{{ localworker_home }}/.cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/\
+  3260a77d6f04ad2a5b227b1915b6a1d148140fad/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"
+localworker_embed_path: "/srv/models/models--nomic-ai--nomic-embed-text-v1.5-GGUF/snapshots/\
+  0188c9bf409793f810680a5a431e7b899c46104c/nomic-embed-text-v1.5.Q8_0.gguf"
 localworker_alias: local-coder
 localworker_readest_alias: Qwen/Qwen3-8B-GGUF:Q5_K_M  # previously saved by Readest
 localworker_embed_alias: nomic-embed
@@ -31,6 +33,7 @@ localworker_bin_dir: "{{ localworker_home }}/.local/bin"
 localworker_max_output_tokens: 8192
 localworker_tools: "Read,Grep,Glob,Bash(git diff:*)"
 localworker_skill_dir: "{{ localworker_home }}/.claude/skills/{{ localworker_name }}"
+localworker_codex_skill_dir: "{{ localworker_home }}/.agents/skills/{{ localworker_name }}"
 
 # The router itself always starts. The existing AAP switch controls inference tests.
 localworker_start: true

@@ -89,7 +89,7 @@
           survey: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-deploy.yml.j2') | from_yaml }}"
         - name: Localworker remove
           playbook: localworker/playbooks/remove.yml
-          description: Remove only the localworker wrapper and skill, leaving the shared router running
+          description: Remove the localworker wrapper and both skills, leaving the shared router running
           timeout: 600
           survey: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-remove.yml.j2') | from_yaml }}"
       loop_control:

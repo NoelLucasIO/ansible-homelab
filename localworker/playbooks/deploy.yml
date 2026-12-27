@@ -23,6 +23,37 @@
       ansible.builtin.import_tasks: ../tasks/install.yml
       tags: [install]
 
+  handlers:
+    - name: Reload Codex unit files
+      ansible.builtin.systemd_service:
+        scope: user
+        daemon_reload: true
+      become: true
+      become_user: "{{ localworker_owner }}"
+      environment: "{{ localworker_user_env }}"
+
+    - name: Check whether Codex web is running
+      ansible.builtin.systemd_service:
+        name: codex-web.service
+        scope: user
+      become: true
+      become_user: "{{ localworker_owner }}"
+      environment: "{{ localworker_user_env }}"
+      register: localworker_web
+      listen: Refresh Codex web
+
+    - name: Restart Codex web only if already active
+      ansible.builtin.systemd_service:
+        name: codex-web.service
+        scope: user
+        state: restarted
+      become: true
+      become_user: "{{ localworker_owner }}"
+      environment: "{{ localworker_user_env }}"
+      when: localworker_web.status.ActiveState == 'active'
+      listen: Refresh Codex web
+
+  post_tasks:
     - name: Verify the shared endpoint
       ansible.builtin.import_tasks: ../tasks/verify.yml
       when: not ansible_check_mode

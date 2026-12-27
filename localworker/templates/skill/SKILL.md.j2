@@ -6,17 +6,16 @@ description: Delegate mechanical, self-contained reading work (summarizing files
 
 # {{ localworker_name }}
 
-`{{ localworker_name }} "<task>"` runs the task on Qwen4 ({{ localworker_alias }},
-llama.cpp on 127.0.0.1:{{ localworker_port }}) inside headless Claude Code. It costs no
-Anthropic quota. It is a capable reader and a weak reasoner: give it the legwork, keep the
-judgment.
+From Codex or Claude Code, run `{{ localworker_name }} "<task>"` for read-only work.
+The wrapper runs headless Claude Code against local Qwen4 (`{{ localworker_alias }}`)
+through the shared llama.cpp router on `127.0.0.1:{{ localworker_port }}`.
 
 ## Before delegating
 
-- Check it is up: `curl -fsS -m 2 http://127.0.0.1:{{ localworker_port }}/health`.
+- Check the router with `curl -fsS -m 2 http://127.0.0.1:{{ localworker_port }}/health`.
 - If it is down, start the shared router with `systemctl --user start {{ localworker_unit }}`
   and wait for its health check. The first chat request wakes the model.
-- Leave the router running. Codex RAG and Readest share it. Their chat requests
+- Leave the router running. The local RAG app and Readest share it. Their chat requests
   use the same slot, while Nomic handles embeddings separately on the CPU.
 
 ## Good tasks
@@ -36,8 +35,8 @@ or edits. Its tools are read-only ({{ localworker_tools }}).
 - Small: about 30k tokens of room per task after its own prompt. Split big sweeps by
   directory rather than one task over a whole repo.
 - One at a time: the server has one slot; parallel calls queue.
-- Expect ~20 s of startup (its 13k-token prompt) plus the work. Run it with a Bash timeout
-  of at least 300000 ms.
+- Allow at least 300 seconds for the command. A cold start or a queued chat can
+  take longer than a warm request.
 
 ## After
 

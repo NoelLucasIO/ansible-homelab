@@ -51,7 +51,7 @@ starts either way. Verification checks authentication, the model list and
 Readest alias, two 768-dimensional embeddings and an Anthropic Messages reply.
 Run `playbooks/aap-setup.yml` with your usual AAP and site variables to refresh
 the surveys after syncing Git. **Localworker remove** only removes the worker
-command and Claude skill. The router is shared infrastructure.
+command and the two managed skill files. The shared router keeps running.
 
 ## P620 settings
 
@@ -72,6 +72,11 @@ curl -fsS http://127.0.0.1:8080/health
 localworker "List the deploy tasks under ~/ansible/ansible-homelab/hearth and summarize each."
 ```
 
-The installed Claude Code skill describes the read-only workflow.
+Ansible renders the same read-only instructions from `templates/skill/SKILL.md.j2`
+to `~/.agents/skills/localworker/SKILL.md` for Codex and
+`~/.claude/skills/localworker/SKILL.md` for Claude Code. Both use the same wrapper,
+router port and model alias. The Codex skill is installed even when
+`localworker_manage_rag=false`, which controls only the private RAG app.
+
 `LOCALWORKER_TOOLS` overrides allowed tools for one invocation. Verify important results
 against the source files, especially lists returned from searches.

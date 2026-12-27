@@ -9,6 +9,7 @@
   loop:
     - "{{ localworker_bin_dir }}"
     - "{{ localworker_skill_dir }}"
+    - "{{ localworker_codex_skill_dir }}"
 
 - name: Worker command
   ansible.builtin.template:
@@ -19,10 +20,13 @@
     group: "{{ localworker_group }}"
     mode: "0755"
 
-- name: Lead instructions (user-scope Claude Code skill)
+- name: Install the same localworker skill for Claude Code and Codex
   ansible.builtin.template:
     src: "{{ playbook_dir | dirname }}/templates/skill/SKILL.md.j2"
-    dest: "{{ localworker_skill_dir }}/SKILL.md"
+    dest: "{{ item }}/SKILL.md"
     owner: "{{ localworker_owner }}"
     group: "{{ localworker_group }}"
     mode: "0644"
+  loop:
+    - "{{ localworker_skill_dir }}"
+    - "{{ localworker_codex_skill_dir }}"

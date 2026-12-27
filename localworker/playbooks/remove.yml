@@ -12,7 +12,7 @@
         database: passwd
         key: "{{ localworker_owner }}"
 
-    - name: Remove the wrapper and managed skill only
+    - name: Remove only the wrapper and the two managed skill files
       ansible.builtin.file:
         path: "{{ item }}"
         state: absent
@@ -21,3 +21,4 @@
       loop:
         - "{{ localworker_bin_dir }}/{{ localworker_name }}"
         - "{{ localworker_skill_dir }}/SKILL.md"
+        - "{{ localworker_codex_skill_dir }}/SKILL.md"
