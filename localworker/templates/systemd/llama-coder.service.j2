@@ -15,6 +15,7 @@ CPUAffinity={{ localworker_cpus }}
 Nice={{ localworker_nice }}
 ExecStart={{ localworker_llama_server }} \
   -hf {{ localworker_model }} --jinja --alias {{ localworker_alias }} \
+  --no-mmproj --reasoning off --reasoning-effort off \
   -c {{ localworker_ctx }} --parallel 1 \
   -ngl 99 --n-cpu-moe {{ localworker_n_cpu_moe }} -t {{ localworker_threads }} \
   -fa on -ctk q8_0 -ctv q8_0 --load-mode none \
@@ -22,7 +23,7 @@ ExecStart={{ localworker_llama_server }} \
   --api-key-file {{ localworker_api_key_file }}
 Restart=on-failure
 RestartSec=5
-# Freeing ~18 GB of weights takes a while; don't SIGKILL it mid-shutdown.
+# Allow time to release the model weights on shutdown.
 TimeoutStopSec=60
 
 # No [Install]: started on demand (systemctl --user start {{ localworker_unit }}), never at boot.

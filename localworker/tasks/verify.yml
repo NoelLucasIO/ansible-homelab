@@ -19,7 +19,7 @@
 - name: Test the running coder
   when: localworker_now.status.ActiveState | default('') == 'active'
   block:
-    - name: Health (the first start downloads the model, ~18 GB)
+    - name: Wait for the model to load, including any first download
       ansible.builtin.uri:
         url: "http://127.0.0.1:{{ localworker_port }}/health"
       register: localworker_health

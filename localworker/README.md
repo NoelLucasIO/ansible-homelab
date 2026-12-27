@@ -10,7 +10,7 @@ lead Claude session ──Bash──► localworker "task"
                                   │  ANTHROPIC_BASE_URL=http://127.0.0.1:8091
                                   ▼
              llama-coder.service   llama-server, Anthropic /v1/messages, API key required
-             Qwen3-Coder-30B-A3B Q4_K_M: attention + some experts on the GPU, the rest in RAM
+             Qwen4-35B-A3B UD-Q4_K_M, 34 layers of routed experts in RAM
              Conflicts=llama-server.service (the GPU holds one model at a time)
 ```
 
@@ -27,7 +27,7 @@ and Readest X-Ray via [hearth](../hearth/README.md)) and starting that stops the
    Code skill in `~/.claude/skills/localworker/SKILL.md`. With `localworker_start=true` it then
    starts the coder.
 2. **Verify** (only when the coder runs): `/health`, then a `/v1/messages` request with the key.
-   The first start downloads the model (about 18 GB).
+   The first start downloads two GGUF shards (35.2 GB total) unless already cached.
 
 `playbooks/remove.yml` stops the coder, removes the unit, the command and the skill, and starts
 `llama-server.service` again if it is enabled. The downloaded model stays.
@@ -36,14 +36,20 @@ and Readest X-Ray via [hearth](../hearth/README.md)) and starting that stops the
 
 | Setting | Value | Why |
 |---|---|---|
-| `localworker_cpus` | every 4th core, 16 threads | Spread over all 8 CCDs. Pinned to 2 CCDs it ran 11 tok/s; spread, 35 |
-| `localworker_n_cpu_moe` | 41 | Expert layers left in RAM; 41 fills ~9.1 GB of VRAM at 64k context next to a desktop |
+| `localworker_cpus` | every 4th core, 16 threads | Spread the load across all 8 CCDs for memory bandwidth |
+| `localworker_n_cpu_moe` | 34 | Keep the first 34 layers of routed experts in RAM. About 1 GiB of VRAM remained free at 64k with the desktop running and `llama-embed` stopped |
 | `localworker_ctx` | 65536 | Claude Code's own prompt is ~13k. At 32k it compacted in a loop |
 | `localworker_max_output_tokens` | 8192 | Claude Code reserves room for the longest reply; the default reserve plus a 64k window also looped |
 | `--load-mode none` | | Weights read into RAM, not mmapped; llama.cpp warns that mmap and CPU-side experts are slow together |
 
-Result: ~800–900 tok/s prompt processing, 30–37 tok/s generation; a small task finishes in
-about 35 s, most of it the first prefill of Claude Code's prompt.
+On the P620, Qwen4 averaged 925 prompt tokens/s and 44 generated tokens/s with
+13,312 input tokens. Three read-only jobs averaged 45.4 s across two runs, plus
+15.7 s to start the server. Both runs used llama.cpp build 13368 with `llama-embed` stopped.
+
+The unit uses `--no-mmproj --reasoning off --reasoning-effort off` for text-only work.
+The wrapper exports `CLAUDE_CODE_EFFORT_LEVEL=unset` and `MAX_THINKING_TOKENS=0`
+for the local Claude Code process. Without these settings, Claude Code can send
+high effort and trigger a Qwen4 template error even when the direct API test passes.
 
 ## Variables
 

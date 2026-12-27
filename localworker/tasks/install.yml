@@ -25,6 +25,7 @@
   ansible.builtin.template:
     src: "{{ playbook_dir | dirname }}/templates/bin/localworker.j2"
     dest: "{{ localworker_bin_dir }}/{{ localworker_name }}"
+    validate: "/bin/sh -n %s"
     owner: "{{ localworker_owner }}"
     group: "{{ localworker_group }}"
     mode: "0755"
