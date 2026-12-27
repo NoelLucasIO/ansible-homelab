@@ -1,63 +1,78 @@
 ---
-# Only when the coder runs: deploy doesn't start it unless localworker_start is true,
-# because starting it stops {{ localworker_conflicts }}.
-- name: Coder state now
-  ansible.builtin.systemd_service:
-    name: "{{ localworker_unit }}.service"
-    scope: user
-  become: true
-  become_user: "{{ localworker_owner }}"
-  environment: "{{ localworker_user_env }}"
-  register: localworker_now
-  failed_when: false
+- name: Check the shared endpoint is ready
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ localworker_port }}/health"
+    use_proxy: false
+  register: localworker_health
+  until: localworker_health.status == 200
+  retries: 12
+  delay: 2
 
-- name: Not running, nothing to test
-  ansible.builtin.debug:
-    msg: "{{ localworker_unit }} isn't running. Start it when needed: systemctl --user start {{ localworker_unit }}"
-  when: localworker_now.status.ActiveState | default('') != 'active'
+- name: Reject model discovery without a key
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ localworker_port }}/v1/models"
+    use_proxy: false
+    use_netrc: false
+    status_code: [401, 403]
 
-- name: Test the running coder
-  when: localworker_now.status.ActiveState | default('') == 'active'
+- name: Read the local API key
+  ansible.builtin.slurp:
+    src: "{{ localworker_api_key_file }}"
+  register: localworker_key_raw
+  no_log: true
+
+- name: Check the router and its two model IDs
+  module_defaults:
+    ansible.builtin.uri:
+      headers:
+        Authorization: "Bearer {{ localworker_key_raw.content | b64decode | trim }}"
+      use_proxy: false
+      use_netrc: false
+      follow_redirects: none
+      body_format: json
+      timeout: 180
   block:
-    - name: Wait for the model to load, including any first download
+    - name: Query model discovery
       ansible.builtin.uri:
-        url: "http://127.0.0.1:{{ localworker_port }}/health"
-      register: localworker_health
-      until: localworker_health.status == 200
-      retries: 120
-      delay: 15
-
-    - name: Read the API key (for the test only)
-      ansible.builtin.slurp:
-        src: "{{ localworker_api_key_file }}"
-      register: localworker_key_raw
+        url: "http://127.0.0.1:{{ localworker_port }}/v1/models"
+      register: localworker_models
       no_log: true
 
-    - name: Anthropic Messages request, the way Claude Code sends it
-      ansible.builtin.uri:
-        url: "http://127.0.0.1:{{ localworker_port }}/v1/messages"
-        method: POST
-        headers:
-          Authorization: "Bearer {{ localworker_key_raw.content | b64decode | trim }}"
-        body_format: json
-        body:
-          model: "{{ localworker_alias }}"
-          max_tokens: 20
-          messages: [{role: user, content: "Reply with the single word: ready"}]
-        timeout: 120
-        return_content: true
-      register: localworker_msg
-      no_log: true
-
-    - name: It answered in Messages format
+    - name: Only the configured models are published
       ansible.builtin.assert:
-        that: localworker_msg.json.content[0].text is defined
-        fail_msg: "Unexpected reply from /v1/messages (status {{ localworker_msg.status }})."
-        quiet: true
+        that:
+          - localworker_models.json.data | map(attribute='id') | sort == [localworker_alias, localworker_embed_alias] | sort
+          - localworker_readest_alias in (localworker_models.json.data | selectattr('id', 'equalto', localworker_alias) | first).aliases
 
-    - name: Summary
-      ansible.builtin.debug:
-        msg:
-          - "{{ localworker_unit }} on 127.0.0.1:{{ localworker_port }} ({{ localworker_model }}) answered: {{ localworker_msg.json.content[0].text | trim }}"
-          - "{{ localworker_msg.json.timings.predicted_per_second | default('?') | string | truncate(5, true, '') }} tok/s generation"
-          - "Use: {{ localworker_name }} \"task\"   (lead instructions: {{ localworker_skill_dir }}/SKILL.md)"
+    - name: Test both inference paths
+      when: localworker_start | bool
+      block:
+        - name: Request a batch of embeddings
+          ansible.builtin.uri:
+            url: "http://127.0.0.1:{{ localworker_port }}/v1/embeddings"
+            method: POST
+            body:
+              model: "{{ localworker_embed_alias }}"
+              input: ["Sample document", "Sample question"]
+          register: localworker_embeddings
+          no_log: true
+
+        - name: Check pgvector dimensions
+          ansible.builtin.assert:
+            that:
+              - localworker_embeddings.json.data | map(attribute='embedding') | map('length') | list == [768, 768]
+
+        - name: Send a Claude Code style Messages request
+          ansible.builtin.uri:
+            url: "http://127.0.0.1:{{ localworker_port }}/v1/messages"
+            method: POST
+            body:
+              model: "{{ localworker_alias }}"
+              max_tokens: 20
+              messages: [{role: user, content: "Reply with the single word ready"}]
+          register: localworker_msg
+          no_log: true
+
+        - name: Check for nonempty text
+          ansible.builtin.assert:
+            that: localworker_msg.json.content[0].text | trim | length > 0

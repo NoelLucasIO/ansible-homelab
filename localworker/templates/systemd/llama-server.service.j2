@@ -1,0 +1,23 @@
+# {{ ansible_managed }}
+[Unit]
+Description=llama.cpp router for localworker, Codex and Hearth
+After=network-online.target
+
+[Service]
+Type=exec
+CPUAffinity={{ localworker_cpus }}
+Nice={{ localworker_nice }}
+Environment="LLAMA_CACHE={{ localworker_router_dir }}/empty"
+ExecStart={{ localworker_llama_server }} \
+  --host 127.0.0.1 --port {{ localworker_port }} \
+  --api-key-file "{{ localworker_api_key_file }}" \
+  --models-dir "{{ localworker_router_dir }}/empty" \
+  --models-preset "{{ localworker_router_dir }}/models.ini" \
+  --models-max 2 --no-ui --offline
+ExecStartPost=/usr/bin/curl -fsS --noproxy '*' --retry 20 --retry-connrefused --retry-delay 1 --max-time 2 -o /dev/null http://127.0.0.1:{{ localworker_port }}/health
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=90
+
+[Install]
+WantedBy=default.target

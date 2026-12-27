@@ -84,12 +84,12 @@
       loop:
         - name: Localworker deploy
           playbook: localworker/playbooks/deploy.yml
-          description: Local coder model (llama-coder user unit) plus the localworker command and lead skill
+          description: Deploy the shared llama.cpp router, RAG client settings and localworker
           timeout: 3600
           survey: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-deploy.yml.j2') | from_yaml }}"
         - name: Localworker remove
           playbook: localworker/playbooks/remove.yml
-          description: Remove the coder unit, the localworker command and skill; restart llama-server if enabled
+          description: Remove only the localworker wrapper and skill, leaving the shared router running
           timeout: 600
           survey: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/aap/survey-remove.yml.j2') | from_yaml }}"
       loop_control:

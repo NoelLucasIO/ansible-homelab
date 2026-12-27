@@ -6,9 +6,9 @@ Written for [Readest](https://readest.com)'s X-Ray (a spoiler-free, AI-built ref
 characters, places and terms in the book you're reading); anything that speaks the OpenAI API
 can use it.
 
-It doesn't run a model. It publishes one that already runs: llama.cpp's `llama-server` as a user
-unit on the GPU host (here, the one that also serves a RAG app on loopback). That server keeps
-its own unit and flags, and stays on `127.0.0.1`; a systemd socket on the LAN address relays to it.
+Hearth publishes the shared [llama.cpp router](../localworker/README.md) on the
+P620. The router owns the two model workers. The socket only relays requests to
+loopback. Readest, Codex chat and localworker all use the same Qwen4 worker.
 
 ```
 iPad (Readest) ──https──► NPM  llm.<domain>  (LAN-only, wildcard cert, 600 s timeouts)
@@ -20,10 +20,9 @@ iPad (Readest) ──https──► NPM  llm.<domain>  (LAN-only, wildcard cert,
                                            127.0.0.1:8080   llama-server.service (API key required)
 ```
 
-Why not Ollama: it is a wrapper around the same engine (llama.cpp's ggml), adding model
-downloads by name and automatic loading/unloading. A second server would load a second copy of
-an 8B model next to the one already in VRAM, and Ollama has no authentication; `llama-server`
-requires its API key.
+Use `local-coder` for chat. `nomic-embed` is a CPU-only embedding model.
+Existing Readest clients using `Qwen/Qwen3-8B-GGUF:Q5_K_M` reach Qwen4 through
+the router's compatibility alias. The test selects `hearth_chat_model` explicitly.
 
 ## What `playbooks/deploy.yml` does
 
@@ -47,6 +46,7 @@ DNS record are left alone.
 
 | Variable | Default | |
 |---|---|---|
+| `hearth_chat_model` | `local-coder` | Chat model ID for the X-Ray test |
 | `hearth_upstream` | `127.0.0.1:8080` | The server on loopback |
 | `hearth_upstream_unit` | `llama-server.service` | Its user unit: checked, never changed |
 | `hearth_api_key_file` | `~/.config/llama/apikey` | The server's key, for the test; blank sends none |
@@ -72,7 +72,7 @@ on: it reads the key file and enables lingering; the units run as the owner.
 ansible-playbook playbooks/deploy.yml -e @../site-vars.yml --ask-vault-pass -K -e hearth_host=gpu01
 ```
 
-Tags: `listener`, `dns`, `verify`.
+Tags: `listener`, `dns`, `verify`. Only DNS and proxy changes require the NIOS and NPM credentials. Use `--tags verify` to test the existing HTTPS route.
 
 ## Readest
 
@@ -83,17 +83,15 @@ the Full Customization unlock.
    - **Type:** OpenAI Compatible
    - **Base URL:** `https://llm.<domain>/v1`
    - **API Key:** the server's key
-   - **Model:** the refresh button next to it reads `/v1/models`
+   - **Model:** `local-coder` (refresh the model list if needed)
    - **Temperature:** 0
-   - **Thinking:** Off. Qwen3 otherwise reasons first: in testing, the same request took
-     6–10 s with thinking and under 2 s without, with the same answer.
+   - **Thinking:** Off for X-Ray.
    - **Test**, then **Save**
 2. **Settings → Language → Manage Dictionaries:** turn on **X-Ray** and **Update While Reading**.
 3. In a book: quill icon → **Notebook** → **X-Ray** → **Update X-Ray** builds it up to the
    current page; after that it updates as you read.
 
-`llama-server` runs with `--parallel 1`: an X-Ray update and a request from anything else on
-the same server take turns.
+X-Ray shares a single chat slot with the other Qwen4 clients. The Nomic worker can embed independently.
 
 ## Checking it
 

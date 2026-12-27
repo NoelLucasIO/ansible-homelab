@@ -13,6 +13,15 @@
   roles:
     - hearth_defaults
   pre_tasks:
+    - name: Secrets are filled in (AAP credential homelab-secrets, or group_vars/all/vault.yml)
+      ansible.builtin.assert:
+        that: lookup('vars', item, default='CHANGE_ME') != 'CHANGE_ME'
+        fail_msg: "{{ item }} is missing or CHANGE_ME. See playbooks/group_vars/all/vault.yml.example."
+        quiet: true
+      loop: [nios_api_password, npm_identity, npm_secret]
+      no_log: true
+      tags: [dns]
+
     - name: 0. Preflight
       ansible.builtin.import_tasks: ../tasks/preflight.yml
       tags: always

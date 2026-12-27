@@ -36,6 +36,7 @@ hearth_proxy_timeout: 600                 # seconds NPM waits for a slow generat
 hearth_record_comment: "hearth: managed by Ansible"
 
 # --- Verify -------------------------------------------------------------------------
+hearth_chat_model: local-coder
 hearth_verify_tls: true                   # the wildcard certificate on NPM is publicly trusted
 # Turn off a hybrid model's thinking for the test (Qwen3 and similar), as Readest's
 # "Thinking: Off" should. Ignored by models without a thinking switch.

@@ -2,7 +2,7 @@
 - name: Owner is set
   ansible.builtin.assert:
     that: localworker_owner != 'CHANGE_ME'
-    fail_msg: "Set localworker_owner (or baseline_admin_user) to the user who runs the coder."
+    fail_msg: "Set localworker_owner (or baseline_admin_user) to the user who runs the router."
     quiet: true
 
 - name: Owner of the user unit
@@ -27,10 +27,17 @@
 - name: Required files
   ansible.builtin.stat:
     path: "{{ item }}"
+    get_checksum: false
+    follow: true
+    get_mime: false
   loop:
     - "{{ localworker_llama_server }}"
     - "{{ localworker_claude }}"
     - "{{ localworker_api_key_file }}"
+    - "{{ localworker_chat_path }}"
+    - "{{ localworker_chat_path | replace('00001-of-00002.gguf', '00002-of-00002.gguf') }}"
+    - "{{ localworker_embed_path }}"
+    - /usr/bin/curl
   register: localworker_files
 
 - name: They exist
@@ -38,10 +45,10 @@
     that: localworker_files.results | rejectattr('stat.exists') | list | length == 0
     fail_msg: >-
       Missing: {{ localworker_files.results | rejectattr('stat.exists') | map(attribute='item') | join(', ') }}.
-      Needs llama.cpp's llama-server, Claude Code for {{ localworker_owner }}, and the API key file.
+      Check llama.cpp, Claude Code, the key file and the cached GGUF paths.
     quiet: true
 
-- name: Is the coder unit already running?
+- name: Is the router unit already running?
   ansible.builtin.systemd_service:
     name: "{{ localworker_unit }}.service"
     scope: user
@@ -54,10 +61,11 @@
 - name: Listening TCP ports
   ansible.builtin.command: ss -Hltnp
   register: localworker_ss
+  check_mode: false
   changed_when: false
   when: localworker_state.status.ActiveState | default('inactive') != 'active'
 
-- name: Coder port free, or held by the unit itself, {{ localworker_port }}
+- name: Router port free, or held by the unit itself, {{ localworker_port }}
   ansible.builtin.assert:
     that: localworker_holder | length == 0
     fail_msg: >-
@@ -67,3 +75,21 @@
   vars:
     localworker_holder: "{{ localworker_ss.stdout_lines | select('search', ':' ~ localworker_port ~ ' ') | list }}"
   when: localworker_state.status.ActiveState | default('inactive') != 'active'
+
+- name: Check existing Codex clients before switching any units
+  ansible.builtin.script:
+    cmd: "{{ playbook_dir | dirname }}/files/route_codex.py {{ localworker_rag_dir | quote }}"
+    executable: /usr/bin/python3
+  become: true
+  become_user: "{{ localworker_owner }}"
+  check_mode: false
+  changed_when: false
+  when: localworker_manage_rag | bool and 'verify' not in ansible_run_tags
+
+- name: Check Codex units are present
+  ansible.builtin.stat:
+    path: "{{ localworker_user_unit_dir }}/{{ item }}.service"
+  loop: [codex-web, codex-sync]
+  register: localworker_rag_unit
+  failed_when: not localworker_rag_unit.stat.exists
+  when: localworker_manage_rag | bool and 'verify' not in ansible_run_tags

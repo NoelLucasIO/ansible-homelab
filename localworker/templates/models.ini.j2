@@ -1,0 +1,34 @@
+; {{ ansible_managed }}
+version = 1
+
+[{{ localworker_alias }}]
+model = {{ localworker_chat_path }}
+alias = {{ localworker_readest_alias }}
+jinja = true
+no-mmproj = true
+reasoning = off
+reasoning-effort = off
+ctx-size = {{ localworker_ctx }}
+parallel = 1
+n-gpu-layers = 99
+n-cpu-moe = {{ localworker_n_cpu_moe }}
+threads = {{ localworker_threads }}
+flash-attn = on
+cache-type-k = q8_0
+cache-type-v = q8_0
+load-mode = none
+sleep-idle-seconds = {{ localworker_chat_idle }}
+stop-timeout = 60
+
+[{{ localworker_embed_alias }}]
+model = {{ localworker_embed_path }}
+embedding = true
+pooling = mean
+device = none
+n-gpu-layers = 0
+no-op-offload = true
+no-kv-offload = true
+ctx-size = 2048
+ubatch-size = 2048
+parallel = 1
+threads = {{ localworker_embed_threads }}

@@ -1,85 +1,77 @@
-# localworker
+# localworker and the shared llama.cpp router
 
-A local coder model plus a command that runs Claude Code on it, so a lead Claude session can
-hand mechanical work (reading and summarizing files, sweeping a repo, reading logs) to the GPU
-host instead of spending quota. The lead keeps the judgment; the worker does the legwork.
+`playbooks/deploy.yml` manages one user unit, `llama-server.service`, on the GPU host.
+It binds to `127.0.0.1:8080` and uses the existing API key file. The router starts at
+boot with lingering enabled. It loads at most two model workers on demand.
 
-```
-lead Claude session ──Bash──► localworker "task"
-                                  │  claude --safe-mode -p, read-only tools
-                                  │  ANTHROPIC_BASE_URL=http://127.0.0.1:8091
-                                  ▼
-             llama-coder.service   llama-server, Anthropic /v1/messages, API key required
-             Qwen4-35B-A3B UD-Q4_K_M, 34 layers of routed experts in RAM
-             Conflicts=llama-server.service (the GPU holds one model at a time)
-```
-
-Nothing leaves the host: llama.cpp serves Anthropic's Messages API, so the worker is ordinary
-Claude Code with a redirected base URL. Starting the coder stops `llama-server.service` (Codex
-and Readest X-Ray via [hearth](../hearth/README.md)) and starting that stops the coder.
-
-## What `playbooks/deploy.yml` does
-
-0. **Preflight:** owner and lingering; `llama-server`, the owner's Claude Code and the API key
-   file exist; port 8091 free unless the unit itself holds it.
-1. **Install:** the user unit `llama-coder.service` (no `[Install]`: on demand only), the
-   `localworker` command in `~/.local/bin`, and the lead's instructions as a user-scope Claude
-   Code skill in `~/.claude/skills/localworker/SKILL.md`. With `localworker_start=true` it then
-   starts the coder.
-2. **Verify** (only when the coder runs): `/health`, then a `/v1/messages` request with the key.
-   The first start downloads two GGUF shards (35.2 GB total) unless already cached.
-
-`playbooks/remove.yml` stops the coder, removes the unit, the command and the skill, and starts
-`llama-server.service` again if it is enabled. The downloaded model stays.
-
-## Tuning (measured on a Threadripper PRO 3995WX, RTX 3080 10 GB, 256 GB DDR4)
-
-| Setting | Value | Why |
+| Client | Endpoint | Model |
 |---|---|---|
-| `localworker_cpus` | every 4th core, 16 threads | Spread the load across all 8 CCDs for memory bandwidth |
-| `localworker_n_cpu_moe` | 34 | Keep the first 34 layers of routed experts in RAM. About 1 GiB of VRAM remained free at 64k with the desktop running and `llama-embed` stopped |
-| `localworker_ctx` | 65536 | Claude Code's own prompt is ~13k. At 32k it compacted in a loop |
-| `localworker_max_output_tokens` | 8192 | Claude Code reserves room for the longest reply; the default reserve plus a 64k window also looped |
-| `--load-mode none` | | Weights read into RAM, not mmapped; llama.cpp warns that mmap and CPU-side experts are slow together |
+| Headless Claude Code via `localworker` | `/v1/messages` | `local-coder` |
+| Codex CLI and web, Readest via [Hearth](../hearth/README.md) | `/v1/chat/completions` | `local-coder` |
+| Codex ingestion and retrieval | `/v1/embeddings` | `nomic-embed` |
 
-On the P620, Qwen4 averaged 925 prompt tokens/s and 44 generated tokens/s with
-13,312 input tokens. Three read-only jobs averaged 45.4 s across two runs, plus
-15.7 s to start the server. Both runs used llama.cpp build 13368 with `llama-embed` stopped.
+The old Readest model ID `Qwen/Qwen3-8B-GGUF:Q5_K_M` is a compatibility alias
+for Qwen4. Chat requests share one slot. Embeddings have their own CPU worker.
+The server uses an empty discovery directory and offline mode to restrict the
+model list to the two presets. Qwen3 weights can stay cached.
 
-The unit uses `--no-mmproj --reasoning off --reasoning-effort off` for text-only work.
-The wrapper exports `CLAUDE_CODE_EFFORT_LEVEL=unset` and `MAX_THINKING_TOKENS=0`
-for the local Claude Code process. Without these settings, Claude Code can send
-high effort and trigger a Qwen4 template error even when the direct API test passes.
+## Deploy
 
-## Variables
+Set the owner and GPU host in inventory. See `inventory.example.yml` and
+`playbooks/roles/localworker_defaults/defaults/main.yml`. This migration assumes
+an existing llama.cpp installation with router support, Claude Code, a private
+`~/.config/llama/apikey`, and the following cached files. Override the GGUF paths
+in inventory if the snapshots differ.
 
-All in `playbooks/roles/localworker_defaults/defaults/main.yml`. The ones you're likely to touch:
-`localworker_owner` (defaults to `baseline_admin_user`), `localworker_model`, `localworker_cpus`,
-`localworker_n_cpu_moe`, `localworker_tools` (the worker's allowed tools; read-only by default),
-`localworker_conflicts`.
+- `unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M`, both shards in the same directory
+  (`localworker_chat_path` is the first shard).
+- `nomic-ai/nomic-embed-text-v1.5-GGUF:Q8_0` (`localworker_embed_path`).
 
-## Running it
+Run during an idle interval. The first deployment stops the old standalone
+`llama-coder` and `llama-embed` services, archives their units under
+`~/.config/llama/router/`, and backs up the previous `llama-server.service`
+beside its replacement. Subsequent runs restart the shared process only when
+its unit or model presets change.
 
-**AAP:** `ansible-playbook playbooks/aap-setup.yml -e @../hcp-vm/aap.local.yml -e @../site-vars.yml`
-creates **Localworker deploy** (survey: host, start the coder now?) and **Localworker remove**,
-with the machine credential. No secrets credential: nothing here talks to another system.
+By default the playbook also updates the existing `~/codex` clients and
+`codex-web` and `codex-sync` dependencies. Back up the private clients before
+the first migration. The migration checks all three source layouts before
+writing. The repository stores no private RAG data. Set
+`localworker_manage_rag=false` on hosts without this application.
+It leaves the PostgreSQL schema, stored vectors and ingestion schedule intact.
 
-**CLI:**
-
-```bash
+```sh
 ansible-playbook playbooks/deploy.yml -e @../site-vars.yml -K -e localworker_host=gpu01
+ansible-playbook playbooks/deploy.yml -e @../site-vars.yml -K -e localworker_host=gpu01 --tags verify
 ```
 
-Tags: `install`, `verify`.
+The **Localworker deploy** AAP survey retains `localworker_start` to control
+whether verification actually loads and queries both models. The router
+starts either way. Verification checks authentication, the model list and
+Readest alias, two 768-dimensional embeddings and an Anthropic Messages reply.
+Run `playbooks/aap-setup.yml` with your usual AAP and site variables to refresh
+the surveys after syncing Git. **Localworker remove** only removes the worker
+command and Claude skill. The router is shared infrastructure.
 
-## Using it
+## P620 settings
 
-```bash
-systemctl --user start llama-coder      # stops llama-server.service
-localworker "List every playbook under ~/ansible/ansible-homelab/hearth and say in one line what each does."
-systemctl --user start llama-server     # back to Codex / X-Ray; stops the coder
+- Qwen4 uses 34 CPU expert layers, 16 threads spread over eight CCDs, a
+  65,536-token slot, Flash Attention and Q8 K/V. After 900 idle seconds it
+  releases model memory. The next request pays the reload cost.
+- The wrapper sends `CLAUDE_CODE_EFFORT_LEVEL=unset` and `MAX_THINKING_TOKENS=0`
+  to avoid a high-effort request conflicting with Qwen4's non-thinking default.
+  Codex can request thinking by sending compatible effort and thinking values together.
+- Nomic keeps mean pooling, 2,048 tokens and 12 threads. Device selection,
+  GPU layers, operation offload and KV offload are disabled for this worker.
+
+## Using the worker
+
+```sh
+systemctl --user status llama-server
+curl -fsS http://127.0.0.1:8080/health
+localworker "List the deploy tasks under ~/ansible/ansible-homelab/hearth and summarize each."
 ```
 
-A lead Claude Code session picks up the `localworker` skill on its own. To let it run the
-command without asking each time, allow `Bash(localworker:*)` in its permissions.
-`LOCALWORKER_TOOLS` overrides the worker's tools for one run.
+The installed Claude Code skill describes the read-only workflow.
+`LOCALWORKER_TOOLS` overrides allowed tools for one invocation. Verify important results
+against the source files, especially lists returned from searches.

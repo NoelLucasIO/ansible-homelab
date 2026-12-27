@@ -13,9 +13,13 @@
   retries: 12
   delay: 15
 
-- name: Model name the server reports
+- name: Select chat explicitly, even if the embedder is listed first
   ansible.builtin.set_fact:
-    hearth_model: "{{ hearth_v1_models.json.data[0].id }}"
+    hearth_model: "{{ hearth_chat_model }}"
+
+- name: Confirm the router advertises the chat model
+  ansible.builtin.assert:
+    that: hearth_model in (hearth_v1_models.json.data | map(attribute='id') | list)
 
 - name: Without the API key it is refused
   ansible.builtin.uri:

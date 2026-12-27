@@ -8,8 +8,8 @@ set -eu
 url=http://127.0.0.1:{{ localworker_port }}
 
 if ! curl -fsS -m 2 "$url/health" >/dev/null 2>&1; then
-    echo "{{ localworker_name }}: the coder isn't answering on $url." >&2
-    echo "  Start it: systemctl --user start {{ localworker_unit }}  (stops {{ localworker_conflicts | join(', ') }})" >&2
+    echo "{{ localworker_name }}: the router is not answering on $url." >&2
+    echo "  Start it: systemctl --user start {{ localworker_unit }}" >&2
     exit 3
 fi
 

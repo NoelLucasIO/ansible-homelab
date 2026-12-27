@@ -6,7 +6,7 @@ description: Delegate mechanical, self-contained reading work (summarizing files
 
 # {{ localworker_name }}
 
-`{{ localworker_name }} "<task>"` runs the task on a local model ({{ localworker_model }},
+`{{ localworker_name }} "<task>"` runs the task on Qwen4 ({{ localworker_alias }},
 llama.cpp on 127.0.0.1:{{ localworker_port }}) inside headless Claude Code. It costs no
 Anthropic quota. It is a capable reader and a weak reasoner: give it the legwork, keep the
 judgment.
@@ -14,13 +14,10 @@ judgment.
 ## Before delegating
 
 - Check it is up: `curl -fsS -m 2 http://127.0.0.1:{{ localworker_port }}/health`.
-- If it is down, check what holds the GPU:
-  `systemctl --user is-active {{ localworker_conflicts | join(' ') }}`.
-  - None active: start it yourself, `systemctl --user start {{ localworker_unit }}`, then wait for
-    `/health` (allow a couple of minutes for cached weights, longer for a first download).
-  - Any active: **don't start it**. Starting the coder stops {{ localworker_conflicts | join(', ') }}
-    (Noel's Codex and Readest X-Ray share that GPU), so he is probably using it. Do the work
-    yourself, or ask Noel.
+- If it is down, start the shared router with `systemctl --user start {{ localworker_unit }}`
+  and wait for its health check. The first chat request wakes the model.
+- Leave the router running. Codex RAG and Readest share it. Their chat requests
+  use the same slot, while Nomic handles embeddings separately on the CPU.
 
 ## Good tasks
 

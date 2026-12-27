@@ -1,11 +1,8 @@
 ---
-- name: Secrets are filled in (AAP credential homelab-secrets, or group_vars/all/vault.yml)
+- name: Check the relay owner
   ansible.builtin.assert:
-    that: lookup('vars', item, default='CHANGE_ME') != 'CHANGE_ME'
-    fail_msg: "{{ item }} is missing or CHANGE_ME. See playbooks/group_vars/all/vault.yml.example."
+    that: hearth_owner != 'CHANGE_ME'
     quiet: true
-  loop: [hearth_owner, nios_api_password, npm_identity, npm_secret]
-  no_log: true
 
 - name: Owner of the user units
   ansible.builtin.getent:

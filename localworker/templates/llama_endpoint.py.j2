@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+BASE_URL = "http://127.0.0.1:{{ localworker_port }}/v1"
+EMBED_URL = BASE_URL + "/embeddings"
+CHAT_URL = BASE_URL + "/chat/completions"
+CHAT_MODEL = {{ localworker_alias | to_json }}
+EMBED_MODEL = {{ localworker_embed_alias | to_json }}
+
+
+def chat_options(think):
+    # Qwen4 rejects enable_thinking=true paired with the server's default off effort.
+    return {"enable_thinking": think, "reasoning_effort": "high" if think else "off"}

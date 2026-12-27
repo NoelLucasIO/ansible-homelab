@@ -1,0 +1,82 @@
+---
+- name: Create the router directory and an empty discovery directory
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ localworker_owner }}"
+    group: "{{ localworker_group }}"
+    mode: "0700"
+  loop:
+    - "{{ localworker_router_dir }}"
+    - "{{ localworker_router_dir }}/empty"
+
+- name: Create the user systemd directory
+  ansible.builtin.file:
+    path: "{{ localworker_user_unit_dir }}"
+    state: directory
+    owner: "{{ localworker_owner }}"
+    group: "{{ localworker_group }}"
+    mode: "0755"
+
+- name: Install the two model presets
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/models.ini.j2"
+    dest: "{{ localworker_router_dir }}/models.ini"
+    owner: "{{ localworker_owner }}"
+    group: "{{ localworker_group }}"
+    mode: "0600"
+  register: localworker_presets
+
+- name: Locate standalone units
+  ansible.builtin.stat:
+    path: "{{ localworker_user_unit_dir }}/{{ item }}.service"
+  loop: [llama-coder, llama-embed]
+  register: localworker_old_units
+
+- name: Stop standalone units and remove the old boot dependency
+  ansible.builtin.systemd_service:
+    name: "{{ item.item }}.service"
+    scope: user
+    state: stopped
+    enabled: "{{ false if item.item == 'llama-embed' else omit }}"
+  become: true
+  become_user: "{{ localworker_owner }}"
+  environment: "{{ localworker_user_env }}"
+  when: item.stat.exists
+  loop: "{{ localworker_old_units.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Archive the standalone units outside the systemd search path
+  ansible.builtin.command:
+    argv:
+      - mv
+      - "{{ item.stat.path }}"
+      - "{{ localworker_router_dir }}/{{ item.item }}.service.pre-router"
+  when: item.stat.exists
+  changed_when: true
+  loop: "{{ localworker_old_units.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  register: localworker_archived
+
+- name: Replace the old chat server with the shared router
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/systemd/llama-server.service.j2"
+    dest: "{{ localworker_user_unit_dir }}/{{ localworker_unit }}.service"
+    owner: "{{ localworker_owner }}"
+    group: "{{ localworker_group }}"
+    mode: "0644"
+    backup: true
+  register: localworker_router_unit
+
+- name: Enable the router and restart only for a changed unit or preset
+  ansible.builtin.systemd_service:
+    name: "{{ localworker_unit }}.service"
+    scope: user
+    enabled: true
+    daemon_reload: "{{ localworker_router_unit is changed or localworker_archived is changed }}"
+    state: "{{ 'restarted' if localworker_router_unit is changed or localworker_presets is changed else 'started' }}"
+  become: true
+  become_user: "{{ localworker_owner }}"
+  environment: "{{ localworker_user_env }}"

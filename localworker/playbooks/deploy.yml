@@ -1,32 +1,29 @@
 ---
-# localworker: a local coder model (llama.cpp) plus a command that runs Claude Code on it,
-# so a lead Claude session can hand mechanical work to it without spending quota. Safe to rerun.
-#   ansible-playbook playbooks/deploy.yml -e @../site-vars.yml -K -e localworker_host=gpu01
-#   Start the coder too (stops llama-server.service):  -e localworker_start=true
-- name: Deploy localworker
+- name: Deploy the shared llama.cpp router and localworker
   hosts: "{{ localworker_host | default('gpu01') }}"
   become: true
   gather_facts: false
   roles:
     - localworker_defaults
   pre_tasks:
-    - name: 0. Preflight
+    - name: Check requirements before changing any service
       ansible.builtin.import_tasks: ../tasks/preflight.yml
       tags: always
   tasks:
-    - name: 1. Coder unit, worker command, lead skill
+    - name: Install the router
+      ansible.builtin.import_tasks: ../tasks/router.yml
+      tags: [install]
+
+    - name: Migrate Codex clients and dependencies
+      ansible.builtin.import_tasks: ../tasks/rag.yml
+      when: localworker_manage_rag | bool
+      tags: [install]
+
+    - name: Install the wrapper and lead instructions
       ansible.builtin.import_tasks: ../tasks/install.yml
       tags: [install]
 
-    - name: 2. Verify (only if the coder runs)
+    - name: Verify the shared endpoint
       ansible.builtin.import_tasks: ../tasks/verify.yml
+      when: not ansible_check_mode
       tags: [verify]
-
-  handlers:
-    - name: Reload user systemd
-      ansible.builtin.systemd_service:
-        daemon_reload: true
-        scope: user
-      become: true
-      become_user: "{{ localworker_owner }}"
-      environment: "{{ localworker_user_env }}"

@@ -1,0 +1,52 @@
+---
+- name: Shared API settings for Codex
+  ansible.builtin.template:
+    src: "{{ playbook_dir | dirname }}/templates/llama_endpoint.py.j2"
+    dest: "{{ localworker_rag_dir }}/llama_endpoint.py"
+    owner: "{{ localworker_owner }}"
+    group: "{{ localworker_group }}"
+    mode: "0644"
+    validate: /usr/bin/python3 -m py_compile %s
+  register: localworker_endpoint
+
+- name: Route batch ingestion, CLI queries and streaming chat by model
+  ansible.builtin.script:
+    cmd: "{{ playbook_dir | dirname }}/files/route_codex.py {{ localworker_rag_dir | quote }} {{ '' if ansible_check_mode else '--apply' }}"
+    executable: /usr/bin/python3
+  become: true
+  become_user: "{{ localworker_owner }}"
+  check_mode: false
+  register: localworker_clients
+  changed_when: localworker_clients.stdout | trim | length > 0
+
+- name: Make both Codex services request the router and wait for readiness
+  ansible.builtin.replace:
+    path: "{{ localworker_user_unit_dir }}/{{ item.unit }}.service"
+    regexp: "{{ item.pattern }}"
+    replace: "{{ item.deps }}"
+    backup: true
+  loop:
+    - unit: codex-web
+      pattern: '^After=network-online.target llama-server.service llama-embed.service\nWants=llama-server.service llama-embed.service$'
+      deps: "After=network-online.target {{ localworker_unit }}.service\nWants={{ localworker_unit }}.service"
+    - unit: codex-sync
+      pattern: '^After=llama-embed.service$'
+      deps: "After={{ localworker_unit }}.service\nWants={{ localworker_unit }}.service"
+  register: localworker_deps
+
+- name: Reload updated dependency files
+  ansible.builtin.systemd_service:
+    scope: user
+    daemon_reload: true
+  become: true
+  become_user: "{{ localworker_owner }}"
+  environment: "{{ localworker_user_env }}"
+  when: localworker_deps is changed
+
+- name: Refresh Codex web only if already active
+  ansible.builtin.command: systemctl --user try-restart codex-web.service
+  become: true
+  become_user: "{{ localworker_owner }}"
+  environment: "{{ localworker_user_env }}"
+  when: localworker_endpoint is changed or localworker_clients is changed or localworker_deps is changed
+  changed_when: true
