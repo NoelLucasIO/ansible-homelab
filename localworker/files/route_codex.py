@@ -55,7 +55,6 @@ def main():
         if result != source:
             edits[path] = result
     for path, result in edits.items():
-        print(path.name)
         if args.apply:
             with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as tmp:
                 tmp.write(result)
@@ -64,6 +63,7 @@ def main():
                 os.replace(tmp.name, path)
             finally:
                 Path(tmp.name).unlink(missing_ok=True)
+        print(f"RAG_CLIENT_CHANGED={path.name}")
 
 
 if __name__ == "__main__":

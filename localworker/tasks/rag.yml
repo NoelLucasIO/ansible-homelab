@@ -17,7 +17,8 @@
   become_user: "{{ localworker_owner }}"
   check_mode: false
   register: localworker_clients
-  changed_when: localworker_clients.stdout | trim | length > 0
+  # AAP's SSH session can emit OSC 3008 escapes even when no client needs editing.
+  changed_when: "'RAG_CLIENT_CHANGED=' in localworker_clients.stdout"
   notify: Refresh Codex web
 
 - name: Make both Codex services request the router and wait for readiness
