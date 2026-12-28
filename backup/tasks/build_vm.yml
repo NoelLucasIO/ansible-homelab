@@ -156,8 +156,10 @@
           - --machine=q35
           - --os-variant={{ pbs_variant }}
           - --disk=path={{ pbs_os_disk }},format=qcow2,bus=virtio,target.dev=vda
-          - --disk=path={{ pbs_store_disk }},format=qcow2,bus=virtio,target.dev=vdb,serial=pbs-store
-          - --disk=path={{ pbs_cache_disk }},format=qcow2,bus=virtio,target.dev=vdc,serial=pbs-cache
+          # vdb/vdc sit on the HDD mirror: no host page cache (PBS caches in the guest), and
+          # discard so space freed by garbage collection returns to the thin images.
+          - --disk=path={{ pbs_store_disk }},format=qcow2,bus=virtio,target.dev=vdb,serial=pbs-store,cache=none,io=native,discard=unmap
+          - --disk=path={{ pbs_cache_disk }},format=qcow2,bus=virtio,target.dev=vdc,serial=pbs-cache,cache=none,io=native,discard=unmap
           - --cdrom={{ pbs_auto_iso }}
           - --boot=hd,cdrom
           - --network=bridge={{ pbs_bridge }},model=virtio,mac={{ pbs_mac }}

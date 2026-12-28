@@ -1,0 +1,90 @@
+---
+# io-tuning.yml: keep a KVM host with a large page cache and an HDD md mirror responsive.
+# Measured on fedora 2026-12-28: md127 (2x 24 TB) at 100% util with 1.2 s write latency and
+# 35-45% I/O pressure while the weekly RAID check, torrent writes and a PBS verify overlapped.
+#   raid-check.timer  first Sunday of the month, not weekly: a check of 24 TB disks runs
+#                     1.5+ days, so weekly kept the array in check 22% of the time.
+#   vm.dirty_*_bytes  256 MB background / 1 GB hard, not 10% / 20% of RAM: writes to the
+#                     mirror flush steadily instead of queueing gigabytes and then stalling.
+#   I/O scheduler     mq-deadline on rotational sd* disks; bfq's fairness is lost under md.
+#   zram              32 GB zstd, not 8 GB lzo-rle (the 8 GB sat full of cold guest pages).
+# Applied at once, except zram: resizing needs a swapoff, so it takes effect at the next boot.
+# Check mode prints the diff and changes nothing. Idempotent.
+#
+#   ansible-playbook -i inventory.yml playbooks/io-tuning.yml --check --diff -K
+#   ansible-playbook -i inventory.yml playbooks/io-tuning.yml -K -e io_tuning_hosts=fedora.noellucas.io
+- name: I/O tuning for HDD-backed KVM hosts
+  hosts: "{{ io_tuning_hosts | default('fedora.noellucas.io') }}"
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Drop-in directory for raid-check.timer
+      ansible.builtin.file:
+        path: /etc/systemd/system/raid-check.timer.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: RAID check monthly
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/raid-check.timer.d/monthly.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by ansible-homelab playbooks/io-tuning.yml
+          [Timer]
+          OnCalendar=
+          OnCalendar=Sun *-*-01..07 01:00:00
+      notify: Restart raid-check.timer
+
+    - name: Dirty page cap
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/90-dirty-bytes.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by ansible-homelab playbooks/io-tuning.yml
+          vm.dirty_background_bytes = 268435456
+          vm.dirty_bytes = 1073741824
+      notify: Load the dirty page cap
+
+    - name: Scheduler for rotational disks
+      ansible.builtin.copy:
+        dest: /etc/udev/rules.d/99-hdd-scheduler.rules
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by ansible-homelab playbooks/io-tuning.yml
+          ACTION=="add|change", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="mq-deadline"
+      notify: Apply udev rules
+
+    - name: Zram size and algorithm (next boot)
+      ansible.builtin.copy:
+        dest: /etc/systemd/zram-generator.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by ansible-homelab playbooks/io-tuning.yml
+          [zram0]
+          zram-size = 32768
+          compression-algorithm = zstd
+
+  handlers:
+    - name: Restart raid-check.timer
+      ansible.builtin.systemd_service:
+        name: raid-check.timer
+        state: restarted
+        daemon_reload: true
+
+    - name: Load the dirty page cap
+      ansible.builtin.command: sysctl -p /etc/sysctl.d/90-dirty-bytes.conf
+      changed_when: true
+
+    - name: Apply udev rules
+      ansible.builtin.shell: udevadm control --reload && udevadm trigger --subsystem-match=block --action=change
+      changed_when: true
